@@ -20,7 +20,10 @@ package org.apache.maven.api.services;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Random;
 
 import org.apache.maven.api.services.M3ExternalBuildService.Change;
 import org.apache.maven.api.services.M3ExternalBuildService.ChangeKind;
@@ -113,6 +116,65 @@ final class M3ExternalBuildWireTest {
         }
         assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(new byte[] {(byte) 0xc3, 0x28}));
         assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(new byte[0]));
+    }
+
+
+    @Test
+    void acceptsMaximumBoundedRowsAndRejectsTheNextRow() throws Exception {
+        var rows = new ArrayList<Change>(M3ExternalBuildService.MAX_CHANGES);
+        for (int index = 0; index < M3ExternalBuildService.MAX_CHANGES; index++) {
+            rows.add(new Change("src/" + String.format(Locale.ROOT, "%05d", index) + ".java", ChangeKind.MODIFIED, null));
+        }
+        var envelope = new M3ExternalBuildWire.Envelope("eclipse.m2e", "project", "AUTO", true, rows);
+        byte[] packet = M3ExternalBuildWire.encode(envelope);
+        assertEquals(M3ExternalBuildService.MAX_CHANGES, M3ExternalBuildWire.decode(packet).changes().size());
+        String beyond = new String(packet, StandardCharsets.UTF_8) + "change\tMODIFIED\tsrc/65536.java\n";
+        assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(beyond.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void refusesOversizedHeadersRowsAndExtraColumns() {
+        var empty = new M3ExternalBuildWire.Envelope("eclipse.m2e", "project", "AUTO", true, List.of());
+        String header = new String(M3ExternalBuildWire.encode(empty), StandardCharsets.UTF_8);
+        String largeHeader = "M3-IDE-DELTA-V1\nprovider\t"
+                + "x".repeat(5_000)
+                + "\n"
+                + header.substring(header.indexOf("project64\t"));
+        assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(largeHeader.getBytes(StandardCharsets.UTF_8)));
+        String largeRow = header + "change\tMODIFIED\t" + "x".repeat(5_000) + "\n";
+        assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(largeRow.getBytes(StandardCharsets.UTF_8)));
+        String extraColumn = header + "change\tADDED\tsrc/A.java\tother\n";
+        assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(extraColumn.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void refusesOversizedOutputBeforeMaterializingEntirePacket() {
+        var rows = new ArrayList<Change>();
+        String padding = "x".repeat(2_029);
+        for (int index = 0; index < 5_000; index++) {
+            rows.add(new Change("src/" + String.format(Locale.ROOT, "%05d", index) + padding, ChangeKind.ADDED, null));
+        }
+        var envelope = new M3ExternalBuildWire.Envelope("eclipse.m2e", "project", "AUTO", true, rows);
+        assertThrows(IllegalArgumentException.class, () -> M3ExternalBuildWire.encode(envelope));
+    }
+
+    @Test
+    void deterministicRandomizedRoundTripIsByteCanonical() throws Exception {
+        Random random = new Random(20261129L);
+        for (int scenario = 0; scenario < 300; scenario++) {
+            List<Change> rows = new ArrayList<>();
+            int count = random.nextInt(96);
+            for (int index = 0; index < count; index++) {
+                String relativePath = "src/" + String.format(Locale.ROOT, "%05d", index)
+                        + (random.nextBoolean() ? "é" : "雪");
+                rows.add(new Change(relativePath, ChangeKind.values()[random.nextInt(3)], null));
+            }
+            var original = new M3ExternalBuildWire.Envelope("eclipse.m2e", "résumé 雪", "AUTO", true, rows);
+            byte[] serialized = M3ExternalBuildWire.encode(original);
+            var decoded = M3ExternalBuildWire.decode(serialized);
+            assertEquals(original, decoded);
+            assertArrayEquals(serialized, M3ExternalBuildWire.encode(decoded));
+        }
     }
 
     private static Generation generation(long number, boolean complete) {
