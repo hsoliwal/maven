@@ -82,7 +82,7 @@ public final class IdeWireContractMain {
             }
             run++;
         }
-        ok(run >= 7, "expected original 4 + 3 bounded JUnit methods, found=" + run);
+        ok(run >= 8, "expected original 4 + 4 bounded JUnit methods, found=" + run);
         return run;
     }
 
