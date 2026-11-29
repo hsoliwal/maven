@@ -129,6 +129,9 @@ class Reader:
     def get(self, name: str) -> bytes:
         raise NotImplementedError
 
+    def has(self, name: str) -> bool:
+        raise NotImplementedError
+
 
 class DirectoryReader(Reader):
     def __init__(self, evidence: Path, build: Path):
@@ -143,6 +146,10 @@ class DirectoryReader(Reader):
             member = RECEIPTS_PREFIX + leaf.name
             require(known_evidence_member(member) and leaf.is_file() and not leaf.is_symlink(),
                     "unrecognized or aliased runner evidence member: " + member)
+        self.members = frozenset(RECEIPTS_PREFIX + leaf.name for leaf in entries)
+
+    def has(self, name: str) -> bool:
+        return name in self.members
 
     def get(self, name: str) -> bytes:
         if name.startswith(RECEIPTS_PREFIX):
@@ -192,6 +199,9 @@ class ArchiveReader(Reader):
             total += item.file_size
             require(total <= MAX_SIZE, "oversized ZIP evidence payload")
             self.entries[name] = item
+
+    def has(self, name: str) -> bool:
+        return name in self.entries
 
     def get(self, name: str) -> bytes:
         require(name in self.entries, "missing ZIP evidence: " + name)
@@ -325,11 +335,62 @@ def native_logs(reader: Reader) -> None:
                 "Maven consumer compilation not proven: " + name)
 
 
+
+def source_build_logs(reader: Reader) -> None:
+    """Require retained CMake/Ninja and the complete original Java lane witnesses."""
+    config = text(reader, RECEIPTS_PREFIX + "configure.log")
+    coherent_log(config, "configure.log")
+    require("-- Configuring done" in config and "-- Generating done" in config,
+            "incomplete source-built CMake configuration log")
+    native = text(reader, RECEIPTS_PREFIX + "native-build.log")
+    coherent_log(native, "native-build.log")
+    require(re.search(r"(?m)^\[[1-9][0-9]*/[1-9][0-9]*\] ", native) is not None
+            and re.search(r"(?m)^FAILED:", native) is None,
+            "incomplete or failed source-built Ninja compilation log")
+    # Both standalone Javac stages can produce no stdout/stderr on success.
+    # Nevertheless, the original execution owner always creates both files.
+    for kind in ("ir", "lld"):
+        for lane in (21, 17):
+            name = f"llvm-{kind}-jdk{lane}-compile.log"
+            coherent_log(text(reader, RECEIPTS_PREFIX + name), name)
+    selected = [("java17-version.log", "java", 17),
+                ("maven17-version.log", "maven", 17)]
+    selected.extend((f"llvm-{kind}-{runtime}{lane}-version.log", runtime, lane)
+                    for kind in ("ir", "lld") for lane in (21, 17)
+                    for runtime in ("java", "maven"))
+    for name, runtime, lane in selected:
+        log = text(reader, RECEIPTS_PREFIX + name)
+        coherent_log(log, name)
+        pattern = (rf'(?m)^(?:openjdk|java) version "{lane}(?:\.|")'
+                   if runtime == "java" else rf'(?m)^Java version: {lane}(?:[.,]|$)')
+        require(re.search(pattern, log) is not None,
+                "missing or incompatible recorded JDK selection: " + name)
+
+
+def maven_retry_logs(reader: Reader) -> None:
+    """Seal exactly the previously executed, bounded Maven dependency attempts."""
+    names = [f"maven-test-compile-attempt-{i}.log" for i in range(1, 4)]
+    present = [name for name in names if reader.has(RECEIPTS_PREFIX + name)]
+    require(bool(present) and present == names[:len(present)],
+            "missing or noncontiguous original Maven prerequisite attempt logs")
+    attempts = [text(reader, RECEIPTS_PREFIX + name) for name in present]
+    final = text(reader, RECEIPTS_PREFIX + "maven-test-compile.log")
+    require(attempts[-1] == final,
+            "last Maven prerequisite attempt is not the published final Maven log")
+    for index, failed in enumerate(attempts[:-1], 1):
+        require(re.search(
+            r"(?m)^\[ERROR\].*Could not transfer artifact .*"
+            r"from/to central \(https://repo\.maven\.apache\.org/maven2\): HTTP Status: 429$",
+            failed) is not None,
+            f"original Maven prerequisite attempt {index} lacks Central 429 diagnostic")
+
 def audit(reader: Reader, *, check_runner_binary_bytes: bool) -> dict[str, str]:
     receipt(reader)
     source_digests(reader)
     original = binary_receipt(reader)
     cmake(reader)
+    source_build_logs(reader)
+    maven_retry_logs(reader)
     native_logs(reader)
     for stage, tools in STAGES.items():
         hashes(reader, stage, tools, original)
