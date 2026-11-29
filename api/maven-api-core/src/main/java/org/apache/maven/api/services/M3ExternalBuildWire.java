@@ -48,6 +48,7 @@ public final class M3ExternalBuildWire {
     private static final String PREFIX_KIND = "kind\t";
     private static final String PREFIX_COMPLETE = "complete\t";
     private static final String PREFIX_CHANGE = "change\t";
+    private static final int MAX_LINE_CHARS = 4_096;
 
     private M3ExternalBuildWire() {}
 
@@ -110,6 +111,13 @@ public final class M3ExternalBuildWire {
                 .append(envelope.deltaComplete())
                 .append('\n');
         for (Change change : envelope.changes()) {
+            // UTF-8 cannot be shorter than the number of UTF-16 code units.
+            // Refuse over-budget output before growing the intermediate string.
+            int rowChars = PREFIX_CHANGE.length() + change.kind().name().length()
+                    + change.relativePath().length() + 2;
+            if (value.length() > MAX_BYTES - rowChars) {
+                throw new IllegalArgumentException("external delta wire byte budget exceeded");
+            }
             value.append(PREFIX_CHANGE)
                     .append(change.kind())
                     .append('\t')
@@ -143,14 +151,25 @@ public final class M3ExternalBuildWire {
         if (!content.endsWith("\n") || content.indexOf('\r') >= 0) {
             throw new IOException("external delta wire requires LF and final newline");
         }
-        String[] lines = content.split("\n", -1);
-        if (lines.length < 6 || !SCHEMA.equals(lines[0])) {
+        // A bounded cursor avoids splitting a whole IDE packet into thousands
+        // of temporary strings before admission of the source-owner row budget.
+        String[] header = new String[5];
+        int cursor = 0;
+        for (int i = 0; i < header.length; i++) {
+            int end = content.indexOf('\n', cursor);
+            if (end < 0 || end - cursor > MAX_LINE_CHARS) {
+                throw new IOException("unsupported external delta wire schema");
+            }
+            header[i] = content.substring(cursor, end);
+            cursor = end + 1;
+        }
+        if (!SCHEMA.equals(header[0])) {
             throw new IOException("unsupported external delta wire schema");
         }
-        String provider = field(lines[1], PREFIX_PROVIDER);
-        String encodedProject = field(lines[2], PREFIX_PROJECT);
-        String kind = field(lines[3], PREFIX_KIND);
-        String complete = field(lines[4], PREFIX_COMPLETE);
+        String provider = field(header[1], PREFIX_PROVIDER);
+        String encodedProject = field(header[2], PREFIX_PROJECT);
+        String kind = field(header[3], PREFIX_KIND);
+        String complete = field(header[4], PREFIX_COMPLETE);
         if (!(complete.equals("true") || complete.equals("false"))) {
             throw new IOException("noncanonical delta completeness flag");
         }
@@ -169,21 +188,38 @@ public final class M3ExternalBuildWire {
         } catch (IllegalArgumentException | CharacterCodingException invalid) {
             throw new IOException("invalid external project encoding", invalid);
         }
-        List<Change> changes = new ArrayList<>(lines.length - 6);
-        for (int index = 5; index < lines.length - 1; index++) {
-            String line = lines[index];
-            if (!line.startsWith(PREFIX_CHANGE)) {
+        List<Change> changes = new ArrayList<>();
+        String lastPath = null;
+        while (cursor < content.length()) {
+            if (changes.size() == M3ExternalBuildService.MAX_CHANGES) {
+                throw new IOException("external delta row budget exceeded");
+            }
+            int end = content.indexOf('\n', cursor);
+            if (end < 0 || end - cursor > MAX_LINE_CHARS
+                    || !content.startsWith(PREFIX_CHANGE, cursor)) {
                 throw new IOException("noncanonical external delta row");
             }
-            String[] row = line.split("\t", -1);
-            if (row.length != 3) {
+            int kindStart = cursor + PREFIX_CHANGE.length();
+            int separator = content.indexOf('\t', kindStart);
+            int extraSeparator = separator < 0 ? -1 : content.indexOf('\t', separator + 1);
+            if (separator <= kindStart || separator >= end
+                    || (extraSeparator >= 0 && extraSeparator < end)) {
                 throw new IOException("external delta row requires kind and path");
             }
             try {
-                changes.add(new Change(row[2], ChangeKind.valueOf(row[1]), null));
+                Change change = new Change(
+                        content.substring(separator + 1, end),
+                        ChangeKind.valueOf(content.substring(kindStart, separator)),
+                        null);
+                if (lastPath != null && lastPath.compareTo(change.relativePath()) >= 0) {
+                    throw new IOException("external changes must be sorted and unique");
+                }
+                changes.add(change);
+                lastPath = change.relativePath();
             } catch (IllegalArgumentException invalid) {
                 throw new IOException("invalid external delta change", invalid);
             }
+            cursor = end + 1;
         }
         try {
             return new Envelope(provider, project, kind, Boolean.parseBoolean(complete), changes);

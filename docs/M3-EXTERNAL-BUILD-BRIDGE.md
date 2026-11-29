@@ -38,6 +38,16 @@ unsafe paths, invalid SHA-256, malformed Unicode and excess size are refused.
 A sorted, packed array-backed report retains only paths, kinds and optional
 digest strings. Value records are materialized only when requested.
 
+### Bounded IDE packet decoding
+
+The UTF-8 `M3-IDE-DELTA-V1` reader uses a cursor rather than splitting the
+entire packet into file rows. Header and row lengths are bounded before
+constructing individual change records, and the 65,536-change limit is enforced
+**during** reading. The encoder refuses an oversized output before growing
+its intermediate string beyond the 8 MiB character budget; it retains an exact
+UTF-8 byte check. This is a memory-admission safeguard, not a new incremental
+compiler or proof that producer claims are complete.
+
 ## Eclipse JDT and m2e integration
 
 Eclipse Platform IResourceDelta plus IncrementalProjectBuilder remain the
