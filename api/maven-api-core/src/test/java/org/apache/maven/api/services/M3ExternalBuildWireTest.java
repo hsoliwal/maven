@@ -19,9 +19,10 @@
 package org.apache.maven.api.services;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import org.apache.maven.api.services.M3ExternalBuildService.Change;
 import org.apache.maven.api.services.M3ExternalBuildService.ChangeKind;
@@ -121,7 +122,7 @@ final class M3ExternalBuildWireTest {
     void acceptsMaximumBoundedRowsAndRejectsTheNextRow() throws Exception {
         var rows = new ArrayList<Change>(M3ExternalBuildService.MAX_CHANGES);
         for (int index = 0; index < M3ExternalBuildService.MAX_CHANGES; index++) {
-            rows.add(new Change("src/" + String.format("%05d", index) + ".java", ChangeKind.MODIFIED, null));
+            rows.add(new Change("src/" + String.format(Locale.ROOT, "%05d", index) + ".java", ChangeKind.MODIFIED, null));
         }
         var envelope = new M3ExternalBuildWire.Envelope("eclipse.m2e", "project", "AUTO", true, rows);
         byte[] packet = M3ExternalBuildWire.encode(envelope);
@@ -150,7 +151,7 @@ final class M3ExternalBuildWireTest {
         var rows = new ArrayList<Change>();
         String padding = "x".repeat(2_029);
         for (int index = 0; index < 5_000; index++) {
-            rows.add(new Change("src/" + String.format("%05d", index) + padding, ChangeKind.ADDED, null));
+            rows.add(new Change("src/" + String.format(Locale.ROOT, "%05d", index) + padding, ChangeKind.ADDED, null));
         }
         var envelope = new M3ExternalBuildWire.Envelope("eclipse.m2e", "project", "AUTO", true, rows);
         assertThrows(IllegalArgumentException.class, () -> M3ExternalBuildWire.encode(envelope));
