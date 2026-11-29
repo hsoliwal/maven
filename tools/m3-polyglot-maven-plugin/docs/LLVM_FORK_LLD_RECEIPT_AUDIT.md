@@ -151,3 +151,49 @@ remain unchanged; the existing auditor test owner is extended with
 negative inventory cases and genuine prior-artifact compatibility
 checks. Hosted exact-fork LLD source-build qualification remains an
 independent release gate.
+
+## Mandatory build-log closure and retry lineage
+
+The filename allowlist is not proof of a **complete** retained source-build
+artifact. The existing auditor incorrectly accepts an evidence set that
+contains all six synthetic success receipts and binary hash transcripts but
+omits the actual `configure.log`, `native-build.log`, IR/LLD Java compilation
+logs, and Java/Maven selection logs. This was reproduced with the exact
+merged verifier Git blob `9edecfc6592912532057404ef34c032944a5e54e`
+in both runner and archive modes. No LLVM tools were substituted.
+
+A successful independent receipt audit must require the original build
+provenance files already emitted by the existing producer: CMake configuration,
+Ninja native-build transcript, the Java-17 Maven consumer compilation, the
+original Maven prerequisite compilation and every original LLVM IR and LLD
+JDK17/JDK21 Java compiler transcript. Empty standalone `javac` stdout/stderr
+is valid when the original process exited successfully, so the corresponding
+compile-log **file must exist** but is not required to be nonempty.
+The actual CMake/Ninja logs must contain nonempty build output and no explicit
+terminal failure. The CMake transcript's `Configuring done` and
+`Generating done` witnesses are additionally required.
+
+The original JDK17 and IR/LLD JDK17/JDK21 Java/Maven version transcripts
+must exist and contain the recorded **matching major Java version**. The
+auditor must reject missing, conflicting or apparently substituted version
+evidence; a final `PASS` marker alone is not a replacement for the
+selected Java/Maven toolchain's original output.
+
+The original bounded Maven prerequisite always emits
+`maven-test-compile-attempt-1.log`; it may also emit contiguous
+`attempt-2` and `attempt-3` after a source-controlled Maven Central 429.
+Require attempt 1, no gaps, and exact byte equality of
+`maven-test-compile.log` with the **final** attempted log.
+Earlier attempt logs must contain the observed Maven Central HTTP 429
+artifact-resolution failure. Their expected `[ERROR]` lines do not
+represent a successful Maven compile and must not be used as success
+witnesses; the final log already has the existing `BUILD SUCCESS` gate.
+The retry limit remains three and is not extended or invoked by this audit.
+
+Archive mode validates the recorded log closure and identity only, not
+the absent executable bytes; runner mode independently rehashes all
+nine existing LLVM tools. These stricter tests do not change CMake/Ninja,
+Maven `TaskRunner`, SPI providers, compiler/linker options, native
+cache exclusion, the existing CI workflow, or the artifact filename.
+A clean static receipt audit remains a **different gate** from actual
+source-built LLD execution and the hosted JDK17/JDK21 runtime results.
