@@ -134,8 +134,10 @@ final class M3ExternalBuildWireTest {
     void refusesOversizedHeadersRowsAndExtraColumns() {
         var empty = new M3ExternalBuildWire.Envelope("eclipse.m2e", "project", "AUTO", true, List.of());
         String header = new String(M3ExternalBuildWire.encode(empty), StandardCharsets.UTF_8);
-        String largeHeader =
-                "M3-IDE-DELTA-V1\nprovider\t" + "x".repeat(5_000) + "\n" + header.substring(header.indexOf("project64\t"));
+        String largeHeader = "M3-IDE-DELTA-V1\nprovider\t"
+                + "x".repeat(5_000)
+                + "\n"
+                + header.substring(header.indexOf("project64\t"));
         assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(largeHeader.getBytes(StandardCharsets.UTF_8)));
         String largeRow = header + "change\tMODIFIED\t" + "x".repeat(5_000) + "\n";
         assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(largeRow.getBytes(StandardCharsets.UTF_8)));
