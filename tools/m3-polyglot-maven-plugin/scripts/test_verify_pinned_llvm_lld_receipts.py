@@ -67,6 +67,18 @@ class Fixture:
             self.write(f"llvm-lld-jdk{lane}-native.log", "PASS: 55 " + V.LLD_MARKER + "\n")
         for name in ("maven-test-compile.log", "maven-jdk17-test-compile.log"):
             self.write(name, "[INFO] BUILD SUCCESS\n")
+        self.write("configure.log", "-- Configuring done (1.0s)\n-- Generating done (0.1s)\n")
+        self.write("native-build.log", "[1/2] Compiling source\n[2/2] Linking CXX executable bin/lld\n")
+        self.write("java17-version.log", 'openjdk version "17.0.21" 2026-10-20\n')
+        self.write("maven17-version.log", "Apache Maven 3.10.1\nJava version: 17.0.21, vendor: fixture\n")
+        for lane in (17, 21):
+            for kind in ("ir", "lld"):
+                self.write(f"llvm-{kind}-java{lane}-version.log",
+                           f'openjdk version "{lane}.0.13" 2026-10-20\n')
+                self.write(f"llvm-{kind}-maven{lane}-version.log",
+                           f"Apache Maven 3.10.1\nJava version: {lane}.0.13, vendor: fixture\n")
+                self.write(f"llvm-{kind}-jdk{lane}-compile.log", "")
+        self.write("maven-test-compile-attempt-1.log", "[INFO] BUILD SUCCESS\n")
         (self.build / "CMakeCache.txt").write_text(
             "LLVM_ENABLE_PROJECTS:STRING=clang;lld\n"
             "LLVM_TARGETS_TO_BUILD:STRING=X86;WebAssembly\n"
@@ -143,8 +155,13 @@ class ReceiptAuditTests(unittest.TestCase):
         self.assertIn("unexpected ZIP path", result.stderr)
 
     def test_known_retry_logs_preserve_proof(self) -> None:
-        for n in (1, 2, 3):
-            self.f.write(f"maven-test-compile-attempt-{n}.log", "[INFO] bounded retry log\n")
+        error = ("[ERROR] The following artifacts could not be resolved: plugin (absent): "
+                 "Could not transfer artifact plugin from/to central "
+                 "(https://repo.maven.apache.org/maven2): HTTP Status: 429\n")
+        for n in (1, 2):
+            self.f.write(f"maven-test-compile-attempt-{n}.log", error)
+        self.f.write("maven-test-compile-attempt-3.log",
+                     (self.f.evidence / "maven-test-compile.log").read_text())
         self.assertEqual(self.f.cli().returncode, 0)
         self.assertEqual(self.f.cli(archived=True).returncode, 0)
 
@@ -152,6 +169,77 @@ class ReceiptAuditTests(unittest.TestCase):
         result = self.f.cli(archived=archived)
         self.assertNotEqual(result.returncode, 0, reason + ": " + result.stdout)
         self.assertIn("FAIL:", result.stderr, reason + ": " + result.stderr)
+
+    def test_missing_configure_log_refused(self) -> None:
+        (self.f.evidence / "configure.log").unlink()
+        self.refuses("source-build configuration missing")
+        self.refuses("source-build configuration absent from ZIP", archived=True)
+
+    def test_missing_native_build_log_refused(self) -> None:
+        (self.f.evidence / "native-build.log").unlink()
+        self.refuses("source-built native compile log missing")
+        self.refuses("source-built native compile log missing from ZIP", archived=True)
+
+    def test_broken_cmake_configure_receipt_refused(self) -> None:
+        self.f.write("configure.log", "-- Configuring done\n")
+        self.refuses("source-built configuration never generated")
+
+    def test_empty_native_build_log_refused(self) -> None:
+        self.f.write("native-build.log", "")
+        self.refuses("missing source-built Ninja witness")
+
+    def test_missing_ir_java_compile_log_refused(self) -> None:
+        (self.f.evidence / "llvm-ir-jdk21-compile.log").unlink()
+        self.refuses("missing original Javac invocation log")
+        self.refuses("missing original Javac invocation log in ZIP", archived=True)
+
+    def test_missing_lld_java_compile_log_refused(self) -> None:
+        (self.f.evidence / "llvm-lld-jdk17-compile.log").unlink()
+        self.refuses("missing original LLD Javac invocation log")
+
+    def test_empty_original_javac_log_allowed(self) -> None:
+        self.assertEqual((self.f.evidence / "llvm-ir-jdk21-compile.log").stat().st_size, 0)
+        self.assertEqual(self.f.cli().returncode, 0)
+        self.assertEqual(self.f.cli(archived=True).returncode, 0)
+
+    def test_wrong_java_major_refused(self) -> None:
+        self.f.change("llvm-lld-java17-version.log", '"17.0.13"', '"21.0.13"')
+        self.refuses("wrong Java runtime in JDK17 LLD lane")
+        self.refuses("wrong Java runtime in archive", archived=True)
+
+    def test_wrong_maven_java_major_refused(self) -> None:
+        self.f.change("llvm-ir-maven21-version.log", "Java version: 21", "Java version: 17")
+        self.refuses("Maven JDK mismatch")
+
+    def test_missing_jdk17_maven_version_refused(self) -> None:
+        (self.f.evidence / "maven17-version.log").unlink()
+        self.refuses("missing original Java17 Maven selection")
+
+    def test_missing_first_maven_attempt_refused(self) -> None:
+        (self.f.evidence / "maven-test-compile-attempt-1.log").unlink()
+        self.refuses("missing prerequisite attempt one")
+        self.refuses("missing prerequisite attempt one in ZIP", archived=True)
+
+    def test_noncontiguous_maven_attempts_refused(self) -> None:
+        (self.f.evidence / "maven-test-compile-attempt-2.log").write_text("[INFO] BUILD SUCCESS\n")
+        self.refuses("missing first Maven attempt before second")
+
+    def test_final_maven_attempt_mismatch_refused(self) -> None:
+        self.f.write("maven-test-compile-attempt-1.log", "[INFO] BUILD SUCCESS\nextra\n")
+        self.refuses("published final Maven log must match actual last attempt")
+
+    def test_non_429_intermediate_maven_attempt_refused(self) -> None:
+        self.f.write("maven-test-compile-attempt-1.log", "[ERROR] COMPILATION ERROR\n")
+        self.f.write("maven-test-compile-attempt-2.log", "[INFO] BUILD SUCCESS\n")
+        self.refuses("compilation failure cannot count as a 429 retry")
+        self.refuses("compilation failure cannot count as a ZIP retry", archived=True)
+
+    def test_429_warning_only_intermediate_refused(self) -> None:
+        self.f.write("maven-test-compile-attempt-1.log",
+                     "[WARNING] Could not transfer artifact from/to central "
+                     "(https://repo.maven.apache.org/maven2): HTTP Status: 429\n")
+        self.f.write("maven-test-compile-attempt-2.log", "[INFO] BUILD SUCCESS\n")
+        self.refuses("warning-only 429 cannot authorize a Maven retry")
 
     def test_valid_synthetic_runner(self) -> None:
         result = self.f.cli()
