@@ -42,3 +42,56 @@ jobs:
           bash tools/m3-ide-bridge/verification/verify-ide-wire.sh
           git diff --check
           git diff --exit-code -- api/maven-api-core impl/maven-impl tools/m3-ide-bridge/verification
+
+  native-maven-junit:
+    name: Original Maven API Jupiter tests (JDK 21)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: |
+            pom.xml
+            api/maven-api-core/pom.xml
+      - name: Bootstrap pinned original Maven 4 CLI
+        shell: bash
+        run: |
+          mvn -B -ntp org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper '-Dmaven=4.0.0-rc-7'
+      - name: Compile Maven API modules and run actual IDE wire Jupiter tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./mvnw -B -ntp -pl api/maven-api-core -am \
+            -Dtest=M3ExternalBuildWireTest -Dsurefire.failIfNoSpecifiedTests=false \
+            test
+      - name: Require a non-skipped original Maven JUnit report
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          reports = list(Path('api/maven-api-core/target/surefire-reports').glob('TEST-*M3ExternalBuildWireTest.xml'))
+          if len(reports) != 1:
+              raise SystemExit('MISSING_OR_DUPLICATE_ORIGINAL_MAVEN_JUNIT_REPORT')
+          root = ET.parse(reports[0]).getroot()
+          fields = {key: int(root.get(key, '-1')) for key in ('tests', 'errors', 'failures', 'skipped')}
+          if fields['tests'] < 8 or any(fields[key] != 0 for key in ('errors', 'failures', 'skipped')):
+              raise SystemExit('MAVEN_JUNIT_INCOMPLETE_OR_FAILED ' + str(fields))
+          print('M3_IDE_WIRE_NATIVE_MAVEN_JUNIT_PASS', fields)
+          PY
+      - name: Retain real Maven JUnit results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m3-ide-wire-native-maven-junit-jdk21
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            api/maven-api-core/target/surefire-reports/**
