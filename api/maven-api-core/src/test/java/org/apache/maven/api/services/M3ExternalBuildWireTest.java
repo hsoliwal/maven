@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Random;
 
 import org.apache.maven.api.services.M3ExternalBuildService.Change;
 import org.apache.maven.api.services.M3ExternalBuildService.ChangeKind;
@@ -155,6 +156,25 @@ final class M3ExternalBuildWireTest {
         }
         var envelope = new M3ExternalBuildWire.Envelope("eclipse.m2e", "project", "AUTO", true, rows);
         assertThrows(IllegalArgumentException.class, () -> M3ExternalBuildWire.encode(envelope));
+    }
+
+    @Test
+    void deterministicRandomizedRoundTripIsByteCanonical() throws Exception {
+        Random random = new Random(20261129L);
+        for (int scenario = 0; scenario < 300; scenario++) {
+            List<Change> rows = new ArrayList<>();
+            int count = random.nextInt(96);
+            for (int index = 0; index < count; index++) {
+                String relativePath = "src/" + String.format(Locale.ROOT, "%05d", index)
+                        + (random.nextBoolean() ? "é" : "雪");
+                rows.add(new Change(relativePath, ChangeKind.values()[random.nextInt(3)], null));
+            }
+            var original = new M3ExternalBuildWire.Envelope("eclipse.m2e", "résumé 雪", "AUTO", true, rows);
+            byte[] serialized = M3ExternalBuildWire.encode(original);
+            var decoded = M3ExternalBuildWire.decode(serialized);
+            assertEquals(original, decoded);
+            assertArrayEquals(serialized, M3ExternalBuildWire.encode(decoded));
+        }
     }
 
     private static Generation generation(long number, boolean complete) {
