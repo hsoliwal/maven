@@ -133,3 +133,56 @@ PowerShell, LLVM binary provenance, or a full native Maven build. Those gates
 remain **NOT_RUN / HOLD** while Actions checks are not available. A merge
 does not retroactively qualify the earlier missing runtime evidence, and this
 change makes no native cache/M3DB admission decision.
+
+## Original LLVM tool role and `bin` directory alias custody (30 November)
+
+After PR #338 merged, the exact source verifier (Git blob
+`5521cee6de9b3b55037ad5f3021dc6a9785ff01d`) still checked aliases
+for the **installation root**, but did not inspect the selected **`bin`
+directory** or restrict **individual executable file symlinks** by LLVM role.
+Matching preflight SHA-256 values alone could not detect a tool-selection
+identity error when the receipt consistently described an unexpected alias.
+
+Two genuinely observed false accepts on the unchanged merged code:
+
+- A `bin` directory symlink pointing to another directory **inside** the
+  same LLVM home; all six canonical paths, digest records and native-smoke
+  fields still matched.
+- A forged `opt.exe` file symlink to `clang.exe`, with the recorded
+  `opt` digest recalculated to match Clang's bytes. The original verifier
+  returned six successful digests, although the optimizer's executable
+  identity had been replaced by a compiler. Likewise, `clang++.exe` pointing
+  to an unrelated original LLVM tool was accepted.
+
+The verifier now calls the existing symlink/junction/reparse-point ancestor
+guard on the **actual executable parent directory** before hashing. It
+rejects unapproved **file symlinks** for every role except the existing
+documented `clang++.exe` → `clang.exe` same-installation alias. That
+narrow compatibility is preserved: Clang's driver dispatch uses
+`argv[0]`; no flag or command vector is rewritten. Unexpected Windows
+file reparse points, including non-symlink native aliases, fail closed.
+The original `clang++.exe` symlink-outside-home refusal remains unchanged.
+
+Six new negative tests cover the real in-home `bin` directory alias, real
+`opt` → `clang` substitution, real `clang++` → `opt` substitution,
+simulated Windows tool-file reparse attribute, simulated Windows `bin`
+junction/reparse attribute and an actual subprocess test refusing a
+misaliased optimizer without printing a false PASS transcript.
+
+**Prepatch negative control:** exact merged source, new 29-method suite:
+**6 FAIL / 23 PASS**; every failure was an unintended false acceptance.
+**Postpatch:** all **29/29 tests PASS**, three complete serial Python 3.13
+runs, retaining the original 23 source test methods and the legitimate
+in-home `clang++` → `clang` positive contract. Both tested source files
+were independently matched to the merged Git blobs before modification;
+the code diff affects only the path-admission atom. No standard LLVM
+binaries, C++/JNI, Maven core, TaskRunner, native output-cache, M3DB,
+public ABI, tool selectors or CI matrix are modified.
+
+**Admission remains HOLD:** Linux simulation of Windows reparse-point flags
+is not a real NTFS junction execution, and neither this proof nor the
+historical LLVM fork source-build test qualifies Clang 22/MSVC, Windows
+native Maven execution, updated source-built ORC/JNI or the full reactor.
+Actions currently has no receiving-head check run. This is an additive
+read-only verifier improvement, not artifact-origin attestation or a
+guarantee against concurrent file replacement.

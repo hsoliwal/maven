@@ -274,6 +274,92 @@ class WindowsReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "size"):
                 GATE.verify(self.receipt, self.home)
 
+    def test_bin_directory_symlink_within_home_refused(self) -> None:
+        # A bin junction can point at a different in-home tool inventory while
+        # retaining all six original hashes and otherwise valid TSV paths.
+        original_bin = self.home / "bin"
+        moved_bin = self.home / "other-tool-directory"
+        original_bin.rename(moved_bin)
+        try:
+            original_bin.symlink_to(moved_bin, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("platform refuses directory symlink creation")
+        self._write()
+        with self.assertRaisesRegex(ValueError, "aliased"):
+            GATE.verify(self.receipt, self.home)
+
+    def test_opt_symlink_to_clang_refused_even_when_hash_matches(self) -> None:
+        # opt must not be silently served by another driver under matching
+        # byte hashes. The clang++ -> clang dispatch alias is a distinct case.
+        optimizer = self.binary["opt"]
+        optimizer.unlink()
+        try:
+            optimizer.symlink_to(self.binary["clang"])
+        except (OSError, NotImplementedError):
+            self.skipTest("platform refuses tool file symlink creation")
+        self._write()
+        with self.assertRaisesRegex(ValueError, "unapproved.*symlink"):
+            GATE.verify(self.receipt, self.home)
+
+    def test_clangxx_symlink_to_unrelated_tool_refused(self) -> None:
+        cpp = self.binary["clang++"]
+        cpp.unlink()
+        try:
+            cpp.symlink_to(self.binary["opt"])
+        except (OSError, NotImplementedError):
+            self.skipTest("platform refuses tool file symlink creation")
+        self._write()
+        with self.assertRaisesRegex(ValueError, "unapproved.*symlink"):
+            GATE.verify(self.receipt, self.home)
+
+    def test_windows_file_reparse_point_refused_simulated(self) -> None:
+        original_lstat = Path.lstat
+        optimizer = self.binary["opt"]
+        def reparse_opt(path: Path):
+            result = original_lstat(path)
+            if path == optimizer:
+                class ReparseStat:
+                    st_mode = result.st_mode
+                    st_file_attributes = 0x400
+                return ReparseStat()
+            return result
+        with mock.patch.object(Path, "is_junction", lambda _path: False, create=True):
+            with mock.patch.object(Path, "lstat", reparse_opt):
+                with self.assertRaisesRegex(ValueError, "aliased.*tool"):
+                    GATE.verify(self.receipt, self.home)
+
+    def test_windows_bin_junction_flag_refused_simulated(self) -> None:
+        original_lstat = Path.lstat
+        bin_directory = self.home / "bin"
+        def reparse_bin(path: Path):
+            result = original_lstat(path)
+            if path == bin_directory:
+                class ReparseStat:
+                    st_mode = result.st_mode
+                    st_file_attributes = 0x400
+                return ReparseStat()
+            return result
+        with mock.patch.object(Path, "is_junction", lambda _path: False, create=True):
+            with mock.patch.object(Path, "lstat", reparse_bin):
+                with self.assertRaisesRegex(ValueError, "aliased.*bin"):
+                    GATE.verify(self.receipt, self.home)
+
+    def test_cli_rejects_optimizer_alias_without_success_transcript(self) -> None:
+        path = self.binary["opt"]
+        path.unlink()
+        try:
+            path.symlink_to(self.binary["clang"])
+        except (OSError, NotImplementedError):
+            self.skipTest("platform refuses tool file symlink creation")
+        self._write()
+        process = subprocess.run(
+            [sys.executable, str(SOURCE), "--receipt", str(self.receipt),
+             "--llvm-home", str(self.home)], capture_output=True, text=True
+        )
+        self.assertNotEqual(process.returncode, 0)
+        self.assertNotIn("PASS:", process.stdout)
+        self.assertIn("opt", process.stderr)
+
     def test_relative_home_refused(self) -> None:
         with self.assertRaisesRegex(ValueError, "relative"):
             GATE.verify(self.receipt, Path("LLVM"))

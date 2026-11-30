@@ -105,6 +105,21 @@ def verify(receipt: Path, llvm_home: Path) -> dict[str, str]:
         resolved = binary.resolve(strict=True)
         if not resolved.is_relative_to(canonical_home):
             raise ValueError("native executable resolves outside selected toolchain: " + tool)
+        # Pin the actual bin directory, not merely the installation root.
+        # A junction or symlink to another in-home directory would otherwise
+        # satisfy the textual bin/<tool>.exe path and SHA-256 identity.
+        _refuse_aliased_ancestors(binary.parent, "selected LLVM bin")
+        if binary.is_symlink():
+            # Clang++ is deliberately installed as a symlink to Clang on some
+            # LLVM installations: argv[0] still selects the C++ driver.
+            # Other tool aliases have no such admitted role equivalence.
+            clang_target = llvm_home / "bin" / "clang.exe"
+            if tool != "clang++" or resolved != clang_target.resolve(strict=True):
+                raise ValueError("unapproved LLVM tool symlink: " + tool)
+        elif (hasattr(binary, "is_junction") and binary.is_junction()) or (
+            getattr(binary.lstat(), "st_file_attributes", 0) & 0x400
+        ):
+            raise ValueError("aliased LLVM tool reparse point: " + tool)
         actual_digest = _file_sha256(binary)
         if actual_digest != expected_digest:
             raise ValueError("native executable changed after preflight: " + tool)
