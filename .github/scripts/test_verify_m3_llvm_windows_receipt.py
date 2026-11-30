@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import hashlib
+import subprocess
+import sys
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -178,6 +180,30 @@ class WindowsReceiptTests(unittest.TestCase):
             self.skipTest("platform refuses test symlink creation")
         with self.assertRaisesRegex(ValueError, "aliased"):
             GATE.verify(self.receipt, self.home)
+
+    def test_cli_prints_ordered_six_binary_receipts(self) -> None:
+        process = subprocess.run(
+            [sys.executable, str(SOURCE), "--receipt", str(self.receipt),
+             "--llvm-home", str(self.home)], capture_output=True, text=True, check=True
+        )
+        self.assertEqual(process.stderr, "")
+        lines = process.stdout.splitlines()
+        self.assertEqual(len(lines), len(GATE.TOOLS) + 1)
+        self.assertEqual(lines[0],
+                         f"PASS: Windows LLVM {GATE.VERSION} receipt, six unchanged executables and real MSVC C++20 proof")
+        expected = [f"{tool}\t{hashlib.sha256(self.binary[tool].read_bytes()).hexdigest()}"
+                    for tool in GATE.TOOLS]
+        self.assertEqual(lines[1:], expected)
+
+    def test_cli_refuses_a_changed_tool_without_a_success_log(self) -> None:
+        self.binary["llvm-link"].write_bytes(b"changed LLVM tool bytes")
+        process = subprocess.run(
+            [sys.executable, str(SOURCE), "--receipt", str(self.receipt),
+             "--llvm-home", str(self.home)], capture_output=True, text=True
+        )
+        self.assertNotEqual(process.returncode, 0)
+        self.assertNotIn("PASS:", process.stdout)
+        self.assertIn("llvm-link", process.stderr)
 
     def test_relative_home_refused(self) -> None:
         with self.assertRaisesRegex(ValueError, "relative"):
