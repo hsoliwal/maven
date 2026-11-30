@@ -34,19 +34,21 @@ was built from that fork, nor does it certify a Fortran runtime, cross-target
 sysroot/ABI, or full Maven Java CI.** The new workflow does not change
 production Maven Core, provider cache eligibility or the full Java CI matrix.
 
-The workflow is intended as a focused prerequisite for a separately reviewed
-full-CI toolchain update. Keep its first receiving PR draft until the Windows
-hosted job executes and publishes its original unskipped evidence. Existing
-Linux exact-source binary receipts and Windows package provenance must remain
-distinct; neither can authorize native output-cache reuse.
+The workflow entered `master` through PR #323 and its YAML was repaired by
+PR #334; PR #333 separately installed the pinned host toolchain in Java CI.
+Those merges did **not** supply a new Windows runtime qualification: the
+current GitHub Actions evidence remains unobserved. Keep subsequent proof
+changes in DRAFT/HOLD until the native job actually executes and retains its
+unskipped test evidence. Linux exact-source binaries and Windows upstream
+host packages remain distinct; neither can authorize native output-cache reuse.
 
 ## Read-only CI source-owner and trigger admission
 
 The `.github/scripts/verify-m3-llvm-windows-triggers.py` check runs **before**
-the compiler installer. It admits exactly 20 literal path triggers, the master
+the compiler installer. It admits exactly 23 literal path triggers, the master
 PR destination, the explicitly enumerated opened/reopened/synchronize/review
 events, manual dispatch, and a read-only contents permission. Its Python
-standard-library self-test generates **21 negative mutations** and requires
+standard-library self-test generates **24 negative mutations** and requires
 each to fail, including trigger removal/duplication, wildcard/alias entry,
 unexpected event, missing required native assertion, missing post-run SHA-256
 verification, changed LLVM version or installer digest, and forbidden bypasses.
@@ -74,6 +76,8 @@ See [Windows LLVM binary receipt closure](LLVM_WINDOWS_BINARY_RECEIPT_CLOSURE.md
 for the shared read-only six-tool SHA-256 and exact-path verification now used
 after Windows native execution in both the isolated workflow and main Java CI.
 It rejects missing/altered tools, source-path substitutions and incomplete
-C++20 smoke proof records; synthetic refusal tests are separate from the
+C++20 smoke proof records; its ordered six-digest post-run transcript is
+retained in `post-native-binary-identity.log` beside the original preflight
+receipt. Synthetic refusal tests are separate from the
 still-unrun Windows/MSVC acceptance. Main Java CI's earlier Java 27
 non-blocking policy remains a distinct unresolved gate.
