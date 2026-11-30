@@ -33,11 +33,37 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _refuse_aliased_ancestors(path: Path, description: str) -> None:
+    """Refuse aliases in any path component, including Windows junctions.
+
+    Windows reparse-point attributes are checked as a fallback for Python
+    runtimes without Path.is_junction(). Missing nodes are handled by the
+    caller's original existence checks; inaccessible nodes fail closed.
+    """
+    for component in (path, *path.parents):
+        if component.is_symlink() or (
+            hasattr(component, "is_junction") and component.is_junction()
+        ):
+            raise ValueError("aliased " + description + " ancestor: " + str(component))
+        try:
+            attributes = getattr(component.lstat(), "st_file_attributes", 0)
+        except FileNotFoundError:
+            continue
+        if attributes & 0x400:  # Windows FILE_ATTRIBUTE_REPARSE_POINT
+            raise ValueError("aliased " + description + " ancestor: " + str(component))
+
+
 def verify(receipt: Path, llvm_home: Path) -> dict[str, str]:
     """Refuse missing, forged, aliased, changed or incomplete Windows tools."""
+    if not receipt.is_absolute():
+        raise ValueError("relative Windows LLVM receipt path")
+    _refuse_aliased_ancestors(receipt, "Windows LLVM receipt")
     if not receipt.is_file() or receipt.is_symlink():
         raise ValueError("missing or aliased Windows LLVM receipt")
-    raw = receipt.read_bytes()
+    # Limit the read itself, not merely the size check after allocation.
+    # A forged multi-gigabyte sparse receipt must not consume unbounded heap.
+    with receipt.open("rb") as stream:
+        raw = stream.read(MAX_RECEIPT_BYTES + 1)
     if not raw or len(raw) > MAX_RECEIPT_BYTES or raw.startswith(b"\xef\xbb\xbf"):
         raise ValueError("noncanonical Windows LLVM receipt size or BOM")
     if b"\x00" in raw or b"\r" in raw.replace(b"\r\n", b""):
@@ -59,8 +85,9 @@ def verify(receipt: Path, llvm_home: Path) -> dict[str, str]:
         raise ValueError("native host installer SHA-256 is not pinned")
     if records[-1] != ["windows_msvc_stl_cpp20_compile_link_run", "PASS"]:
         raise ValueError("real C++20 MSVC STL smoke proof is absent")
-    if not llvm_home.is_absolute() or llvm_home.is_symlink() or not llvm_home.is_dir():
+    if not llvm_home.is_absolute() or not llvm_home.is_dir():
         raise ValueError("selected LLVM home is absent, relative or aliased")
+    _refuse_aliased_ancestors(llvm_home, "selected LLVM home")
     canonical_home = llvm_home.resolve(strict=True)
     results: dict[str, str] = {}
     for tool, row in zip(TOOLS, records[2:-1], strict=True):
