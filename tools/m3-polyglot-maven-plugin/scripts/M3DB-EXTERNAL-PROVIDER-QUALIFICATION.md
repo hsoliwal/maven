@@ -79,3 +79,9 @@ a stray carriage return, or any changed Java source remains a hard refusal.
 The isolated extractor's synthetic fixture also tests CRLF acceptance and
 source/line-ending refusals. This normalization is for custody of reviewed
 Java source text; it does not permit M3DB content-cache admission by metadata.
+
+The same extractor also supports `--self-test` for source-method parsing
+mechanics (no original checkout needed): it refuses duplicate/unbalanced
+method declarations and handles braces in comments and string literals. CI
+runs this before the original six-source SHA-pinned execution. A self-test
+alone does not qualify the original Maven implementation or its cache keys.

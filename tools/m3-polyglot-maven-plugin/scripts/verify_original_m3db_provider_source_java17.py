@@ -336,6 +336,24 @@ def run(sources: dict[str, str]) -> str:
         return test.stdout.strip()
 
 
+def self_test() -> None:
+    # Exercise source lexer against comments and string literals containing
+    # misleading braces; duplicate and incomplete declarations must refuse.
+    source = 'static int sample() { String text = "}"; /* { */ if (text.length() == 1) { return 3; } return 4; }'
+    extracted = method(source, 'static int sample()')
+    if extracted != source:
+        raise ValueError('method extraction lost the original source bytes')
+    for invalid, reason in ((source + '\n' + source, 'duplicate'),
+                            (source[:-1], 'unbalanced')):
+        try:
+            method(invalid, 'static int sample()')
+        except ValueError:
+            pass
+        else:
+            raise ValueError(f'{reason} method unexpectedly accepted')
+    print('PASS: method extraction retains braces/quotes and refuses duplicate/incomplete sources')
+
+
 def main() -> None:
     sources = read_sources(ROOT)
     run(sources)
@@ -343,7 +361,12 @@ def main() -> None:
 
 if __name__ == '__main__':
     try:
-        main()
+        if len(sys.argv) == 2 and sys.argv[1] == '--self-test':
+            self_test()
+        elif len(sys.argv) == 1:
+            main()
+        else:
+            raise ValueError('unexpected verification arguments')
     except (OSError, ValueError, RuntimeError) as failure:
         print(f'FAIL CLOSED: {failure}', file=sys.stderr)
         raise SystemExit(1) from failure

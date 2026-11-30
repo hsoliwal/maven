@@ -33,6 +33,11 @@ jobs:
       - name: Require valid manual original Maven qualification script
         shell: bash
         run: bash -n tools/m3-polyglot-maven-plugin/scripts/qualify-m3db-external-provider.sh
+      - name: Require deterministic original method extractor mechanics
+        shell: bash
+        run: |
+          python3 tools/m3-polyglot-maven-plugin/scripts/verify_original_m3db_provider_source_java17.py --self-test
+
       - name: Execute exact Maven owner method bodies and SHA under Java17
         shell: bash
         run: |
