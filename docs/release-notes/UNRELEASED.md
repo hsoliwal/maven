@@ -21,17 +21,19 @@ SPDX-License-Identifier: Apache-2.0
 >   next to them. Most of this fork's pull requests report test counts and
 >   contract results, not timings. None of the numbers comes from a CI
 >   benchmark.
-> - **There is no CI evidence for the current `master`.** GitHub has paused
->   Actions on this fork; nothing has run since 2026-11-25. See "Test status".
+> - **There is no CI evidence for the current `master`.** No Actions workflow
+>   has run on this fork since 2026-11-25 14:28 UTC (run 45634377089). See
+>   "Test status".
 
 ## Open before release
 
 These owner decisions are open. These notes do not decide them.
 
-- **CI of record.** GitHub has paused Actions on this fork. 17 of the 22 pull
-  requests merged since the last Java CI run have never run in CI. Open:
-  re-enable Actions or name another CI of record, then run `maven.yml` on the
-  release commit.
+- **CI of record.** No Actions workflow has run on this fork since
+  2026-11-25 14:28 UTC (run 45634377089). Of the 22 pull requests merged since
+  the last Java CI run, 16 (#319 to #334) have no run at all, and #315 ran only
+  on earlier commits. Open: get workflows running on this fork again or name
+  another CI of record, then run `maven.yml` on the release commit.
 - **Coordinates and naming.** The fork still uses upstream's coordinates:
   `org.apache.maven:*:4.2.0-SNAPSHOT`, the same as upstream `master`.
   - With `-Pplugins`, the bundled plugins use the stock
@@ -50,9 +52,10 @@ These owner decisions are open. These notes do not decide them.
   from upstream".
 - **Pull requests merged while marked HOLD or DRAFT.** #16, #28, #29, #267,
   #270, #271, #283, #285, #312, #313, #314, #318 and #321 have HOLD or DRAFT in
-  their titles. #330's body says DRAFT/HOLD, and the bodies of many other
-  merged pull requests (for example #326 to #331) ask to keep them as drafts or
-  on HOLD. Their content is on `master`. Open: accept them as released
+  their titles. #14, #16, #17 and #26 were merged while still marked as drafts
+  on GitHub. #330's body says DRAFT/HOLD, and the bodies of many other merged
+  pull requests (for example #326 to #331) ask to keep them as drafts or on
+  HOLD. Their content is on `master`. Open: accept them as released
   content, or revert them.
 - **JDK matrix and Windows LLVM.** #333 lets the Java 27 legs of `full-build`
   and `integration-tests` fail without failing the run, and installs a pinned
@@ -189,9 +192,13 @@ Javadoc only.
   the packet with a cursor and checks the row limit before it builds the next
   change, instead of splitting the whole packet first. Header and row lines are
   limited to 4,096 characters. #329 reports 622 passing assertions in a local
-  Java 21 smoke test under `-Xmx96m`. #330 adds a differential test against the
-  previous codec (5,606 cases, passed locally on two copies of the old code);
-  it has not run against `master`.
+  Java 21 smoke test under `-Xmx96m`. Its later local run (625 checks) used a
+  reconstructed, earlier formatting-equivalent version of the code, not the
+  merged commit. The test class's JUnit methods, including the four new ones,
+  were run only through a reflective shim on that version, never under JUnit
+  or Maven. #330 adds a
+  differential test against the previous codec (5,606 cases, passed locally on
+  two copies of the old code); it has not run against `master`.
 
 ## Opt-in features (off by default)
 
@@ -200,7 +207,7 @@ Javadoc only.
 | Continuous builds on file changes | `-Dm3.watch=true` | Needs an M3JDK21 runtime with module `org.m3jdk.file` (`docs/M3-WATCH.md`). |
 | Reuse of resources, compiler and jar goal results per module | `-Dm3.lifecycle.incremental=true` | Only some plugin versions qualify; the default bindings do not (see "Known limitations"). |
 | Review suggestions after a build | `-Dm3.smart.suggest=true` | Deterministic; needs no model, network or provider artifact. Adding `-Doptionllm=true` permits model commentary, which needs an operator-supplied adviser JAR and ChromeLLM JAR pinned by SHA-256 (`docs/M3_OPTIONAL_BUILD_SUGGESTIONS.md`). Downloads stay off unless `m3.smart.llmAllowDownloads=true`, and `-o` always wins (#315). |
-| LLM build advice before and after each module | `-Dchromellm.advice=true` | Uses the `lib/ext` extension (#114). Advisory only; never changes the build result. The `-Pchromellm-advice` profile in the root `pom.xml` applies only when building this repository. |
+| LLM build advice before and after each module | `-Dchromellm.advice=true` | Uses the `lib/ext` extension (#114). Advisory only; never changes the build result. When building this repository, the same property, or `-Pchromellm-advice`, also activates the root `pom.xml`'s `chromellm-advice` profile. |
 | Compiler facts for javac | `-Dm3.ast=true`, `-Dm3.ast.buildFacts=true` | Applies to `org.apache.maven.plugins` compiler executions only. |
 | Bundled default-lifecycle plugins | build the distribution with `-Pplugins` | See below. |
 | Polyglot (Ant/Make-style) lifecycle | `-Dm3.polyglot.lifecycle=true` | Uses the polyglot plugin from `lib/ext`. |
@@ -341,19 +348,25 @@ CI and documentation:
       three logs were not downloaded;
     - the Linux Java 21 full build: Javadoc errors in
       `LlvmToolchainEvidence.java:183-184`, which #313 fixed afterwards.
-- **Since that run,** 22 pull requests were merged (#313 to #334). 17 of them
-  (#315 and #319 to #334) have no Actions run at all. The fixes in #313, #316,
-  #319, #323, #333 and #334 have not run on `master`.
-- GitHub has paused Actions on this fork. The last run of any workflow is run
-  45634377089, on 2026-11-25 at 14:28 UTC.
+- **Since that run,** 22 pull requests were merged (#313 to #334). 16 of them
+  (#319 to #334) have no Actions run at all. #315 ran 12 times on earlier
+  commits (the last Java CI run, 45626634356, failed) but not on the commit
+  that was merged. The fixes in #313, #316, #319, #323, #333 and #334 have not
+  run on `master`.
+- No workflow has run on this fork since run 45634377089 (2026-11-25, 14:28
+  UTC). Several merged pull requests (for example #332 and #333) state that
+  GitHub Actions is paused on this fork; the repository's own Actions setting
+  is enabled.
 
 ## Versions
 
 - **Fork:** `org.apache.maven:maven:4.2.0-SNAPSHOT` (`pom.xml:31`), parent
   `maven-parent:50`. Unchanged from upstream `master`.
-- **Upstream:** last GA 3.10.2 (2026-11-22); last 4.x pre-release 4.0.0-rc-7
-  (2026-09-24); `maven-4.0.x` branch at `4.0.0-SNAPSHOT`; `master` at
-  `4.2.0-SNAPSHOT`. No 4.1.x or 4.2.x has been released.
+- **Upstream:** last GA 3.10.2 (tag `maven-3.10.2` dated 2026-11-18; GitHub
+  release published 2026-11-22); last 4.x pre-release 4.0.0-rc-7 (GitHub
+  pre-release published 2026-09-24); `maven-4.0.x` branch at
+  `4.0.0-SNAPSHOT`; `master` at `4.2.0-SNAPSHOT`. No 4.1.x or 4.2.x has been
+  released.
 - **Bundled plugins (`-Pplugins`):** all at `4.2.0-SNAPSHOT`, with code equal
   to the upstream tags listed above.
 - **Fork tools:** `0.1.0-SNAPSHOT`.
@@ -379,7 +392,10 @@ a licensing decision.
   - slf4j-api 1.7.36: MIT;
   - javaparser-core 3.28.2: LGPL-3.0 or Apache-2.0, used under Apache-2.0;
   - org.eclipse.sisu.plexus 0.9.0.M4: EPL-2.0.
-- The imported `plugins/` trees keep their upstream LICENSE and NOTICE files.
+- Among the imported `plugins/` trees, only `maven-clean-plugin` and
+  `maven-install-plugin` have both a LICENSE and a NOTICE file at their root;
+  `maven-surefire` has a LICENSE only; the resources, compiler, jar and deploy
+  plugin trees have neither.
 - `tools/m3-smart-builder/scripts/gates/leaf_packet.py` declares
   `SPDX-License-Identifier: Apache-2.0 OR EPL-2.0`.
 - 106 of the 109 Java files that the fork added under `api/`, `impl/` and
