@@ -67,3 +67,13 @@ integration assertions, preserve all six binary digest records, and report
 an unskipped successful hosted job. Until then this receiver remains
 **DRAFT/HOLD**; original Synexia recipe history/provenance and full available
 fork-history verification remain separate unqualified admission requirements.
+
+## Post-build executable identity closure
+
+See [Windows LLVM binary receipt closure](LLVM_WINDOWS_BINARY_RECEIPT_CLOSURE.md)
+for the shared read-only six-tool SHA-256 and exact-path verification now used
+after Windows native execution in both the isolated workflow and main Java CI.
+It rejects missing/altered tools, source-path substitutions and incomplete
+C++20 smoke proof records; synthetic refusal tests are separate from the
+still-unrun Windows/MSVC acceptance. Main Java CI's earlier Java 27
+non-blocking policy remains a distinct unresolved gate.
