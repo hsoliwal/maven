@@ -79,6 +79,28 @@
         <version>3.3.1</version>
       </plugin>
       <plugin>
+        <!-- License gate of this module: the root reactor's RAT run skips module directories, and this POM has no
+             parent, so the check is bound here. The only exclusion is the Sisu index below, which the root POM
+             also excludes. -->
+        <groupId>org.apache.rat</groupId>
+        <artifactId>apache-rat-plugin</artifactId>
+        <version>0.18</version>
+        <configuration>
+          <inputExcludes>
+            <!-- Sisu component index, excluded as in the root POM. Sisu's index reader skips '#' lines, so it
+                 could carry a header instead; that choice is left to the owner. -->
+            <exclude>src/main/resources/META-INF/sisu/javax.inject.Named</exclude>
+          </inputExcludes>
+        </configuration>
+        <executions>
+          <execution>
+            <id>license-gate</id>
+            <phase>validate</phase>
+            <goals><goal>check</goal></goals>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>exec-maven-plugin</artifactId>
         <version>3.5.0</version>

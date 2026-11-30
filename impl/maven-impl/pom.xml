@@ -231,6 +231,19 @@ under the License.
   <build>
     <plugins>
       <plugin>
+        <groupId>com.diffplug.spotless</groupId>
+        <artifactId>spotless-maven-plugin</artifactId>
+        <configuration>
+          <java>
+            <licenseHeader>
+              <!-- Recognize the exact first-party notice without changing inherited Java formatters. -->
+              <!-- This module's first-party files use both copyright lines, with and without "Hitesh Soliwal and". -->
+              <onlyIfContentMatches>\A(?!/\*\R \* SPDX-FileCopyrightText: 2026 (?:Hitesh Soliwal and )?Contributors to the Synexia Project\R \* SPDX-License-Identifier: Apache-2\.0\R \*/\R)</onlyIfContentMatches>
+            </licenseHeader>
+          </java>
+        </configuration>
+      </plugin>
+      <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-compiler-plugin</artifactId>
         <configuration>
