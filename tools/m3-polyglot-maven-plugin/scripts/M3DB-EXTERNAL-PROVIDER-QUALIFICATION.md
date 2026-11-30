@@ -1,3 +1,28 @@
+## Exact Java 17 source-extraction verification
+
+For a faster no-Maven source proof in the same original checkout, run:
+
+```bash
+python3 tools/m3-polyglot-maven-plugin/scripts/verify_original_m3db_provider_source_java17.py
+```
+
+This script first refuses if any of the **six original full-source SHA-256
+digests** differs from the pinned implementation. It then extracts the
+original method bodies for `InputStamps.containsReservedState`,
+`InputStamps.providerIdentity`, complete tree/content hashing, and the
+`ModuleStateDb` / embedded/JDBC state owner classifiers. It compiles those
+exact extracted methods using `javac --release 17` with isolated **test-only**
+constant/type declarations and tests same-size restored-mtime mutations,
+removed/added files, exact digest restoration, symlinks, watcher checkpoints,
+database sidecars, and direct ordinary user config. Java and javac executable
+paths may be explicitly set with `M3_JAVA_BIN` / `M3_JAVAC_BIN`.
+
+The extraction mechanics have been tested offline against a synthetic
+source-shaped fixture with 21 passing assertions plus duplicate-source
+refusal. **No complete Maven compilation or original-checkout execution of
+this script has been claimed.** The full Maven runner below remains the
+authoritative plugin-level acceptance gate.
+
 # Source-sealed M3DB external provider acceptance (manual / Actions fallback)
 
 This self-contained Bash runner executes the **original Maven polyglot module** and
