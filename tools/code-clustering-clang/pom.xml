@@ -64,7 +64,8 @@ under the License.
       </plugin>
       <plugin>
         <!-- License gate of this module: the root reactor's RAT run skips module directories, and this POM has no
-             parent, so the check is bound here. Exclusions are the root POM's for the same file kinds. -->
+             parent, so the check is bound here. Only the file listed under inputExcludes is excluded, so this
+             gate checks files the root POM's exclusions would skip, such as META-INF/services entries. -->
         <groupId>org.apache.rat</groupId>
         <artifactId>apache-rat-plugin</artifactId>
         <version>0.18</version>
