@@ -48,7 +48,7 @@ public final class DefaultDependencyInsightService implements DependencyInsightS
     public Snapshot inspect(Request request) {
         Objects.requireNonNull(request, "request");
         DependencyResolverResult source = request.result();
-        DependencyResolverRequest original = source.getRequest();
+        DependencyResolverRequest original = source.request();
         boolean verbose = original != null && original.getVerbose();
         Node root = source.getRoot();
         boolean errors = !source.getExceptions().isEmpty();

@@ -35,12 +35,18 @@ import org.apache.maven.execution.ProjectExecutionListener;
 import org.apache.maven.internal.impl.DefaultLifecycleRegistry;
 import org.apache.maven.internal.transformation.TransformerManager;
 import org.apache.maven.lifecycle.LifecycleExecutionException;
+import org.apache.maven.lifecycle.internal.GoalTask;
 import org.apache.maven.lifecycle.internal.LifecycleTask;
+import org.apache.maven.lifecycle.internal.MojoDescriptorCreator;
 import org.apache.maven.lifecycle.internal.ReactorBuildStatus;
 import org.apache.maven.lifecycle.internal.ReactorContext;
 import org.apache.maven.lifecycle.internal.TaskSegment;
 import org.apache.maven.lifecycle.internal.stub.ExecutionEventCatapultStub;
+import org.apache.maven.model.Plugin;
+import org.apache.maven.plugin.descriptor.MojoDescriptor;
+import org.apache.maven.plugin.descriptor.PluginDescriptor;
 import org.apache.maven.project.MavenProject;
+import org.codehaus.plexus.configuration.xml.XmlPlexusConfiguration;
 import org.eclipse.aether.DefaultRepositorySystemSession;
 import org.eclipse.aether.RepositorySystemSession;
 import org.eclipse.aether.deployment.DeployRequest;
@@ -49,8 +55,15 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class BuildPlanExecutorTest {
 
@@ -259,6 +272,89 @@ class BuildPlanExecutorTest {
         return step;
     }
 
+    @Test
+    void teardownWaitsForAnOrdinaryDirectGoalFailure() throws Exception {
+        String goal = "test:example-plugin:1:run";
+        MavenProject project = newProject();
+        MavenSession session = newSession(project);
+        session.getRequest().setGoals(List.of(goal));
+
+        PluginDescriptor plugin = new PluginDescriptor();
+        plugin.setPlugin(new Plugin());
+        MojoDescriptor descriptor = new MojoDescriptor();
+        descriptor.setGoal("run");
+        descriptor.setPluginDescriptor(plugin);
+        descriptor.setMojoConfiguration(new XmlPlexusConfiguration("configuration"));
+        MojoDescriptorCreator descriptors = mock(MojoDescriptorCreator.class);
+        when(descriptors.getMojoDescriptor(goal, session, project)).thenReturn(descriptor);
+        MojoExecutor mojoExecutor = mock(MojoExecutor.class);
+        LifecycleExecutionException failure = new LifecycleExecutionException("goal failed");
+        doThrow(failure).when(mojoExecutor).execute(same(session), anyList());
+
+        TaskSegment segment = new TaskSegment(false);
+        segment.getTasks().add(new GoalTask(goal));
+        try (BuildPlanExecutor.BuildContext context = newDirectGoalExecutor(mojoExecutor, descriptors)
+        .new BuildContext(session, newReactorContext(session), List.of(segment))) {
+            BuildStep goalStep = context.plan.requiredStep(project, goal);
+            assertTrue(goalStep.isSuccessorOf(context.plan.requiredStep(project, BuildStep.SETUP)));
+            assertTrue(
+                    context.plan.requiredStep(project, BuildStep.TEARDOWN).isSuccessorOf(goalStep),
+                    "project teardown must wait for the direct goal");
+            context.execute();
+        }
+
+        verify(mojoExecutor).execute(same(session), anyList());
+        assertEquals(List.of(failure), session.getResult().getExceptions());
+        assertTrue(session.getResult().getBuildSummary(project) instanceof org.apache.maven.execution.BuildFailure);
+    }
+
+    @Test
+    void aggregatorGoalInvokedAloneInMultiModuleBuild() throws Exception {
+        String goal = "test:example-plugin:1:run";
+        MavenProject root = newProject();
+        MavenProject module = newProject();
+        module.setArtifactId("b");
+        MavenSession session = newSession(root);
+        session.setProjectDependencyGraph(new SingleProjectDependencyGraph(root, module));
+        session.setProjects(List.of(root, module));
+        session.getRequest().setGoals(List.of(goal));
+
+        PluginDescriptor plugin = new PluginDescriptor();
+        plugin.setPlugin(new Plugin());
+        MojoDescriptor descriptor = new MojoDescriptor();
+        descriptor.setGoal("run");
+        descriptor.setAggregator(true);
+        descriptor.setPluginDescriptor(plugin);
+        descriptor.setMojoConfiguration(new XmlPlexusConfiguration("configuration"));
+        MojoDescriptorCreator descriptors = mock(MojoDescriptorCreator.class);
+        when(descriptors.getMojoDescriptor(goal, session, root)).thenReturn(descriptor);
+        MojoExecutor mojoExecutor = mock(MojoExecutor.class);
+
+        TaskSegment segment = new TaskSegment(true);
+        segment.getTasks().add(new GoalTask(goal));
+        try (BuildPlanExecutor.BuildContext context = newDirectGoalExecutor(mojoExecutor, descriptors)
+        .new BuildContext(session, newReactorContext(session), List.of(segment))) {
+            context.execute();
+        }
+
+        verify(mojoExecutor).execute(same(session), anyList());
+        assertEquals(List.of(), session.getResult().getExceptions());
+    }
+
+    private BuildPlanExecutor newDirectGoalExecutor(MojoExecutor mojoExecutor, MojoDescriptorCreator descriptors) {
+        return new BuildPlanExecutor(
+                mojoExecutor,
+                new ExecutionEventCatapultStub(),
+                List.of(),
+                new NoopTransformerManager(),
+                new BuildPlanLogger(),
+                Map.of("default", (buildProject, execution, usePluginConfig) -> {}),
+                null,
+                descriptors,
+                new DefaultLifecycleRegistry(Collections.emptyList()),
+                Collections.emptyList());
+    }
+
     /**
      * A build step that throws an {@link Error} must be reported as a build failure, the same way the
      * single threaded builder reports it. Otherwise the build ends with no exception at all and Maven
@@ -363,6 +459,69 @@ class BuildPlanExecutorTest {
                         + session.getResult().getExceptions());
     }
 
+    /**
+     * When a build step (e.g. {@code test}) fails, the matching {@code after:test} step is run for
+     * cleanup and ends up with status {@code SKIPPED}. Steps that come after it in the lifecycle
+     * (e.g. {@code after:unit-test}, {@code after:verify}, {@code install}, {@code deploy}) must
+     * also be skipped: they must not run as if the build had succeeded.
+     *
+     * <p>This is the scenario reported in
+     * <a href="https://github.com/apache/maven/issues/14114">#14114</a>: with the concurrent builder,
+     * {@code install} and {@code deploy} ran even when {@code test} failed, because the {@code after:*}
+     * cleanup chain converted a {@code FAILED} predecessor into a {@code SKIPPED} predecessor, and the
+     * subsequent {@code shouldExecute} check only guarded against {@code FAILED}, not {@code SKIPPED}.
+     */
+    @Test
+    void afterStepSkippedStatusPropagatesAcrossNestedPhases() throws Exception {
+        MavenProject project = newProject();
+        MavenSession session = newSession(project);
+
+        ReactorContext reactorContext = newReactorContext(session);
+        try (BuildPlanExecutor.BuildContext context = newExecutor((BeforeProjectExecution) event -> {})
+        .new BuildContext(session, reactorContext, List.of(newTaskSegment("deploy")))) {
+
+            BuildStep testStep = context.plan
+                    .step(project, "test")
+                    .orElseThrow(() -> new IllegalStateException("no test step in the deploy plan"));
+            testStep.exception = new LifecycleExecutionException("test failure");
+            testStep.status.set(BuildStep.FAILED);
+
+            context.execute();
+
+            // after:test ran for cleanup and must be SKIPPED (not EXECUTED)
+            int afterTestStatus = context.plan
+                    .step(project, Lifecycle.AFTER + "test")
+                    .map(s -> s.status.get())
+                    .orElse(-1);
+            assertEquals(
+                    BuildStep.SKIPPED, afterTestStatus, "after:test must be SKIPPED (ran for cleanup) when test fails");
+
+            // install must NOT have executed
+            int installStatus = context.plan
+                    .step(project, "install")
+                    .map(s -> s.status.get())
+                    .orElse(-1);
+            assertNotEquals(
+                    BuildStep.EXECUTED,
+                    installStatus,
+                    "install must not execute when a predecessor step (test) has failed");
+
+            // deploy must NOT have executed
+            int deployStatus = context.plan
+                    .step(project, "deploy")
+                    .map(s -> s.status.get())
+                    .orElse(-1);
+            assertNotEquals(
+                    BuildStep.EXECUTED,
+                    deployStatus,
+                    "deploy must not execute when a predecessor step (test) has failed");
+        }
+
+        assertTrue(
+                session.getResult().getBuildSummary(project) instanceof org.apache.maven.execution.BuildFailure,
+                "the project must be recorded as a failure when test fails");
+    }
+
     private ReactorContext execute(MavenSession session, MavenProject project, BeforeProjectExecution listener)
             throws Exception {
         ReactorContext reactorContext = newReactorContext(session);
@@ -381,9 +540,19 @@ class BuildPlanExecutorTest {
             BeforeProjectExecution listener,
             Consumer<BuildPlan> planCustomizer)
             throws Exception {
+        return execute(session, project, listener, planCustomizer, "validate");
+    }
+
+    private ReactorContext execute(
+            MavenSession session,
+            MavenProject project,
+            BeforeProjectExecution listener,
+            Consumer<BuildPlan> planCustomizer,
+            String phase)
+            throws Exception {
         ReactorContext reactorContext = newReactorContext(session);
         try (BuildPlanExecutor.BuildContext context =
-                newExecutor(listener).new BuildContext(session, reactorContext, List.of(newTaskSegment()))) {
+                newExecutor(listener).new BuildContext(session, reactorContext, List.of(newTaskSegment(phase)))) {
             planCustomizer.accept(context.plan);
             context.execute();
         }
@@ -398,8 +567,12 @@ class BuildPlanExecutorTest {
     }
 
     private TaskSegment newTaskSegment() {
+        return newTaskSegment("validate");
+    }
+
+    private TaskSegment newTaskSegment(String phase) {
         TaskSegment taskSegment = new TaskSegment(false);
-        taskSegment.getTasks().add(new LifecycleTask("validate"));
+        taskSegment.getTasks().add(new LifecycleTask(phase));
         return taskSegment;
     }
 
@@ -438,8 +611,8 @@ class BuildPlanExecutorTest {
 
         private final List<MavenProject> projects;
 
-        private SingleProjectDependencyGraph(MavenProject project) {
-            this.projects = List.of(project);
+        private SingleProjectDependencyGraph(MavenProject... projects) {
+            this.projects = List.of(projects);
         }
 
         @Override

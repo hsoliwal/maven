@@ -84,7 +84,7 @@ public final class DefaultDependencyInsightsService implements DependencyInsight
         List<ManagedVersion> managed = new ArrayList<>();
         Node root = result.getRoot();
         int visitedCount = root == null ? 0 : observeGraph(root, omissions, managed);
-        DependencyResolverRequest request = result.getRequest();
+        DependencyResolverRequest request = result.request();
         boolean verbose = request != null && request.getVerbose();
         int errors = Objects.requireNonNull(result.getExceptions(), "result.exceptions")
                 .size();

@@ -204,6 +204,7 @@ class DefaultResourceFilterTest {
         assertEquals(
                 "V V ${v}", read("out/a.txt") + " " + read("out/META-INF/x/b.txt") + " " + read("elsewhere/c.txt"));
         assertEquals(3, result.getWrittenFiles().size());
+        assertSame(request, result.request());
         assertSame(request, result.getRequest());
     }
 
