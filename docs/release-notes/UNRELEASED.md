@@ -205,7 +205,8 @@ these.
   - A unified `Logger`/`LogEvent`/`LogSink` API in the new module
     `maven-api-log` (package `org.apache.maven.api.logging`)
     ([apache/maven#13832](https://github.com/apache/maven/pull/13832)).
-  - The distribution gains a `boot/` directory with `maven-api-log` and
+  - The distribution's `boot/` directory, which already holds
+    `maven-classworlds`, now also holds `maven-api-log` and
     `maven-logging-system`.
   - Maven core and the CLI use Commons Logging
     ([apache/maven#14136](https://github.com/apache/maven/pull/14136)). The
@@ -228,14 +229,16 @@ these.
     ([apache/maven#14147](https://github.com/apache/maven/pull/14147)).
 - **Removed API:** `Profile.getSource()`, `setSource()` and the
   `SOURCE_POM`/`SOURCE_SETTINGS` constants are removed from the `Profile`
-  class from model version 4.2.0. The 4.0.0 and 4.1.0 model versions keep them
-  ([apache/maven#12377](https://github.com/apache/maven/pull/12377)).
+  class from model version 4.1.0 on
+  ([apache/maven#12377](https://github.com/apache/maven/pull/12377),
+  [apache/maven#14075](https://github.com/apache/maven/pull/14075)); only the
+  4.0.0 model keeps them.
 - **Fixes:**
   - the concurrent builder: an NPE when an aggregator goal is invoked alone
     ([apache/maven#14161](https://github.com/apache/maven/pull/14161)), verify
     running before package
     ([apache/maven#14156](https://github.com/apache/maven/pull/14156)), and
-    install and deploy skipped after a test failure
+    install and deploy running after a test failure
     ([apache/maven#14119](https://github.com/apache/maven/pull/14119));
   - `PathSelector` glob and directory excludes
     ([apache/maven#13993](https://github.com/apache/maven/pull/13993),
@@ -299,8 +302,9 @@ Javadoc only.
   passed locally on two copies of the old code); it has not run against
   `master`.
 - **Upstream's new convention.** The 26 types keep their `getXxx()` method
-  names. They extend upstream's `Request` and `Result` interfaces, whose noun
-  accessors are now the abstract methods (see "Changes from the upstream
+  names. Four of them (`ProcessLaunchRequest`, `ResourceFilterRequest`,
+  `ProcessLaunchResult` and `ResourceFilterResult`) extend upstream's `Request`
+  and `Result` interfaces, whose noun accessors are now the abstract methods (see "Changes from the upstream
   sync").
 
 ## Opt-in features (off by default)
@@ -370,7 +374,8 @@ CI and documentation:
 - #332 documents the lifecycle-reuse limit (see "Known limitations") and stops
   `docs/M3-BUILD.md` from naming a stale version.
 - #333 and #334 change CI only (see "Test status").
-- #336, #337, #338 and #341 change only CI, scripts and tool documentation; no
+- #336, #337, #338 and #341 change only CI, scripts, tool documentation and
+  history records; no
   change is visible to users of the distribution or the tools.
   - #336 adds a Windows LLVM host-binary receipt check to `maven.yml` and to
     the separate Windows LLVM workflow; #338 and #341 tighten its verifier.
@@ -416,7 +421,8 @@ CI and documentation:
     `tools/m3-plugin-evidence-adapter`.
   - Code that uses `org.apache.maven.api.cli.Logger`, or `Profile.getSource()`
     from the 4.2.0 model, no longer compiles.
-- **Distribution layout.** The distribution has upstream's new `boot/`
+- **Distribution layout.** Upstream's logging jars `maven-api-log` and
+  `maven-logging-system` are added to the distribution's existing `boot/`
   directory, and its logging jars changed (see "Changes from the upstream
   sync"). This `boot/` directory is separate from the boot repository
   (`repository/`) of a `-Pplugins` distribution.
