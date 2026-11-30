@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+name: M3DB original-source Java17 preflight
+
+on:
+  pull_request:
+    paths:
+      - 'tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/InputStamps.java'
+      - 'tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/ModuleStateDb.java'
+      - 'tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3DbModuleStore.java'
+      - 'tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ModuleJdbcStorage.java'
+      - 'tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ModuleDbRunLock.java'
+      - 'tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/StateFiles.java'
+      - 'tools/m3-polyglot-maven-plugin/scripts/verify_original_m3db_provider_source_java17.py'
+      - 'tools/m3-polyglot-maven-plugin/scripts/qualify-m3db-external-provider.sh'
+      - '.github/workflows/m3db-exact-source-java17-preflight.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  original-source-java17:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Require valid manual original Maven qualification script
+        shell: bash
+        run: bash -n tools/m3-polyglot-maven-plugin/scripts/qualify-m3db-external-provider.sh
+      - name: Require deterministic original method extractor mechanics
+        shell: bash
+        run: |
+          python3 tools/m3-polyglot-maven-plugin/scripts/verify_original_m3db_provider_source_java17.py --self-test
+
+      - name: Execute exact Maven owner method bodies and SHA under Java17
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/m3-polyglot-maven-plugin/scripts/verify_original_m3db_provider_source_java17.py \
+            | tee "$RUNNER_TEMP/m3db-exact-original-source.log"
+          grep -Fq 'PASS: original method bodies parsed from six hash-pinned source files' \
+            "$RUNNER_TEMP/m3db-exact-original-source.log"
+          grep -Eq 'PASS: [1-9][0-9]* exact-original-source Java17 provider boundary and SHA checks' \
+            "$RUNNER_TEMP/m3db-exact-original-source.log"
+      - name: Preserve original source proof output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m3db-exact-source-java17-preflight
+          path: ${{ runner.temp }}/m3db-exact-original-source.log
+          if-no-files-found: warn
+          retention-days: 14
