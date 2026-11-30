@@ -68,3 +68,14 @@ external database. This is a **source-scoped** gate, not a replacement for
 `qualify-m3db-external-provider.sh` or the complete original Maven matrix.
 On the current fork GitHub Actions may remain suspended; no CI success is
 claimed until an exact branch-head run actually completes.
+
+## Git line endings on Windows
+
+The six SHA-256 pins describe **canonical LF** Git source blobs. Because
+`.gitattributes` marks Java sources as text, a Windows working tree can have
+CRLF checkouts with identical logical source. Both qualification scripts
+normalize **only CRLF -> LF** before computing the pinned SHA-256. A UTF-8 BOM,
+a stray carriage return, or any changed Java source remains a hard refusal.
+The isolated extractor's synthetic fixture also tests CRLF acceptance and
+source/line-ending refusals. This normalization is for custody of reviewed
+Java source text; it does not permit M3DB content-cache admission by metadata.

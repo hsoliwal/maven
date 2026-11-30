@@ -33,10 +33,17 @@ def read_sources(root: Path, pinned: bool = True) -> dict[str, str]:
     for name, expected in PIN.items():
         path = root / name
         content = path.read_bytes()
-        digest = hashlib.sha256(content).hexdigest()
+        # Git marks Java sources as text; Windows may check out identical LF
+        # Git blobs using CRLF. Permit ONLY that byte-for-byte newline mapping.
+        if content.startswith(b'\xef\xbb\xbf'):
+            raise ValueError(f'REFUSED: unexpected source UTF-8 BOM in {name}')
+        canonical = content.replace(b'\r\n', b'\n')
+        if b'\r' in canonical:
+            raise ValueError(f'REFUSED: noncanonical lone carriage return in {name}')
+        digest = hashlib.sha256(canonical).hexdigest()
         if pinned and digest != expected:
             raise ValueError(f'REFUSED: {name} source drift: {digest} != {expected}')
-        sources[name] = content.decode('utf-8', errors='strict')
+        sources[name] = canonical.decode('utf-8', errors='strict')
     return sources
 
 

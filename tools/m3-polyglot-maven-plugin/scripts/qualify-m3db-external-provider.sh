@@ -21,7 +21,7 @@ else
   exit 2
 fi
 
-# Six exact full-file source seals. Do not claim that an old fixture result
+# Six exact canonical LF full-file source seals. Do not claim that an old fixture result
 # qualifies a changed current product implementation; refuse and requalify.
 python3 - "$module" <<'PY'
 from pathlib import Path
@@ -38,7 +38,13 @@ expected={
 }
 for name, source in expected.items():
     path=root/name
-    actual=hashlib.sha256(path.read_bytes()).hexdigest()
+    raw=path.read_bytes()
+    if raw.startswith(b'\xef\xbb\xbf'):
+        raise SystemExit(f'REFUSED: unexpected source BOM for {name}')
+    canonical=raw.replace(b'\r\n',b'\n')
+    if b'\r' in canonical:
+        raise SystemExit(f'REFUSED: noncanonical source carriage return for {name}')
+    actual=hashlib.sha256(canonical).hexdigest()
     if actual!=source:
         raise SystemExit(f'REFUSED: source digest drift for {name}: {actual} != {source}')
 print('PASS: exact six-file source SHA256 custody before original Maven execution')
