@@ -59,3 +59,12 @@ license/release certification. Keep the original SHA-256 content admission.
 Current canonical recipe: https://github.com/hsoliwal/com.synexia/pull/19408
 Current Maven receiving change: https://github.com/hsoliwal/maven/pull/322
 Current source baseline: `3eef06c2efe9d587693181a91aeb261ee8655bf2`.
+
+## Independent hosted preflight (when Actions service is enabled)
+The separate `M3DB original-source Java17 preflight` workflow executes the
+same Python extraction script under an actual Temurin 17 JDK; it asserts the
+non-skipped behavior print and attaches a log. It needs no Maven plugin or
+external database. This is a **source-scoped** gate, not a replacement for
+`qualify-m3db-external-provider.sh` or the complete original Maven matrix.
+On the current fork GitHub Actions may remain suspended; no CI success is
+claimed until an exact branch-head run actually completes.
