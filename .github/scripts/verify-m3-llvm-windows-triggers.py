@@ -97,7 +97,7 @@ def workflow_contract(source: str) -> None:
         raise ValueError("missing original Windows native test job")
     if "LlvmCompilerIntegrationTestMain --required" not in source:
         raise ValueError("native Maven integration must be required")
-    if "Get-FileHash -Algorithm SHA256" not in source:
+    if "python -B .github/scripts/verify-m3-llvm-windows-receipt.py" not in source:
         raise ValueError("missing post-native executable digest verification")
     if "Join-Path $env:GITHUB_WORKSPACE '.github/scripts/require-m3-llvm-windows-stl.ps1'" not in source:
         raise ValueError("absolute checkout PowerShell preflight invocation absent")
@@ -145,8 +145,8 @@ def self_test(workflow: str, preflight: str) -> None:
         "write permissions": workflow.replace("  contents: read", "  contents: write", 1),
         "no native assertion": workflow.replace("LlvmCompilerIntegrationTestMain --required",
                                                 "LlvmCompilerIntegrationTestMain", 1),
-        "no post-digest": workflow.replace("Get-FileHash -Algorithm SHA256",
-                                            "Get-FileHash -Algorithm MD5", 1),
+        "no post-digest": workflow.replace("python -B .github/scripts/verify-m3-llvm-windows-receipt.py",
+                                            "python -B .github/scripts/unverified-hash.py", 1),
         "skip tests": workflow + "\n# mutation at executable location\n  - run: mvn -DskipTests\n",
     }
     for name, changed in mutations.items():
