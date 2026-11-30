@@ -96,3 +96,40 @@ This is a bounded CI/evidence-only receiving diff. No canonical Synexia Java
 source transformation was applied, no full repository/branch/PR history audit
 is claimed, and merge must remain **DRAFT/HOLD** pending exact receiving-head
 CI and the existing source/rights gates.
+
+## Proven alias-path and bounded-memory follow-through (30 November)
+
+The merged verifier from PR #336 checked only symlinks at the **leaf** receipt
+and LLVM-home paths. Exact-source negative controls reproduced false success
+for both an **aliased receipt parent directory** and an **aliased LLVM
+installation parent directory**. A relative receipt also passed. A fourth
+control simulated a Windows junction parent. After adding four refusal test
+methods, the unchanged source failed exactly those four new cases; the
+original 17 cases still executed.
+
+The corrected verifier requires an **absolute receipt path** and inspects
+*every ancestor component* of both the receipt and selected LLVM installation.
+It refuses symbolic links, Python-recognized Windows junctions, and Windows
+reparse points through `st_file_attributes & 0x400` as a compatibility
+fallback for Python versions without `Path.is_junction`. An **executable file**
+symlink contained wholly within the selected installation remains permitted
+when its actual SHA-256 matches the recorded digest. Failed/inaccessible path
+inspection cannot authorize a success.
+
+Another independent negative control proved that the original verifier called
+`Path.read_bytes()` before checking `MAX_RECEIPT_BYTES`. That allowed
+unbounded allocation for an attacker-controlled oversized receipt. Its read
+is now **bounded at 32 KiB + one refusal byte**. Executable hashing remains
+streamed in 1 MiB chunks. Two additional tests verify the reparse-attribute
+fallback and that a sparse multi-megabyte receipt is refused without calling
+`Path.read_bytes()`.
+
+The full **23-method** synthetic test suite passed three complete serial
+runs under Python 3.13, with no skips, errors or failures and unchanged source
+hashes between runs. The control captures include the original failure modes,
+the new source's exact Git blob identities and repeated read-only results.
+This is local path/memory contract verification, **not** Windows-hosted
+PowerShell, LLVM binary provenance, or a full native Maven build. Those gates
+remain **NOT_RUN / HOLD** while Actions checks are not available. A merge
+does not retroactively qualify the earlier missing runtime evidence, and this
+change makes no native cache/M3DB admission decision.
