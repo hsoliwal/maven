@@ -9,31 +9,34 @@ SPDX-License-Identifier: Apache-2.0
 > this fork. The owner has not chosen the release name, the coordinates, the
 > version or where to publish (see "Open before release").
 >
-> - Checked against `master` at `ae95fab65734` (merge of #333, 2026-11-30).
-> - GitHub lists 327 merged pull requests in this fork, #1 to #334 (2026-10-17
->   to 2026-11-30). 324 of them reached `master`. #47, #48 and #55 were merged
+> - Checked against `master` at `babf090e9e8c` (merge of #340, 2026-11-30).
+> - GitHub lists 334 merged pull requests in this fork, #1 to #341 (2026-10-17
+>   to 2026-11-30). 331 of them reached `master`. #47, #48 and #55 were merged
 >   into other branches and are not on `master`. Seven more were closed without
 >   merging. The changes are grouped by topic, not itemised one by one.
-> - The fork tracks apache/maven `master`. The last upstream sync is #137, and
->   the merge base is `68efb356909` (2026-11-17). On 2026-11-30, upstream
->   `master` had 47 commits that are not in the fork.
+> - The fork tracks apache/maven `master`. #340 merged upstream `master` at
+>   `edd58872f927` (2026-11-28), the 47 upstream commits that followed the
+>   previous merge base `68efb356909` (the #137 sync). On 2026-11-30 the fork
+>   was 0 commits behind upstream `master`. See "Changes from the upstream
+>   sync".
 > - Measured numbers are copied from the pull request or fork document named
 >   next to them. Most of this fork's pull requests report test counts and
 >   contract results, not timings. None of the numbers comes from a CI
 >   benchmark.
 > - **There is no CI evidence for the current `master`.** No Actions workflow
->   has run on this fork since 2026-11-25 14:28 UTC (run 45634377089). See
->   "Test status".
+>   has run on this fork since 2026-11-25 14:28 UTC (run 45634377089), and the
+>   upstream sync (#340) was not built with Maven at all. See "Test status".
 
 ## Open before release
 
 These owner decisions are open. These notes do not decide them.
 
 - **CI of record.** No Actions workflow has run on this fork since
-  2026-11-25 14:28 UTC (run 45634377089). Of the 22 pull requests merged since
-  the last Java CI run, 16 (#319 to #334) have no run at all, and #315 ran only
-  on earlier commits. Open: get workflows running on this fork again or name
-  another CI of record, then run `maven.yml` on the release commit.
+  2026-11-25 14:28 UTC (run 45634377089). Of the 29 pull requests merged since
+  the last Java CI run, 23 (#319 to #341, including the upstream sync) have no
+  run at all, and #315 ran only on earlier commits. Open: get workflows running
+  on this fork again or name another CI of record, then run `maven.yml` on the
+  release commit.
 - **Coordinates and naming.** The fork still uses upstream's coordinates:
   `org.apache.maven:*:4.2.0-SNAPSHOT`, the same as upstream `master`.
   - With `-Pplugins`, the bundled plugins use the stock
@@ -41,7 +44,7 @@ These owner decisions are open. These notes do not decide them.
     `4.2.0-SNAPSHOT`.
   - Five fork tools use the `org.apache.maven.plugins` groupId and "Apache
     Maven" names (see "Upgrade notes").
-  - The SCM, issue, CI and site URLs in `pom.xml:121-139` still point to the
+  - The SCM, issue, CI and site URLs in `pom.xml:121-141` still point to the
     ASF.
   - Open: keep these coordinates or choose fork coordinates or a version
     qualifier; and where to publish.
@@ -62,12 +65,38 @@ These owner decisions are open. These notes do not decide them.
   LLVM 22.1.8 on the Windows legs. It has not run (see "Test status"). Open:
   whether that is the policy for a release, or Java 27 is dropped, or the
   native contract is scoped out of the Windows legs.
-- **Upstream sync.** 47 upstream commits are not in the fork, including fixes
-  to the concurrent builder (upstream #14151 and #14161).
+- **API style after the upstream sync (option (b)).** Upstream now gives its
+  `@Immutable` API interfaces abstract noun accessors and deprecates their
+  `getXxx()` methods for removal
+  ([apache/maven#14068](https://github.com/apache/maven/pull/14068)). #340
+  adapted the fork's implementations and callers (option (a)) but left the
+  fork's 26 new API types unchanged. Open: whether those types adopt upstream's
+  convention. Fork code also still calls other getters that the sync deprecated
+  for removal; #340 lists them, and they compile with removal warnings.
 - **Licensing.** The facts are under "Licensing facts". Open: the ASF headers on
-  fork-authored files, the non-Apache jars in the `-Pplugins` distribution, the
-  `Apache-2.0 OR EPL-2.0` script, and licence checking of the eight parentless
-  `tools/` modules.
+  fork-authored files, the non-Apache jars in the `-Pplugins` distribution and
+  the `Apache-2.0 OR EPL-2.0` script.
+- **Licence headers for 8 files in three tool modules.** #339 holds back the
+  RAT gates of `tools/m3-smart-builder`, `tools/m3-polyglot-maven-plugin` and
+  `tools/m3-llvm-tools-provider`, because RAT flags these files, which carry no
+  licence header:
+  - `tools/m3-smart-builder/verification/pr320/FINAL_REPORT.md`, and the
+    `FINAL_REPORT.md` files in its `stage-binding-20261126/` and
+    `strict-source-admission-20261126/` folders;
+  - `tools/m3-polyglot-maven-plugin/examples/llvm-native/m3-build.tsv`,
+    `tools/m3-polyglot-maven-plugin/examples/provider-reuse/m3-build.tsv` and
+    `tools/m3-llvm-tools-provider/example/llvm-ir/m3-build.tsv`;
+  - `tools/m3-polyglot-maven-plugin/scripts/M3DB-EXTERNAL-PROVIDER-QUALIFICATION.md`;
+  - `tools/m3-polyglot-maven-plugin/src/main/resources/META-INF/M3INDEXDB-PROVENANCE.tsv`,
+    which ships in the plugin jar.
+
+  Open: add headers or exclude each file; the held gates then follow.
+- **Stale provenance receipt.** `docs/M3-RESOURCES-EVIDENCE-RECEIPT.json` pins
+  the SHA-256 of 16 files. At `babf090e9e8c`, 9 of them no longer match: 5
+  were already stale before the sync, and #340 changed 4 more. The receipt
+  records an earlier canonical execution, so it is not hand-edited. Open: a
+  refreshed receipt from its canonical producer, or an owner note that marks it
+  historical.
 - **Files that ship.** Whether a release carries the OpenRewrite recipe sources
   and recipe YAML under `tools/` (for example `tools/code-recipes`), the
   verification receipts under `tools/*/verification`, the opt-in
@@ -163,6 +192,79 @@ and failed on the fork. #163 and #165 (and #170, above) state that Maven
   also carries profile and project activation, concurrency, resume settings,
   toolchains and the project building configuration.
 
+## Changes from the upstream sync (#340)
+
+#340 is a two-parent merge of upstream `master` at `edd58872f927`: the 47
+upstream commits between 2026-11-17 and 2026-11-28. #340 lists them all. The
+fork's own changes are kept. In `apache-maven/src/assembly/component.xml`, the
+`lib/` dependency set excludes both the fork's two `lib/ext` components and
+upstream's two new `boot/` jars. The main user-visible upstream changes are
+these.
+
+- **Logging rewrite.**
+  - A unified `Logger`/`LogEvent`/`LogSink` API in the new module
+    `maven-api-log` (package `org.apache.maven.api.logging`)
+    ([apache/maven#13832](https://github.com/apache/maven/pull/13832)).
+  - The distribution's `boot/` directory, which already holds
+    `maven-classworlds`, now also holds `maven-api-log` and
+    `maven-logging-system`.
+  - Maven core and the CLI use Commons Logging
+    ([apache/maven#14136](https://github.com/apache/maven/pull/14136)). The
+    distribution POM now depends on `commons-logging` instead of
+    `jcl-over-slf4j`, and no longer on `jul-to-slf4j` or
+    `slf4j-jdk-platform-logging`.
+  - `org.apache.maven.api.plugin.Log` is deprecated for removal in favour of
+    `org.apache.maven.api.logging.Logger`, and `org.apache.maven.api.cli.Logger`
+    no longer exists.
+- **Deprecations for removal.**
+  - `@Immutable` API interfaces gain noun accessors, such as
+    `Request.session()`, `Request.trace()` and `Result.request()`, and their
+    `getXxx()` methods are deprecated
+    ([apache/maven#14068](https://github.com/apache/maven/pull/14068)).
+  - Generated model classes gain noun accessors, such as `groupId()` and
+    `directory()`, and every field getter is deprecated
+    ([apache/maven#14067](https://github.com/apache/maven/pull/14067)). #340
+    names the model, settings, toolchains and plugin-descriptor classes.
+  - `org.apache.maven.api.di.MojoExecutionScoped` is deprecated
+    ([apache/maven#14147](https://github.com/apache/maven/pull/14147)).
+- **Removed API:** `Profile.getSource()`, `setSource()` and the
+  `SOURCE_POM`/`SOURCE_SETTINGS` constants are removed from the `Profile`
+  class from model version 4.1.0 on
+  ([apache/maven#12377](https://github.com/apache/maven/pull/12377),
+  [apache/maven#14075](https://github.com/apache/maven/pull/14075)); only the
+  4.0.0 model keeps them.
+- **Fixes:**
+  - the concurrent builder: an NPE when an aggregator goal is invoked alone
+    ([apache/maven#14161](https://github.com/apache/maven/pull/14161)), verify
+    running before package
+    ([apache/maven#14156](https://github.com/apache/maven/pull/14156)), and
+    install and deploy running after a test failure
+    ([apache/maven#14119](https://github.com/apache/maven/pull/14119));
+  - `PathSelector` glob and directory excludes
+    ([apache/maven#13993](https://github.com/apache/maven/pull/13993),
+    [apache/maven#14125](https://github.com/apache/maven/pull/14125));
+  - empty dependency scopes are no longer resolved
+    ([apache/maven#14081](https://github.com/apache/maven/issues/14081)), and
+    system scope is kept on compile and test path scopes
+    ([apache/maven#14094](https://github.com/apache/maven/pull/14094));
+  - both repositories are kept when one mirror maps a POM repository and a
+    request repository to the same id
+    ([apache/maven#14139](https://github.com/apache/maven/pull/14139));
+  - imported dependency management cached without locations is not reused
+    ([apache/maven#14118](https://github.com/apache/maven/pull/14118));
+  - executable profile activation respects `PATHEXT` and `path.separator`
+    ([apache/maven#14063](https://github.com/apache/maven/pull/14063));
+  - Maven Resolver 2.0.26
+    ([apache/maven#14097](https://github.com/apache/maven/pull/14097)).
+- **Fork adaptation.** #340 adapts the fork to apache/maven#14068.
+  - `DefaultResourceFilter.Result` and `DefaultProcessLaunchResult` now supply
+    `request()`.
+  - Fork callers use `request()` and `session()`.
+  - `tools/m3-plugin-evidence-adapter`, which compiles with `-Werror`, uses
+    the noun accessors (`project.build().directory()`, `plugin.groupId()` and
+    so on).
+  - The fork's 26 new API types and their method names are unchanged.
+
 ## New Maven 4 API (experimental, additive)
 
 All in `org.apache.maven.api.services` (maven-api-core), with implementations
@@ -194,11 +296,16 @@ Javadoc only.
   limited to 4,096 characters. #329 reports 622 passing assertions in a local
   Java 21 smoke test under `-Xmx96m` and, in a later run, 625 checks; both
   used an earlier, formatting-equivalent version of the code, not the merged
-  commit. The test class's JUnit methods, including the four new ones,
-  were run only through a reflective shim on that version, never under JUnit
-  or Maven. #330 adds a
-  differential test against the previous codec (5,606 cases, passed locally on
-  two copies of the old code); it has not run against `master`.
+  commit. The test class's JUnit methods, including the four new ones, were run
+  only through a reflective shim on that version, never under JUnit or Maven.
+  #330 adds a differential test against the previous codec (5,606 cases,
+  passed locally on two copies of the old code); it has not run against
+  `master`.
+- **Upstream's new convention.** The 26 types keep their `getXxx()` method
+  names. Four of them (`ProcessLaunchRequest`, `ResourceFilterRequest`,
+  `ProcessLaunchResult` and `ResourceFilterResult`) extend upstream's `Request`
+  and `Result` interfaces, whose noun accessors are now the abstract methods (see "Changes from the upstream
+  sync").
 
 ## Opt-in features (off by default)
 
@@ -267,6 +374,16 @@ CI and documentation:
 - #332 documents the lifecycle-reuse limit (see "Known limitations") and stops
   `docs/M3-BUILD.md` from naming a stale version.
 - #333 and #334 change CI only (see "Test status").
+- #336, #337, #338 and #341 change only CI, scripts, tool documentation and
+  history records; no
+  change is visible to users of the distribution or the tools.
+  - #336 adds a Windows LLVM host-binary receipt check to `maven.yml` and to
+    the separate Windows LLVM workflow; #338 and #341 tighten its verifier.
+  - #337 adds a manual, source-pinned Java 17 qualification script for the
+    M3DB external provider and its workflow
+    (`m3db-exact-source-java17-preflight.yml`).
+- #339 adds RAT licence gates to four parentless tool modules and a Spotless
+  SPDX header guard to `impl/maven-impl` (see "Licensing facts").
 
 ## Upgrade notes
 
@@ -296,10 +413,19 @@ CI and documentation:
   (#157) are on by default. Use `-Dmaven.policy.native=false` and
   `-Dmaven.model.parentRelativePath.strict=true` for upstream behaviour. The
   strategy cannot be switched off without removing the jar from `lib/ext`.
-- **Upstream fixes not yet in the fork:** 47 upstream commits after
-  2026-11-17, for example #14161 (NPE in the concurrent builder for an
-  aggregator goal), #14151 (the concurrent builder ran verify before package)
-  and #14125 (PathSelector directory exclude).
+- **Upstream deprecations.**
+  - Code compiled against this fork's Maven 4 API now gets removal warnings
+    for the getters upstream deprecated (apache/maven#14067,
+    apache/maven#14068) and for `org.apache.maven.api.plugin.Log`.
+  - A module that compiles with `-Werror` fails on them, as #340 found for
+    `tools/m3-plugin-evidence-adapter`.
+  - Code that uses `org.apache.maven.api.cli.Logger`, or `Profile.getSource()`
+    from the 4.2.0 model, no longer compiles.
+- **Distribution layout.** Upstream's logging jars `maven-api-log` and
+  `maven-logging-system` are added to the distribution's existing `boot/`
+  directory, and its logging jars changed (see "Changes from the upstream
+  sync"). This `boot/` directory is separate from the boot repository
+  (`repository/`) of a `-Pplugins` distribution.
 
 ## Known limitations
 
@@ -327,7 +453,15 @@ CI and documentation:
   (`STL1000: expected Clang 22 or newer`). #323 added a separate workflow with
   a pinned Clang 22.1.8, and #333 runs the same preflight in the Windows legs of
   `maven.yml`. #334 repaired #323's workflow file, which was not valid YAML on
-  `master`. None of this has run.
+  `master`. #336, #338 and #341 add and tighten a host-binary receipt check
+  for those legs. None of this has run.
+- **Upstream sync not exercised.** #340 lists these as not exercised:
+  - how upstream's logging rewrite and `boot/` layout interact with the fork's
+    `lib/ext` extension, the `-Pplugins` boot repository and its licence check
+    script;
+  - how upstream's behaviour changes (concurrent builder, repository
+    mirroring, empty and system scopes, dependency-management caching) interact
+    with the fork's smart builder and M3 lifecycle extensions.
 
 ## Test status at the time of writing
 
@@ -348,11 +482,19 @@ CI and documentation:
       three logs were not downloaded;
     - the Linux Java 21 full build: Javadoc errors in
       `LlvmToolchainEvidence.java:183-184`, which #313 fixed afterwards.
-- **Since that run,** 22 pull requests were merged (#313 to #334). 16 of them
-  (#319 to #334) have no Actions run at all. #315 ran 12 times on earlier
+- **Since that run,** 29 pull requests were merged (#313 to #341). 23 of them
+  (#319 to #341) have no Actions run at all. #315 ran 12 times on earlier
   commits (the last Java CI run, 45626634356, failed) but not on the commit
-  that was merged. The fixes in #313, #316, #319, #323, #333 and #334 have not
-  run on `master`.
+  that was merged. The fixes in #313, #316, #319, #323, #333, #334, #336, #338
+  and #341, and the upstream sync (#340), have not run on `master`.
+- **The upstream sync (#340) was not built with Maven.** The offline local
+  repository lacks its dependencies: `mvn -o validate` cannot read the root
+  POM (`org.mockito:mockito-bom:pom:5.24.0` is absent), and compile, unit
+  tests, RAT, japicmp and Spotless are NOT_RUN. Only partial local `javac`
+  comparisons ran. In #340's lower-noise comparison of the main sources, the
+  head has no error that fork `master` did not already have.
+- **#339:** RAT ran locally on the four gated modules (0 unapproved files);
+  its Spotless check is NOT_RUN for the same offline reason.
 - No workflow has run on this fork since run 45634377089 (2026-11-25, 14:28
   UTC). Several merged pull requests (for example #332 and #333) state that
   GitHub Actions is paused on this fork; the repository's own Actions setting
@@ -372,17 +514,20 @@ CI and documentation:
 - **Fork tools:** `0.1.0-SNAPSHOT`.
 - **API compatibility:** japicmp compares maven-core and seven compat modules
   with Maven 3.9.8 and fails on binary-incompatible changes. It passed in the
-  last `initial-build` (run 45548322193), and none of those modules has
-  changed since. The Maven 4 API (maven-api-core) has no baseline: its changes
-  are additive (new types and default methods).
+  last `initial-build` (run 45548322193), before the sync. The sync changed
+  maven-core and compat modules that it covers (for example
+  `compat/maven-model-builder`), and japicmp has not run since. The Maven 4 API
+  (maven-api-core) has no baseline. The fork's own changes to it are additive
+  (new types and default methods); the sync brings upstream's deprecations and
+  removals (see "Changes from the upstream sync").
 
 ## Licensing facts
 
 These are facts from files and pull requests in this repository. They are not
 a licensing decision.
 
-- The root `LICENSE` and `NOTICE` are unchanged from upstream at the merge
-  base.
+- The root `LICENSE` and `NOTICE` are identical to upstream `master` at
+  `edd58872f927`.
 - The `-Pplugins` distribution ships six third-party jars in `repository/`.
   The distribution LICENSE lists them and the archive carries their licence
   texts (#185):
@@ -401,9 +546,18 @@ a licensing decision.
 - 106 of the 109 Java files that the fork added under `api/`, `impl/` and
   `compat/` carry the ASF "Licensed to the Apache Software Foundation" header;
   the other 3 carry an SPDX `Apache-2.0` header.
-- #114 records that a normal (non-CI) build runs Spotless apply, which rewrites
-  the SPDX headers of seven fork-added files in `impl/maven-impl` to the ASF
-  header.
+- #114 recorded that a normal (non-CI) build runs Spotless apply, which
+  rewrites the first-party SPDX headers of fork-added files in
+  `impl/maven-impl` to the ASF header. #339 adds `maven-core`'s Spotless
+  `licenseHeader` guard (`onlyIfContentMatches`) to `impl/maven-impl/pom.xml`,
+  adapted to both copyright lines used there. Restoring leading SPDX headers is
+  a separate owner decision (#339).
 - The eight `tools/` modules in the root reactor (`pom.xml:106-117`) have no
   `<parent>`, so they inherit none of the root's RAT, Checkstyle or Spotless
-  configuration. Only `tools/project-db` declares RAT itself.
+  configuration.
+  - Five bind RAT themselves: `tools/project-db` and, since #339,
+    `tools/m3-smart-builder/extension`, `tools/code-clustering`,
+    `tools/code-clustering-lsp` and `tools/code-clustering-clang`.
+  - `tools/m3-smart-builder`, `tools/m3-polyglot-maven-plugin` and
+    `tools/m3-llvm-tools-provider` still have no licence check. Their gates
+    wait for the 8 files listed under "Open before release".
