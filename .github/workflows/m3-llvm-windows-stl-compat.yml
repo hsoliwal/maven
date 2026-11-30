@@ -92,15 +92,7 @@ jobs:
             $records = @($lines | Where-Object { $_.StartsWith("$tool`t") })
             if ($records.Count -ne 1) { throw "Expected exactly one SHA-256 record for $tool" }
             $parts = $records[0] -split "`t", 3
-            if ($parts.Count -ne 3 -or $parts[1] -notmatch '^[a-f0-9]{64}
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: m3-windows-llvm22-msvc-stl-native
-          retention-days: 14
-          if-no-files-found: warn
-          path: ${{ runner.temp }}/m3-llvm-windows-stl-proof/
-) {
+            if ($parts.Count -ne 3 -or $parts[1] -notmatch '^[a-f0-9]{64}$') {
               throw "Malformed SHA-256 record for $tool"
             }
             $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $parts[2]).Hash.ToLowerInvariant()
