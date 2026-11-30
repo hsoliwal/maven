@@ -9,6 +9,8 @@ import hashlib
 import subprocess
 import sys
 import importlib.util
+import os
+from unittest import mock
 from pathlib import Path
 import tempfile
 import unittest
@@ -204,6 +206,73 @@ class WindowsReceiptTests(unittest.TestCase):
         self.assertNotEqual(process.returncode, 0)
         self.assertNotIn("PASS:", process.stdout)
         self.assertIn("llvm-link", process.stderr)
+
+    def test_symlinked_receipt_directory_refused(self) -> None:
+        alias = Path(self.temporary.name) / "aliased evidence directory"
+        try:
+            alias.symlink_to(self.receipt.parent, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("platform refuses directory symlink creation")
+        with self.assertRaisesRegex(ValueError, "aliased"):
+            GATE.verify(alias / self.receipt.name, self.home)
+
+    def test_symlinked_llvm_home_parent_refused(self) -> None:
+        alias = Path(self.temporary.name) / "aliased Program Files directory"
+        try:
+            alias.symlink_to(self.home.parent, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("platform refuses directory symlink creation")
+        aliased_home = alias / self.home.name
+        original = self._lines()
+        for index, tool in enumerate(GATE.TOOLS, start=2):
+            cols = original[index].split("\t")
+            cols[2] = str(aliased_home / "bin" / (tool + ".exe"))
+            original[index] = "\t".join(cols)
+        self._write(original)
+        with self.assertRaisesRegex(ValueError, "aliased"):
+            GATE.verify(self.receipt, aliased_home)
+
+    def test_relative_receipt_path_refused(self) -> None:
+        relative = Path(os.path.relpath(self.receipt, Path.cwd()))
+        self.assertFalse(relative.is_absolute())
+        with self.assertRaisesRegex(ValueError, "relative"):
+            GATE.verify(relative, self.home)
+
+    def test_windows_junction_ancestor_refused_simulated(self) -> None:
+        if not hasattr(Path, "is_junction"):
+            self.skipTest("Python runtime has no junction detection API")
+        original = Path.is_junction
+        def junction_at_parent(path: Path) -> bool:
+            return path == self.home.parent or original(path)
+        with mock.patch.object(Path, "is_junction", junction_at_parent):
+            with self.assertRaisesRegex(ValueError, "aliased"):
+                GATE.verify(self.receipt, self.home)
+
+    def test_windows_reparse_attribute_ancestor_refused_simulated(self) -> None:
+        # Python 3.11 lacks Path.is_junction; reject the Windows lstat flag too.
+        original_lstat = Path.lstat
+        def reparse_parent(path: Path):
+            result = original_lstat(path)
+            if path == self.home.parent:
+                class ReparseStat:
+                    st_mode = result.st_mode
+                    st_file_attributes = 0x400
+                return ReparseStat()
+            return result
+        with mock.patch.object(Path, "is_junction", lambda _path: False, create=True):
+            with mock.patch.object(Path, "lstat", reparse_parent):
+                with self.assertRaisesRegex(ValueError, "aliased"):
+                    GATE.verify(self.receipt, self.home)
+
+    def test_large_receipt_refused_without_unbounded_read(self) -> None:
+        with self.receipt.open("r+b") as stream:
+            stream.truncate(GATE.MAX_RECEIPT_BYTES + 8 * 1024 * 1024)
+        # Do not allow accidental Path.read_bytes() to load this untrusted
+        # file into memory before the 32 KiB admission bound is checked.
+        with mock.patch.object(Path, "read_bytes",
+                               side_effect=AssertionError("unbounded read attempted")):
+            with self.assertRaisesRegex(ValueError, "size"):
+                GATE.verify(self.receipt, self.home)
 
     def test_relative_home_refused(self) -> None:
         with self.assertRaisesRegex(ValueError, "relative"):
