@@ -39,20 +39,46 @@ recorded digest matches. It never rewrites the receipt or binaries.
 
 - The separate Windows qualification workflow invokes its existing
   `verify-m3-llvm-windows-triggers.py` before native installation, runs the
-  new synthetic/adversarial Python suite, then after the original
+  new 17-method synthetic/adversarial Python suite, then after the original
   `LlvmCompilerIntegrationTestMain --required` invokes the same shared receipt
   verifier. This replaces the older duplicated post-run PowerShell digest
   snippet without removing any original native assertion.
 - Main Java CI `full-build` and `integration-tests` retain their original
   Windows-only pin/install and Maven commands. Both execute the synthetic
   suite before installing LLVM and **always** invoke the shared receipt
-  verifier after their Maven work, including when the build fails. This does
+  verifier after their Maven work, including when the build fails. Each
+  Windows lane captures the verifier's ordered six-tool SHA-256 output in
+  `post-native-binary-identity.log`, retained alongside the original
+  `host-binary-receipt.tsv` even on Maven failures. This does
   not skip, suppress or change a Maven goal. Other operating systems are
   untouched. JDK 27 remains non-blocking under the pre-existing #333 policy;
   this change does not expand the admission of that experimental leg.
 - The Windows source-owner trigger inventory includes both new Python source
   files, so modifying either invalidates the Windows qualification. The
-  existing trigger self-test still refuses its 21 adverse mutations.
+  existing trigger self-test retains its 21 original adverse mutations and
+  adds three checks for always-run post-build receipt/log retention (24 total).
+
+
+### Retained post-build witness
+
+The CLI writes a fixed seven-line transcript to standard output: one
+`PASS: Windows LLVM 22.1.8 ...` admission line followed by exactly six
+`tool<TAB>sha256` lines in the canonical driver order. The Windows workflow
+pipes this output through PowerShell `Tee-Object` to
+`post-native-binary-identity.log`, next to the original preflight TSV and,
+for the standalone workflow, the original Maven native execution log. The
+same failure-to-success transcript is refused by two CLI subprocess tests:
+a changed `llvm-link` cannot print `PASS`, and a successful run must print
+the six expected hashes. The wrapper fails if the child exit code is nonzero
+or the transcript file is missing; the retention step is separately
+`always()`.
+
+Two recorded SHA sets make **offline evidence review** possible; they are not
+a remote signature, proof that binary files never changed between samples,
+or a substitute for the original C++/IR compiler/link/run transcripts.
+The preflight TSV and post-build text are kept together by each Windows
+lane's GitHub Actions artifact. No generated evidence is added to the Maven
+workspace or native output cache.
 
 ## Evidence and non-equivalence
 
