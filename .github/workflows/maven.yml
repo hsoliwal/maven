@@ -376,8 +376,16 @@ jobs:
         if: ${{ runner.os == 'Windows' && always() }}
         shell: pwsh
         run: |
-          python -B .github/scripts/verify-m3-llvm-windows-receipt.py
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:RUNNER_TEMP 'm3-llvm-windows-stl-proof'
+          [void](New-Item -ItemType Directory -Force -Path $evidence)
+          $closureLog = Join-Path $evidence 'post-native-binary-identity.log'
+          & python -B .github/scripts/verify-m3-llvm-windows-receipt.py 2>&1 |
+            Tee-Object -FilePath $closureLog
           if ($LASTEXITCODE -ne 0) { throw 'Windows LLVM post-native toolchain receipt failed.' }
+          if (-not (Test-Path -LiteralPath $closureLog -PathType Leaf)) {
+            throw 'Post-native Windows LLVM binary identity log was not retained.'
+          }
 
       - name: Retain original Windows LLVM toolchain receipt after full-build
         if: ${{ runner.os == 'Windows' && always() }}
@@ -533,8 +541,16 @@ jobs:
         if: ${{ runner.os == 'Windows' && always() }}
         shell: pwsh
         run: |
-          python -B .github/scripts/verify-m3-llvm-windows-receipt.py
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:RUNNER_TEMP 'm3-llvm-windows-stl-proof'
+          [void](New-Item -ItemType Directory -Force -Path $evidence)
+          $closureLog = Join-Path $evidence 'post-native-binary-identity.log'
+          & python -B .github/scripts/verify-m3-llvm-windows-receipt.py 2>&1 |
+            Tee-Object -FilePath $closureLog
           if ($LASTEXITCODE -ne 0) { throw 'Windows LLVM post-native toolchain receipt failed.' }
+          if (-not (Test-Path -LiteralPath $closureLog -PathType Leaf)) {
+            throw 'Post-native Windows LLVM binary identity log was not retained.'
+          }
 
       - name: Retain original Windows LLVM toolchain receipt after integration-tests
         if: ${{ runner.os == 'Windows' && always() }}
