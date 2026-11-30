@@ -72,17 +72,13 @@ public class DefaultProjectBuilder implements ProjectBuilder {
     public ProjectBuilderResult build(ProjectBuilderRequest request)
             throws ProjectBuilderException, IllegalArgumentException {
         InternalSession session = InternalSession.from(request.getSession());
-        RequestTraceHelper.ResolverTrace trace = RequestTraceHelper.enter(session, request);
-        try {
-            return session.request(request, this::doBuild);
-        } finally {
-            RequestTraceHelper.exit(trace);
-        }
+        return session.request(request, this::doBuild);
     }
 
     protected ProjectBuilderResult doBuild(ProjectBuilderRequest request)
             throws ProjectBuilderException, IllegalArgumentException {
         InternalMavenSession session = InternalMavenSession.from(request.getSession());
+        RequestTraceHelper.ResolverTrace trace = RequestTraceHelper.enter(request.getSession(), request);
         try {
             List<ArtifactRepository> repositories = session.toArtifactRepositories(
                     request.getRepositories() != null ? request.getRepositories() : session.getRemoteRepositories());
@@ -104,7 +100,7 @@ public class DefaultProjectBuilder implements ProjectBuilder {
             }
             return new ProjectBuilderResult() {
                 @Override
-                public ProjectBuilderRequest getRequest() {
+                public ProjectBuilderRequest request() {
                     return request;
                 }
 
@@ -135,57 +131,57 @@ public class DefaultProjectBuilder implements ProjectBuilder {
                 private BuilderProblem toProblem(ModelProblem problem) {
                     return new BuilderProblem() {
                         @Override
-                        public String getSource() {
+                        public String source() {
                             return problem.getSource();
                         }
 
                         @Override
-                        public int getLineNumber() {
+                        public int lineNumber() {
                             return problem.getLineNumber();
                         }
 
                         @Override
-                        public int getColumnNumber() {
+                        public int columnNumber() {
                             return problem.getColumnNumber();
                         }
 
                         @Override
-                        public String getLocation() {
+                        public String location() {
                             StringBuilder buffer = new StringBuilder(256);
 
-                            if (!getSource().isEmpty()) {
-                                buffer.append(getSource());
+                            if (!source().isEmpty()) {
+                                buffer.append(source());
                             }
 
-                            if (getLineNumber() > 0) {
+                            if (lineNumber() > 0) {
                                 if (!buffer.isEmpty()) {
                                     buffer.append(", ");
                                 }
-                                buffer.append("line ").append(getLineNumber());
+                                buffer.append("line ").append(lineNumber());
                             }
 
-                            if (getColumnNumber() > 0) {
+                            if (columnNumber() > 0) {
                                 if (!buffer.isEmpty()) {
                                     buffer.append(", ");
                                 }
-                                buffer.append("column ").append(getColumnNumber());
+                                buffer.append("column ").append(columnNumber());
                             }
 
                             return buffer.toString();
                         }
 
                         @Override
-                        public Exception getException() {
+                        public Exception exception() {
                             return problem.getException();
                         }
 
                         @Override
-                        public String getMessage() {
+                        public String message() {
                             return problem.getMessage();
                         }
 
                         @Override
-                        public Severity getSeverity() {
+                        public Severity severity() {
                             return Severity.valueOf(problem.getSeverity().name());
                         }
                     };
@@ -201,6 +197,8 @@ public class DefaultProjectBuilder implements ProjectBuilder {
             };
         } catch (ProjectBuildingException e) {
             throw new ProjectBuilderException("Unable to build project", e);
+        } finally {
+            RequestTraceHelper.exit(trace);
         }
     }
 
