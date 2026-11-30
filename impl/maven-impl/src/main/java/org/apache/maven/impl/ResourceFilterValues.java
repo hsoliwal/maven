@@ -72,7 +72,7 @@ final class ResourceFilterValues implements Function<String, Optional<String>> {
     /** Request properties, then the session's effective properties, then the request callback. */
     private static UnaryOperator<String> lookup(ResourceFilterRequest request) {
         Map<String, String> properties = request.getProperties();
-        Map<String, String> session = request.getSession().getEffectiveProperties();
+        Map<String, String> session = request.session().getEffectiveProperties();
         UnaryOperator<String> callback = request.getCallback().orElse(name -> null);
         return Interpolator.chain(properties::get, session::get, callback);
     }

@@ -91,8 +91,8 @@ public final class DefaultBuildPolicyService implements BuildPolicyService {
         if (resolved == null
                 || !resolved.getExceptions().isEmpty()
                 || resolved.getRoot() == null
-                || resolved.getRequest() == null
-                || resolved.getRequest().getRequestType() != DependencyResolverRequest.RequestType.RESOLVE) {
+                || resolved.request() == null
+                || resolved.request().getRequestType() != DependencyResolverRequest.RequestType.RESOLVE) {
             findings.add(new Finding(
                     "banSnapshotDependencies",
                     rule.severity(),

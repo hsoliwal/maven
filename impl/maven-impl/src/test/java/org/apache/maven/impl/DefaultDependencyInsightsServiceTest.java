@@ -153,7 +153,7 @@ final class DefaultDependencyInsightsServiceTest {
         when(request.getVerbose()).thenReturn(verbose);
         when(request.getRequestType()).thenReturn(DependencyResolverRequest.RequestType.RESOLVE);
         DependencyResolverResult result = mock(DependencyResolverResult.class);
-        when(result.getRequest()).thenReturn(request);
+        when(result.request()).thenReturn(request);
         when(result.getRoot()).thenReturn(root);
         when(result.getNodes()).thenReturn(selected);
         when(result.getExceptions()).thenReturn(exceptions);

@@ -108,8 +108,7 @@ public class DefaultResourceFilter implements ResourceFilter {
     private record Run(ResourceFilterRequest request, Path output, Set<Path> written, List<CopiedFile> files) {}
 
     /** The result: the request and the files in copy order. */
-    private record Result(ResourceFilterRequest getRequest, List<CopiedFile> getFiles)
-            implements ResourceFilterResult {}
+    private record Result(ResourceFilterRequest request, List<CopiedFile> getFiles) implements ResourceFilterResult {}
 
     private void copyRoot(Run run, SourceRoot root) {
         Path directory = directory(run.request(), root);
@@ -188,7 +187,7 @@ public class DefaultResourceFilter implements ResourceFilter {
             return directory;
         }
         return request.getBaseDirectory()
-                .orElseGet(() -> request.getSession().getTopDirectory())
+                .orElseGet(() -> request.session().getTopDirectory())
                 .resolve(directory);
     }
 

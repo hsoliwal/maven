@@ -122,7 +122,7 @@ final class DefaultBuildPolicyServiceTest {
         DependencyResolverRequest original = mock(DependencyResolverRequest.class);
         when(collected.getExceptions()).thenReturn(List.of());
         when(collected.getRoot()).thenReturn(mock(Node.class));
-        when(collected.getRequest()).thenReturn(original);
+        when(collected.request()).thenReturn(original);
         when(original.getRequestType()).thenReturn(DependencyResolverRequest.RequestType.COLLECT);
         assertFalse(evaluate(21, collected, new BuildPolicyService.NoSnapshotDependencies(ERROR))
                 .accepted());
@@ -137,7 +137,7 @@ final class DefaultBuildPolicyServiceTest {
         when(resolved.getExceptions()).thenReturn(List.of());
         when(resolved.getRoot()).thenReturn(mock(Node.class));
         DependencyResolverRequest original = mock(DependencyResolverRequest.class);
-        when(resolved.getRequest()).thenReturn(original);
+        when(resolved.request()).thenReturn(original);
         when(original.getRequestType()).thenReturn(DependencyResolverRequest.RequestType.RESOLVE);
         when(resolved.getDependencies())
                 .thenReturn(Map.of(zeta, Path.of("z.jar"), alpha, Path.of("a.jar"), beta, Path.of("b.jar")));

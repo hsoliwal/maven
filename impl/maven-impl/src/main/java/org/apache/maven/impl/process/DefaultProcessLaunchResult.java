@@ -38,11 +38,6 @@ record DefaultProcessLaunchResult(
         implements ProcessLaunchResult {
 
     @Override
-    public ProcessLaunchRequest getRequest() {
-        return request;
-    }
-
-    @Override
     public int getExitCode() {
         return exitCode;
     }
