@@ -45,6 +45,15 @@ import io.synexia.maven.polyglot.ModuleStateDb;
  * The original runner remains authoritative for all tests, publication, custom
  * goals and cache misses. Each goal owns a separate receipt in the module DB.
  * Per-goal leases also support Maven 4's fragmented phase execution strategy.
+ *
+ * <p><strong>Limitation:</strong> {@code known(MojoExecution)} admits only the reviewed
+ * versions maven-resources-plugin 3.3.1, maven-compiler-plugin 3.13.0 and 3.14.1, and
+ * maven-jar-plugin 3.4.1 and 3.4.2. These are older than the versions this fork's Maven
+ * core binds to the default lifecycle (resources 3.5.0, compiler 3.16.0 and jar 3.5.1, or
+ * the inline plugin copies with {@code -Pplugins}). On those default bindings nothing is
+ * reused: the first unlisted goal disables reuse for the rest of the project's invocation,
+ * and every goal runs through the original runner. Reuse applies only when a project pins
+ * one of the listed versions. See the module README.
  */
 @Named
 @Singleton
