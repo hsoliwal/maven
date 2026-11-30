@@ -192,9 +192,9 @@ Javadoc only.
   the packet with a cursor and checks the row limit before it builds the next
   change, instead of splitting the whole packet first. Header and row lines are
   limited to 4,096 characters. #329 reports 622 passing assertions in a local
-  Java 21 smoke test under `-Xmx96m`. Its later local run (625 checks) used a
-  reconstructed, earlier formatting-equivalent version of the code, not the
-  merged commit. The test class's JUnit methods, including the four new ones,
+  Java 21 smoke test under `-Xmx96m` and, in a later run, 625 checks; both
+  used an earlier, formatting-equivalent version of the code, not the merged
+  commit. The test class's JUnit methods, including the four new ones,
   were run only through a reflective shim on that version, never under JUnit
   or Maven. #330 adds a
   differential test against the previous codec (5,606 cases, passed locally on
