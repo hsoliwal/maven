@@ -110,7 +110,7 @@ public class ResourcesEvidenceMojo extends ResourcesMojo {
 
         try {
             Path projectRoot = EvidenceFiles.checked(project.basedir(), project.basedir().toAbsolutePath(), false);
-            String buildDirectory = project.build().getDirectory();
+            String buildDirectory = project.build().directory();
             if (buildDirectory == null || buildDirectory.isBlank()) {
                 throw new IOException("resource evidence requires the project's declared build directory");
             }
@@ -198,8 +198,8 @@ public class ResourcesEvidenceMojo extends ResourcesMojo {
         PluginDescriptor plugin = mojoExecution.plugin().getDescriptor();
         return new Identity(
                 project.getId(),
-                plugin.getGroupId() + ":" + plugin.getArtifactId(),
-                plugin.getVersion(),
+                plugin.groupId() + ":" + plugin.artifactId(),
+                plugin.version(),
                 mojoExecution.goal(),
                 mojoExecution.executionId().orElse("<direct-cli>"),
                 UNSET_CONTEXT,
