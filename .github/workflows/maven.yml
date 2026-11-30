@@ -247,6 +247,9 @@ jobs:
   full-build:
     needs: initial-build
     runs-on: ${{ matrix.os }}
+    # The Java 27 legs stay in the matrix but cannot fail the run: Spotless with the inherited
+    # Palantir formatter does not run on Java 27 yet (#316, JDK-8372948 below).
+    continue-on-error: ${{ matrix.java == '27' }}
     strategy:
       fail-fast: false
       matrix:
@@ -277,6 +280,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The runner's Clang 20 is older than the Clang 22 that the image's MSVC STL requires (STL1000),
+      # which fails m3-polyglot-maven-plugin's llvm-native-integration-contract. Install and select the
+      # pinned LLVM 22.1.8 with the same preflight as m3-llvm-windows-stl-compat.yml (#323).
+      - name: Install pinned LLVM 22 for the MSVC STL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & (Join-Path $env:GITHUB_WORKSPACE '.github/scripts/require-m3-llvm-windows-stl.ps1')
 
       - name: Prepare Mimir for Maven 4.x
         shell: bash
@@ -387,6 +399,9 @@ jobs:
   integration-tests:
     needs: initial-build
     runs-on: ${{ matrix.os }}
+    # As in full-build: the Java 27 legs stay in the matrix but cannot fail the run while Java 27
+    # is unsupported by the inherited Palantir formatter (#316).
+    continue-on-error: ${{ matrix.java == '27' }}
     strategy:
       fail-fast: false
       matrix:
@@ -412,6 +427,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # As in full-build: replace the runner's Clang 20 with the pinned LLVM 22.1.8 that the image's
+      # MSVC STL requires, before the reactor reaches llvm-native-integration-contract (#323).
+      - name: Install pinned LLVM 22 for the MSVC STL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & (Join-Path $env:GITHUB_WORKSPACE '.github/scripts/require-m3-llvm-windows-stl.ps1')
 
       - name: Prepare Mimir for Maven 4.x
         shell: bash
