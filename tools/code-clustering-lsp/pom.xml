@@ -63,6 +63,20 @@ under the License.
         </configuration>
       </plugin>
       <plugin>
+        <!-- License gate of this module: the root reactor's RAT run skips module directories, and this POM has no
+             parent, so the check is bound here. None of the root POM's exclusions match a file here. -->
+        <groupId>org.apache.rat</groupId>
+        <artifactId>apache-rat-plugin</artifactId>
+        <version>0.18</version>
+        <executions>
+          <execution>
+            <id>license-gate</id>
+            <phase>validate</phase>
+            <goals><goal>check</goal></goals>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>exec-maven-plugin</artifactId>
         <version>3.5.0</version>

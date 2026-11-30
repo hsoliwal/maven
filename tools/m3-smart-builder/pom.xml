@@ -40,6 +40,66 @@ limitations under the License.
       <configuration><goalPrefix>m3</goalPrefix></configuration>
       <executions><execution><id>descriptor</id><goals><goal>descriptor</goal></goals></execution></executions>
     </plugin>
+    <plugin>
+      <!-- License gate of this module: the root reactor's RAT run skips module directories, and this POM has no
+           parent, so the check is bound here. Exclusions are the root POM's, plus the data files noted below. -->
+      <groupId>org.apache.rat</groupId>
+      <artifactId>apache-rat-plugin</artifactId>
+      <version>0.18</version>
+      <configuration>
+        <inputExcludes>
+          <!-- Sisu component index of the extension module (one class name per line, no comment syntax), as
+               excluded by the root POM. -->
+          <exclude>extension/src/main/resources/META-INF/sisu/javax.inject.Named</exclude>
+          <!-- Immutable 2026-11-16 verification records, as excluded by the root POM (audit:
+               RAT_LICENSE_AUDIT_20261116.md). -->
+          <exclude>verification/10-toolchain.log</exclude>
+          <exclude>verification/11-lint.log</exclude>
+          <exclude>verification/12-compile-test-runtime.log</exclude>
+          <exclude>verification/13-idempotence.log</exclude>
+          <exclude>verification/14-replay.log</exclude>
+          <exclude>verification/15-source-replay-before.tsv</exclude>
+          <exclude>verification/16-source-replay-result.log</exclude>
+          <exclude>verification/CHANGE_EVENT_LOG.jsonl</exclude>
+          <exclude>verification/DIAGNOSE_SOURCE_SHA256.tsv</exclude>
+          <exclude>verification/DIAGNOSE_VERIFICATION.md</exclude>
+          <exclude>verification/MCP_REPLY_CHANGE_EVENTS.tsv</exclude>
+          <exclude>verification/MCP_REPLY_REPLAY.log</exclude>
+          <exclude>verification/MCP_REPLY_RUNTIME.log</exclude>
+          <exclude>verification/MCP_REPLY_SHA256_AFTER_REPLAY.tsv</exclude>
+          <exclude>verification/MCP_REPLY_SHA256_BEFORE_REPLAY.tsv</exclude>
+          <exclude>verification/PRE_CHANGE_SHA256.tsv</exclude>
+          <exclude>verification/VERIFICATION.md</exclude>
+          <!-- Data file: MachineRulebook.parse requires line 1 to be "# m3.machine.rules.v1", line 2 the column
+               header and every later line a four-field rule, so the format has no room for a comment header. -->
+          <exclude>src/main/resources/io/synexia/maven/smart/mop-rules.tsv</exclude>
+          <!-- Data files: tab-separated verification receipts of the PR #320 report pass. The FINAL_REPORT.md
+               files beside them stay checked. -->
+          <exclude>verification/pr320/OUTPUT_CONTRACT.tsv</exclude>
+          <exclude>verification/pr320/PROVENANCE.tsv</exclude>
+          <exclude>verification/pr320/RUN_CONTEXT.tsv</exclude>
+          <exclude>verification/pr320/STATUS.tsv</exclude>
+          <exclude>verification/pr320/VERIFY_CONTRACT.tsv</exclude>
+          <exclude>verification/pr320/stage-binding-20261126/OUTPUT_CONTRACT.tsv</exclude>
+          <exclude>verification/pr320/stage-binding-20261126/PROVENANCE.tsv</exclude>
+          <exclude>verification/pr320/stage-binding-20261126/RUN_CONTEXT.tsv</exclude>
+          <exclude>verification/pr320/stage-binding-20261126/STATUS.tsv</exclude>
+          <exclude>verification/pr320/stage-binding-20261126/VERIFY_CONTRACT.tsv</exclude>
+          <exclude>verification/pr320/strict-source-admission-20261126/OUTPUT_CONTRACT.tsv</exclude>
+          <exclude>verification/pr320/strict-source-admission-20261126/PROVENANCE.tsv</exclude>
+          <exclude>verification/pr320/strict-source-admission-20261126/RUN_CONTEXT.tsv</exclude>
+          <exclude>verification/pr320/strict-source-admission-20261126/STATUS.tsv</exclude>
+          <exclude>verification/pr320/strict-source-admission-20261126/VERIFY_CONTRACT.tsv</exclude>
+        </inputExcludes>
+      </configuration>
+      <executions>
+        <execution>
+          <id>license-gate</id>
+          <phase>validate</phase>
+          <goals><goal>check</goal></goals>
+        </execution>
+      </executions>
+    </plugin>
     <plugin><groupId>org.codehaus.mojo</groupId><artifactId>exec-maven-plugin</artifactId><version>3.5.0</version>
       <executions><execution><id>core-offline-tests</id><phase>verify</phase><goals><goal>java</goal></goals>
         <configuration>
