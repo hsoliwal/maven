@@ -28,6 +28,18 @@ The original Maven plugin executes every cache miss. Reuse is admitted for this 
 | maven-compiler-plugin | 3.13.0, 3.14.1 | compile, testCompile |
 | maven-jar-plugin | 3.4.1, 3.4.2 | jar |
 
+**Limitation: this fork's default plugin bindings do not qualify.** Every version in the matrix is
+older than the version this fork's Maven core binds to the default lifecycle: maven-resources-plugin
+3.5.0, maven-compiler-plugin 3.16.0 and maven-jar-plugin 3.5.1 (the `lifecycle.*` properties in
+`impl/maven-core/pom.xml`), or the inline plugin copies under `plugins/`, at the fork's own version,
+when the distribution is built with `-Pplugins`. With the fork's `mvn`, a project that relies on the
+default bindings therefore gets no reuse. Its first resources or compiler goal is an unlisted
+producer, so that goal and every later goal of the project run through Maven's original runner.
+Reuse applies only when the project pins a listed version, for example in
+`<build><pluginManagement>`. Maven 3.9.11's own default bindings (resources 3.3.1, compiler 3.13.0,
+jar 3.4.1) are in the matrix. Admitting the newer versions needs the same review, receipts and
+tests as the existing entries.
+
 Parent module fingerprints also exclude output directories of nested Maven
 reactor projects, using the original `MavenSession` project metadata rather
 than guessing by directory name. Nested project sources and POMs still

@@ -25,8 +25,8 @@ relative to the checkout root.
 Use a complete JDK 17 or newer and a pre-built Maven installation satisfying the project's
 inherited build requirements. The entry-point lifecycle checks use Maven 3.9.11 with
 JDK 21.0.13 and Java 17 compilation. The root README and POMs remain authoritative for
-bootstrapping the full source tree. This checkout builds Maven `4.1.0-SNAPSHOT`; the
-selected bootstrap executable builds that distribution.
+bootstrapping the full source tree. This checkout builds the Maven version declared by
+`<version>` in the root `pom.xml`; the selected bootstrap executable builds that distribution.
 
 By default the commands use `mvn` on `PATH`. Select an existing installation, including
 a previously built fork, through `M3_MAVEN` or PowerShell's `-Maven` parameter:
