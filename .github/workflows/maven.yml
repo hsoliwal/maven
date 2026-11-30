@@ -284,6 +284,12 @@ jobs:
       # The runner's Clang 20 is older than the Clang 22 that the image's MSVC STL requires (STL1000),
       # which fails m3-polyglot-maven-plugin's llvm-native-integration-contract. Install and select the
       # pinned LLVM 22.1.8 with the same preflight as m3-llvm-windows-stl-compat.yml (#323).
+      - name: Refuse forged or changed Windows LLVM host-toolchain receipts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -B .github/scripts/test_verify_m3_llvm_windows_receipt.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows LLVM host binary refusal tests failed.' }
       - name: Install pinned LLVM 22 for the MSVC STL
         if: runner.os == 'Windows'
         shell: pwsh
@@ -366,6 +372,21 @@ jobs:
         shell: bash
         run: mvn site -e -B -V -Preporting
 
+      - name: Close six Windows LLVM tool identities after full-build
+        if: ${{ runner.os == 'Windows' && always() }}
+        shell: pwsh
+        run: |
+          python -B .github/scripts/verify-m3-llvm-windows-receipt.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows LLVM post-native toolchain receipt failed.' }
+
+      - name: Retain original Windows LLVM toolchain receipt after full-build
+        if: ${{ runner.os == 'Windows' && always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m3-llvm-host-binary-${{ github.job }}-${{ matrix.java }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/m3-llvm-windows-stl-proof/
       - name: Upload Mimir caches
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # only consolidate-caches reads these, and it saves only on push when the key is not stored yet
@@ -430,6 +451,12 @@ jobs:
 
       # As in full-build: replace the runner's Clang 20 with the pinned LLVM 22.1.8 that the image's
       # MSVC STL requires, before the reactor reaches llvm-native-integration-contract (#323).
+      - name: Refuse forged or changed Windows LLVM host-toolchain receipts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -B .github/scripts/test_verify_m3_llvm_windows_receipt.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows LLVM host binary refusal tests failed.' }
       - name: Install pinned LLVM 22 for the MSVC STL
         if: runner.os == 'Windows'
         shell: pwsh
@@ -502,6 +529,21 @@ jobs:
         shell: bash
         run: mvn install -e -B -V -Prun-its,mimir
 
+      - name: Close six Windows LLVM tool identities after integration-tests
+        if: ${{ runner.os == 'Windows' && always() }}
+        shell: pwsh
+        run: |
+          python -B .github/scripts/verify-m3-llvm-windows-receipt.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows LLVM post-native toolchain receipt failed.' }
+
+      - name: Retain original Windows LLVM toolchain receipt after integration-tests
+        if: ${{ runner.os == 'Windows' && always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m3-llvm-host-binary-${{ github.job }}-${{ matrix.java }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/m3-llvm-windows-stl-proof/
       - name: Upload Mimir caches
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # only consolidate-caches reads these, and it saves only on push when the key is not stored yet
