@@ -100,6 +100,17 @@ def workflow_contract(source: str) -> None:
         raise ValueError("native Maven integration must be required")
     if "python -B .github/scripts/verify-m3-llvm-windows-receipt.py" not in source:
         raise ValueError("missing post-native executable digest verification")
+    post_step = (
+        "      - name: Verify original Windows tool paths, bytes, installer and C++20 receipt after native execution\n"
+        "        if: always()\n"
+    )
+    if source.count(post_step) != 1:
+        raise ValueError("post-native receipt check must always execute exactly once")
+    post_body = source.split(post_step, 1)[1].split("      - name: ", 1)[0]
+    for required in ("post-native-binary-identity.log", "Tee-Object -FilePath $closureLog",
+                     "if ($LASTEXITCODE -ne 0)"):
+        if required not in post_body:
+            raise ValueError("post-native receipt transcript is not retained: " + required)
     if "Join-Path $env:GITHUB_WORKSPACE '.github/scripts/require-m3-llvm-windows-stl.ps1'" not in source:
         raise ValueError("absolute checkout PowerShell preflight invocation absent")
     for forbidden in ("_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "-Dspotless.skip", "-DskipTests"):
@@ -148,6 +159,15 @@ def self_test(workflow: str, preflight: str) -> None:
                                                 "LlvmCompilerIntegrationTestMain", 1),
         "no post-digest": workflow.replace("python -B .github/scripts/verify-m3-llvm-windows-receipt.py",
                                             "python -B .github/scripts/unverified-hash.py", 1),
+        "no post-audit log": workflow.replace("post-native-binary-identity.log",
+                                               "discarded-receipt.log", 1),
+        "no post-audit tee": workflow.replace("Tee-Object -FilePath $closureLog",
+                                               "Out-Null", 1),
+        "post-audit not always": workflow.replace(
+            "Verify original Windows tool paths, bytes, installer and C++20 receipt after native execution\n"
+            "        if: always()",
+            "Verify original Windows tool paths, bytes, installer and C++20 receipt after native execution\n"
+            "        if: success()", 1),
         "skip tests": workflow + "\n# mutation at executable location\n  - run: mvn -DskipTests\n",
     }
     for name, changed in mutations.items():
@@ -175,7 +195,7 @@ def self_test(workflow: str, preflight: str) -> None:
         except ValueError:
             continue
         raise AssertionError("admitted unsafe preflight mutation: " + name)
-    print("PASS: Windows LLVM trigger self-test, 21 negative mutations rejected")
+    print("PASS: Windows LLVM trigger self-test, 24 negative mutations rejected")
 
 
 def main() -> None:
