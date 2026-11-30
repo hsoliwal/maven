@@ -18,6 +18,8 @@ REQUIRED = frozenset({
     WORKFLOW,
     PREFLIGHT,
     SELF,
+    ".github/scripts/verify-m3-llvm-windows-receipt.py",
+    ".github/scripts/test_verify_m3_llvm_windows_receipt.py",
     "tools/m3-polyglot-maven-plugin/docs/LLVM_WINDOWS_STL_COMPAT.md",
     "tools/m3-polyglot-maven-plugin/pom.xml",
     "tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/LlvmCompilerProvider.java",
