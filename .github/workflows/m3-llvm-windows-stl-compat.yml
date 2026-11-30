@@ -10,7 +10,10 @@ on:
       - '.github/workflows/m3-llvm-windows-stl-compat.yml'
       - '.github/scripts/require-m3-llvm-windows-stl.ps1'
       - '.github/scripts/verify-m3-llvm-windows-triggers.py'
+      - '.github/scripts/verify-m3-llvm-windows-receipt.py'
+      - '.github/scripts/test_verify_m3_llvm_windows_receipt.py'
       - 'tools/m3-polyglot-maven-plugin/docs/LLVM_WINDOWS_STL_COMPAT.md'
+      - 'tools/m3-polyglot-maven-plugin/docs/LLVM_WINDOWS_BINARY_RECEIPT_CLOSURE.md'
       - 'tools/m3-polyglot-maven-plugin/src/test/java/io/synexia/maven/polyglot/LlvmCompilerIntegrationTestMain.java'
       - 'tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/LlvmCompilerProvider.java'
       - '.gitattributes'
@@ -48,6 +51,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native trigger refusal tests failed.' }
           python -B .github/scripts/verify-m3-llvm-windows-triggers.py
           if ($LASTEXITCODE -ne 0) { throw 'Native LLVM owner trigger check failed.' }
+      - name: Reject forged, changed and aliased LLVM binary receipts without native tools
+        shell: pwsh
+        run: |
+          python -B .github/scripts/test_verify_m3_llvm_windows_receipt.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows LLVM custody negative tests failed.' }
       - name: Select Java 21
         uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
         with:
@@ -80,25 +88,20 @@ jobs:
               throw "Required original Maven native proof absent: $required"
             }
           }
-      - name: Fail closed if installed LLVM tool bytes changed during native execution
+      - name: Verify original Windows tool paths, bytes, installer and C++20 receipt after native execution
+        if: always()
         shell: pwsh
         run: |
-          $receipt = Join-Path $env:RUNNER_TEMP 'm3-llvm-windows-stl-proof/host-binary-receipt.tsv'
-          if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) {
-            throw 'Missing original Windows compiler SHA-256 receipt.'
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:RUNNER_TEMP 'm3-llvm-windows-stl-proof'
+          [void](New-Item -ItemType Directory -Force -Path $evidence)
+          $closureLog = Join-Path $evidence 'post-native-binary-identity.log'
+          & python -B .github/scripts/verify-m3-llvm-windows-receipt.py 2>&1 |
+            Tee-Object -FilePath $closureLog
+          if ($LASTEXITCODE -ne 0) { throw 'Original Windows LLVM native receipt failed closure.' }
+          if (-not (Test-Path -LiteralPath $closureLog -PathType Leaf)) {
+            throw 'Post-native Windows LLVM binary identity log was not retained.'
           }
-          $lines = @(Get-Content -LiteralPath $receipt)
-          foreach ($tool in @('clang', 'clang++', 'llc', 'opt', 'llvm-as', 'llvm-link')) {
-            $records = @($lines | Where-Object { $_.StartsWith("$tool`t") })
-            if ($records.Count -ne 1) { throw "Expected exactly one SHA-256 record for $tool" }
-            $parts = $records[0] -split "`t", 3
-            if ($parts.Count -ne 3 -or $parts[1] -notmatch '^[a-f0-9]{64}$') {
-              throw "Malformed SHA-256 record for $tool"
-            }
-            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $parts[2]).Hash.ToLowerInvariant()
-            if ($actual -ne $parts[1]) { throw "LLVM binary drift during native run: $tool" }
-          }
-          Write-Output 'PASS: all six original Windows host LLVM executable digests unchanged'
       - name: Retain original Windows compiler and Maven TaskRunner evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

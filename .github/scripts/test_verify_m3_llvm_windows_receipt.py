@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Contributors to the Synexia Project
+# SPDX-License-Identifier: Apache-2.0
+"""Synthetic negative controls for Windows binary custody (no compiler needed)."""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+import sys
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+SOURCE = HERE / "verify-m3-llvm-windows-receipt.py"
+SPEC = importlib.util.spec_from_file_location("m3_llvm_windows_receipt", SOURCE)
+assert SPEC is not None and SPEC.loader is not None
+GATE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(GATE)
+
+
+class WindowsReceiptTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="m3 llvm windows receipt ")
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name)
+        self.home = root / "Program Files" / "LLVM"
+        (self.home / "bin").mkdir(parents=True)
+        self.receipt = root / "host-binary-receipt.tsv"
+        self.binary = {}
+        for tool in GATE.TOOLS:
+            path = self.home / "bin" / (tool + ".exe")
+            path.write_bytes(("M3 synthetic " + tool).encode("ascii"))
+            self.binary[tool] = path
+        self._write()
+
+    def _lines(self) -> list[str]:
+        return ["host_toolchain\tLLVM " + GATE.VERSION,
+                "upstream_installer_sha256\t" + GATE.INSTALLER_SHA256,
+                *("\t".join((tool, hashlib.sha256(self.binary[tool].read_bytes()).hexdigest(),
+                              str(self.binary[tool]))) for tool in GATE.TOOLS),
+                "windows_msvc_stl_cpp20_compile_link_run\tPASS"]
+
+    def _write(self, lines: list[str] | None = None, *, newline: str = "\n") -> None:
+        if lines is None:
+            lines = self._lines()
+        self.receipt.write_bytes((newline.join(lines) + newline).encode("utf-8"))
+
+    def _replace(self, index: int, value: str) -> None:
+        lines = self._lines()
+        lines[index] = value
+        self._write(lines)
+
+    def test_valid_receipt_and_crlf(self) -> None:
+        result = GATE.verify(self.receipt, self.home)
+        self.assertEqual(set(result), set(GATE.TOOLS))
+        self._write(newline="\r\n")
+        self.assertEqual(result, GATE.verify(self.receipt, self.home))
+
+    def test_read_only_and_replay_fixed_point(self) -> None:
+        before = {p: (p.read_bytes(), p.stat().st_mtime_ns)
+                  for p in (self.receipt, *self.binary.values())}
+        for _ in range(3):
+            GATE.verify(self.receipt, self.home)
+        after = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in before}
+        self.assertEqual(before, after)
+
+    def test_changed_tool_refused_even_when_others_match(self) -> None:
+        for tool in GATE.TOOLS:
+            with self.subTest(tool=tool):
+                original = self.binary[tool].read_bytes()
+                self.binary[tool].write_bytes(original + b"-changed")
+                with self.assertRaisesRegex(ValueError, "changed after preflight"):
+                    GATE.verify(self.receipt, self.home)
+                self.binary[tool].write_bytes(original)
+
+    def test_missing_tool_refused(self) -> None:
+        path = self.binary["llc"]
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "executable missing"):
+            GATE.verify(self.receipt, self.home)
+
+    def test_removed_duplicate_and_extra_records_refused(self) -> None:
+        lines = self._lines()
+        for candidate in (lines[:-1], lines + [lines[2]], lines[:2] + [lines[2]] + lines[2:]):
+            with self.subTest(count=len(candidate)):
+                self._write(candidate)
+                with self.assertRaises(ValueError):
+                    GATE.verify(self.receipt, self.home)
+
+    def test_reordered_records_refused(self) -> None:
+        lines = self._lines()
+        lines[2], lines[3] = lines[3], lines[2]
+        self._write(lines)
+        with self.assertRaisesRegex(ValueError, "reordered"):
+            GATE.verify(self.receipt, self.home)
+
+    def test_wrong_version_and_installer_refused(self) -> None:
+        for index, value in ((0, "host_toolchain\tLLVM 22.1.9"),
+                             (1, "upstream_installer_sha256\t" + "f" * 64)):
+            with self.subTest(index=index):
+                self._replace(index, value)
+                with self.assertRaisesRegex(ValueError, "not pinned"):
+                    GATE.verify(self.receipt, self.home)
+
+    def test_smoke_absent_or_fake_refused(self) -> None:
+        for value in ("windows_msvc_stl_cpp20_compile_link_run\tNOT_RUN",
+                      "windows_msvc_stl_cpp20_compile_link_run\tSKIPPED"):
+            with self.subTest(value=value):
+                self._replace(-1, value)
+                with self.assertRaisesRegex(ValueError, "smoke proof"):
+                    GATE.verify(self.receipt, self.home)
+
+    def test_malformed_or_uppercase_digests_refused(self) -> None:
+        for value in ("0" * 63, "g" * 64, "F" * 64, "  "):
+            with self.subTest(value=value[:10]):
+                row = self._lines()[2].split("\t")
+                row[1] = value
+                self._replace(2, "\t".join(row))
+                with self.assertRaisesRegex(ValueError, "malformed"):
+                    GATE.verify(self.receipt, self.home)
+
+    def test_untrusted_path_and_traversal_refused(self) -> None:
+        expected = self._lines()
+        cases = (str(self.home / "bin" / ".." / "clang.exe"),
+                 str(self.home / "foreign-clang.exe"),
+                 str(self.home / "bin" / "clangxx.exe"),
+                 "clang.exe", str(self.home / "bin" / "clang.exe") + "\tother")
+        for bad in cases:
+            with self.subTest(bad=bad):
+                row = expected[2].split("\t")
+                row[2] = bad
+                self._replace(2, "\t".join(row))
+                with self.assertRaises(ValueError):
+                    GATE.verify(self.receipt, self.home)
+
+    def test_symlink_escape_refused(self) -> None:
+        path = self.binary["clang++"]
+        external = Path(self.temporary.name) / "foreign-tool.exe"
+        external.write_bytes(path.read_bytes())
+        path.unlink()
+        try:
+            path.symlink_to(external)
+        except (OSError, NotImplementedError):
+            self.skipTest("platform refuses test symlink creation")
+        with self.assertRaisesRegex(ValueError, "outside selected toolchain"):
+            GATE.verify(self.receipt, self.home)
+
+    def test_symlink_within_home_is_admitted(self) -> None:
+        # Clang++ may be a symlink to Clang inside the selected installation.
+        target = self.binary["clang"]
+        source = self.binary["clang++"]
+        source.unlink()
+        try:
+            source.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("platform refuses test symlink creation")
+        self._write()
+        self.assertEqual(len(GATE.verify(self.receipt, self.home)), 6)
+
+    def test_receipt_format_controls(self) -> None:
+        normal = self.receipt.read_bytes()
+        for bad in (b"\xef\xbb\xbf" + normal, normal.rstrip(b"\n"),
+                    normal.replace(b"\n", b"\r", 1), normal + b"\x00",
+                    normal + b"X" * (GATE.MAX_RECEIPT_BYTES + 1)):
+            with self.subTest(bad=bad[:15]):
+                self.receipt.write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    GATE.verify(self.receipt, self.home)
+
+    def test_missing_and_alias_receipt_refused(self) -> None:
+        target = Path(self.temporary.name) / "alias-source.tsv"
+        target.write_bytes(self.receipt.read_bytes())
+        self.receipt.unlink()
+        try:
+            self.receipt.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("platform refuses test symlink creation")
+        with self.assertRaisesRegex(ValueError, "aliased"):
+            GATE.verify(self.receipt, self.home)
+
+    def test_cli_prints_ordered_six_binary_receipts(self) -> None:
+        process = subprocess.run(
+            [sys.executable, str(SOURCE), "--receipt", str(self.receipt),
+             "--llvm-home", str(self.home)], capture_output=True, text=True, check=True
+        )
+        self.assertEqual(process.stderr, "")
+        lines = process.stdout.splitlines()
+        self.assertEqual(len(lines), len(GATE.TOOLS) + 1)
+        self.assertEqual(lines[0],
+                         f"PASS: Windows LLVM {GATE.VERSION} receipt, six unchanged executables and real MSVC C++20 proof")
+        expected = [f"{tool}\t{hashlib.sha256(self.binary[tool].read_bytes()).hexdigest()}"
+                    for tool in GATE.TOOLS]
+        self.assertEqual(lines[1:], expected)
+
+    def test_cli_refuses_a_changed_tool_without_a_success_log(self) -> None:
+        self.binary["llvm-link"].write_bytes(b"changed LLVM tool bytes")
+        process = subprocess.run(
+            [sys.executable, str(SOURCE), "--receipt", str(self.receipt),
+             "--llvm-home", str(self.home)], capture_output=True, text=True
+        )
+        self.assertNotEqual(process.returncode, 0)
+        self.assertNotIn("PASS:", process.stdout)
+        self.assertIn("llvm-link", process.stderr)
+
+    def test_relative_home_refused(self) -> None:
+        with self.assertRaisesRegex(ValueError, "relative"):
+            GATE.verify(self.receipt, Path("LLVM"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
