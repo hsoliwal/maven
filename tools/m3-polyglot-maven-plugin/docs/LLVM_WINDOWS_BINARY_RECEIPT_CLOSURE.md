@@ -236,3 +236,49 @@ races. It is not a signed Windows LLVM source/binary provenance proof.
 A real Windows NTFS/Clang 22.1.8/MSVC execution, Maven native tests,
 the current reactor, complete history/rights audit and Synexia recipe
 qualification remain **NOT_RUN / HOLD** until actually executed.
+
+## File-ID availability and unselected external hard links — 1 December 2026
+
+The earlier six-tool role comparison was scoped to **hard links among six
+selected LLVM names**. A test-first review of that exact proposed verifier
+also found a non-Clang `opt.exe` hard-linked to a **seventh, unselected
+file outside the chosen installation** was admitted with a self-consistent
+digest. The same verifier admitted a simulated `st_ino=0` (unknown file
+identity) and `st_nlink=0` (no linked directory entry) for an otherwise
+valid `opt.exe`. These three cases are **false accepts under the
+fail-closed source/role identity contract**, not evidence of a compromised
+GitHub runner or a verified third-party binary signature.
+
+The canonical owner is [Synexia recipe PR #19808](https://github.com/hsoliwal/com.synexia/pull/19808),
+packet `m3-llvm-windows-receipt-file-id-20261201`, reusing the existing
+`M3HashPinnedTextSnapshotRecipe`. The exact two-source hash-pinned
+preimages are the product PR #344 Git blobs
+`27feb9b52277790fa4b0ec1fe6b2b4ac27034bd8` (tests) and
+`0bac865336b9601e77cf7a9e82813e136fad60d5` (verifier). Its reviewed
+postimages are `e1b3d2a6be3f0306af86a4e70e30e544ed67fa43` (37 tests)
+and `f82183b34eeafb868a0692fa236617da15d1e01a` (verifier). The
+sorted SHA-256 manifest, complete before/postimage templates, and an
+OpenRewrite Java21 fixed-point/atomic-refusal JUnit test are stored with
+that canonical recipe, **not** as another Maven production rewriter.
+
+The verifier now refuses `st_ino <= 0` and `st_nlink < 1` for every
+selected executable. **Non-Clang roles must report exactly one hard link.**
+The existing `clang.exe` / `clang++.exe` role-sharing exception remains
+unchanged, including their real hardlink and documented compatible symlink
+cases. Every existing tool path, SHA-256 digest and native output-cache
+refusal remains authoritative. This is conservative: a legitimate extra
+hard link on an otherwise sound non-Clang Windows installation will now
+require separate qualification rather than silent acceptance.
+
+**Executed local controls:** 34 original tests passed; adding three
+negative cases gave exactly **3 failures / 34 passes** on the unchanged
+source. After the narrow correction, **37/37 passed three consecutive
+Python 3.13 runs**, with both local source Git identities unchanged
+through replay. **NOT_RUN:** canonical Java21 OpenRewrite SDK/JUnit,
+actual Windows NTFS/Clang22.1.8/MSVC compiler/linker, original Maven
+native integration, full reactor and the complete history/rights gate.
+GitHub Actions has no newly observed qualifying run. A receipt validated
+against locally generated hashes is **not** independent source-to-binary
+attestation, and neither this correction nor synthetic tests authorizes
+M3DB/native task reuse. Keep receiving PR #344 and canonical PR #19808
+**DRAFT/HOLD** until those gates actually pass.
