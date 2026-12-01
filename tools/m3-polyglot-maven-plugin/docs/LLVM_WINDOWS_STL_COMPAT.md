@@ -81,3 +81,22 @@ retained in `post-native-binary-identity.log` beside the original preflight
 receipt. Synthetic refusal tests are separate from the
 still-unrun Windows/MSVC acceptance. Main Java CI's earlier Java 27
 non-blocking policy remains a distinct unresolved gate.
+
+## Exact provider-role CI invalidation — December 1, 2026
+
+The native Windows LLVM/MSVC STL workflow and its read-only trigger validator
+previously tracked `M3ToolProvider.java` and `M3ToolProviders.java` but
+omitted the directly referenced `M3ToolCapability.java` enum. A change to
+its role/slug mapping could affect native command selection without starting
+the required Windows compiler/ABI smoke test. The Windows workflow now
+includes the exact enum owner in its literal pull-request path list, and
+`.github/scripts/verify-m3-llvm-windows-triggers.py` requires the same
+owner in its closed set of 24 paths. Its pre-existing self-test has an
+additional negative mutation that removes this exact path and must refuse.
+The original read-only and native execution gates stay unchanged.
+
+This is **CI trigger completeness**, not a successful Windows runtime test.
+The original Windows LLVM22/MSVC STL installation, binary receipts, Clang
+compiler semantics and Maven TaskRunner must still execute on the reviewed
+commit. Upstream `hsoliwal/llvm-project` LLVM24 source build is a separate
+Linux qualification; neither gate grants a native cache reuse contract.
