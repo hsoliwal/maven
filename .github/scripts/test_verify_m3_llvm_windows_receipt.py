@@ -414,6 +414,46 @@ class WindowsReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "noncanonical|traversal"):
             GATE.verify(self.receipt, alias)
 
+    def test_external_hardlink_to_unselected_file_refused(self) -> None:
+        # All six selected tools can remain distinct while an optimizer is
+        # hard-linked to an unselected file outside the trusted installation.
+        outside = Path(self.temporary.name) / "unselected-opt.exe"
+        os.link(self.binary["opt"], outside)
+        self.assertEqual(self.binary["opt"].stat().st_nlink, 2)
+        self._write()
+        with self.assertRaisesRegex(ValueError, "unapproved.*hardlink"):
+            GATE.verify(self.receipt, self.home)
+
+    def test_zero_inode_identity_refused_even_with_single_link(self) -> None:
+        optimizer = self.binary["opt"]
+        original_stat = Path.stat
+        class UnknownIdentity:
+            def __init__(self, stat):
+                self.stat = stat
+            def __getattr__(self, name):
+                return 0 if name == "st_ino" else getattr(self.stat, name)
+        def no_identity(path: Path, *args, **kwargs):
+            state = original_stat(path, *args, **kwargs)
+            return UnknownIdentity(state) if path == optimizer else state
+        with mock.patch.object(Path, "stat", no_identity):
+            with self.assertRaisesRegex(ValueError, "unverifiable.*identity"):
+                GATE.verify(self.receipt, self.home)
+
+    def test_zero_file_link_count_refused(self) -> None:
+        optimizer = self.binary["opt"]
+        original_stat = Path.stat
+        class ZeroLinks:
+            def __init__(self, stat):
+                self.stat = stat
+            def __getattr__(self, name):
+                return 0 if name == "st_nlink" else getattr(self.stat, name)
+        def no_links(path: Path, *args, **kwargs):
+            state = original_stat(path, *args, **kwargs)
+            return ZeroLinks(state) if path == optimizer else state
+        with mock.patch.object(Path, "stat", no_links):
+            with self.assertRaisesRegex(ValueError, "unverifiable.*identity"):
+                GATE.verify(self.receipt, self.home)
+
     def test_relative_home_refused(self) -> None:
         with self.assertRaisesRegex(ValueError, "relative"):
             GATE.verify(self.receipt, Path("LLVM"))
