@@ -186,3 +186,53 @@ native Maven execution, updated source-built ORC/JNI or the full reactor.
 Actions currently has no receiving-head check run. This is an additive
 read-only verifier improvement, not artifact-origin attestation or a
 guarantee against concurrent file replacement.
+
+## Cross-role hard links and canonical path admission (1 December 2026)
+
+A later exact-source audit of the merged [PR #341](https://github.com/hsoliwal/maven/pull/341)
+receipt verifier reproduced two further successful admissions of incorrect
+native tool roles, despite the symlink and Windows junction guards:
+
+- `opt.exe` was a **hard link** to `clang.exe`, and `llvm-as.exe` could be a
+  hard link to `llvm-link.exe`. Neither hard link has the symlink/reparse
+  attribute; both were accepted when their self-consistent receipt digests
+  were recalculated. These represent different original LLVM operations
+  and must never be treated as interchangeable native executables.
+- An absolute receipt path containing `..` was accepted. An LLVM-home path
+  containing `..` was only rejected later as a mismatched compiler path
+  rather than by an explicit canonical-location admission rule.
+
+The bounded correction keeps the previously supported source, API and
+native contracts: after validating each original `bin/<role>.exe` path it
+uses `stat().st_dev` and `stat().st_ino` to refuse **two selected LLVM
+roles with the same filesystem file ID**, except the one documented
+`clang`/`clang++` driver pair. If file IDs are unavailable and a
+non-Clang tool reports multiple hard links, it fails closed rather than
+asserting unverified role uniqueness. It also rejects `..` path
+components in the absolute receipt and LLVM installation-root spellings
+before inspecting either file tree.
+
+The existing legitimate `clang++.exe` → `clang.exe` **file symlink**
+remains admitted under the previous exact-target condition, and its new
+**hard-link** equivalent is also explicitly tested and retained.
+The original selected paths, six exact SHA-256 checks, bounded receipt
+read, Windows junction/reparse restrictions, test command vectors,
+native-cache exclusion and upstream installer pin are unchanged.
+
+The local test-first negative control ran the merged byte-exact Python
+verifier with five additional cases (four negative, one positive). It
+reproduced **four original failures / 30 successes**; both unintended
+hard links passed the old verifier, and noncanonical paths were not
+refused by their explicit path-admission gate. After the correction the
+full **34/34** suite passed in **three consecutive serial** Python 3.13
+runs, without removing any of the existing 29 cases. The exact verified
+candidate Git blobs and test logs are recorded in the receiving PR.
+
+**Limit:** inode comparison detects cross-role identity sharing among
+the six selected tools, not hard links to unrelated/unselected files,
+tool functionality, executable origin, signatures, changes between
+the verification and the eventual native run, or arbitrary filesystem
+races. It is not a signed Windows LLVM source/binary provenance proof.
+A real Windows NTFS/Clang 22.1.8/MSVC execution, Maven native tests,
+the current reactor, complete history/rights audit and Synexia recipe
+qualification remain **NOT_RUN / HOLD** until actually executed.
