@@ -360,6 +360,60 @@ class WindowsReceiptTests(unittest.TestCase):
         self.assertNotIn("PASS:", process.stdout)
         self.assertIn("opt", process.stderr)
 
+    def test_hardlink_opt_to_clang_refused(self) -> None:
+        # File hardlinks are not symlinks/reparse points. A forged optimizer
+        # receipt could otherwise bind Clang's bytes to the opt role.
+        optimizer = self.binary["opt"]
+        optimizer.unlink()
+        os.link(self.binary["clang"], optimizer)
+        self._write()
+        with self.assertRaisesRegex(ValueError, "hardlink|role alias"):
+            GATE.verify(self.receipt, self.home)
+
+    def test_hardlink_llvm_as_to_llvm_link_refused(self) -> None:
+        assembler = self.binary["llvm-as"]
+        assembler.unlink()
+        os.link(self.binary["llvm-link"], assembler)
+        self._write()
+        with self.assertRaisesRegex(ValueError, "hardlink|role alias"):
+            GATE.verify(self.receipt, self.home)
+
+    def test_legitimate_clang_clangxx_hardlink_accepted(self) -> None:
+        # Both names intentionally select a different clang driver mode via
+        # argv[0]. Preserve this explicitly permitted file-sharing case.
+        cpp = self.binary["clang++"]
+        cpp.unlink()
+        os.link(self.binary["clang"], cpp)
+        self._write()
+        self.assertEqual(len(GATE.verify(self.receipt, self.home)), len(GATE.TOOLS))
+
+    def test_noncanonical_dotdot_receipt_path_refused(self) -> None:
+        # A path spelling containing '..' must not evade original ancestor
+        # checks even when the temporary intermediate folder exists.
+        root = self.receipt.parent
+        (root / "intermediate directory").mkdir()
+        altered = root / "intermediate directory" / ".." / self.receipt.name
+        self.assertTrue(altered.is_absolute())
+        self.assertTrue(altered.is_file())
+        self.assertIn("..", altered.parts)
+        with self.assertRaisesRegex(ValueError, "noncanonical|traversal"):
+            GATE.verify(altered, self.home)
+
+    def test_noncanonical_dotdot_home_path_refused(self) -> None:
+        parent = self.home.parent
+        (parent / "intermediate directory").mkdir()
+        alias = parent / "intermediate directory" / ".." / self.home.name
+        self.assertTrue(alias.is_dir())
+        self.assertIn("..", alias.parts)
+        rows = self._lines()
+        for index, role in enumerate(GATE.TOOLS, start=2):
+            row = rows[index].split("\t")
+            row[2] = str(alias / "bin" / (role + ".exe"))
+            rows[index] = "\t".join(row)
+        self._write(rows)
+        with self.assertRaisesRegex(ValueError, "noncanonical|traversal"):
+            GATE.verify(self.receipt, alias)
+
     def test_relative_home_refused(self) -> None:
         with self.assertRaisesRegex(ValueError, "relative"):
             GATE.verify(self.receipt, Path("LLVM"))
