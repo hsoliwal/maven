@@ -129,15 +129,20 @@ def verify(receipt: Path, llvm_home: Path) -> dict[str, str]:
         ):
             raise ValueError("aliased LLVM tool reparse point: " + tool)
         metadata = binary.stat()
+        # A zero inode or zero links supplies no reliable identity even when
+        # six distinct path spellings and six matching digests are recorded.
+        if metadata.st_ino <= 0 or metadata.st_nlink < 1:
+            raise ValueError("unverifiable LLVM file identity: " + tool)
+        # The six-driver inventory cannot account for hard links to unselected
+        # (possibly outside-installation) files. Permit the documented
+        # clang/clang++ driver pair only; all other roles must be single-link.
+        if tool not in ("clang", "clang++") and metadata.st_nlink != 1:
+            raise ValueError("unapproved LLVM hardlink: " + tool)
         identity = (metadata.st_dev, metadata.st_ino)
-        if metadata.st_ino:
-            previous_role = seen_file_ids.get(identity)
-            if previous_role is not None and {previous_role, tool} != {"clang", "clang++"}:
-                raise ValueError("unexpected LLVM cross-role hardlink: " + previous_role + "/" + tool)
-            seen_file_ids.setdefault(identity, tool)
-        elif getattr(metadata, "st_nlink", 1) > 1 and tool not in ("clang", "clang++"):
-            # Fail closed on filesystems that cannot expose a stable file ID.
-            raise ValueError("unverifiable LLVM hardlink identity: " + tool)
+        previous_role = seen_file_ids.get(identity)
+        if previous_role is not None and {previous_role, tool} != {"clang", "clang++"}:
+            raise ValueError("unexpected LLVM cross-role hardlink: " + previous_role + "/" + tool)
+        seen_file_ids.setdefault(identity, tool)
         actual_digest = _file_sha256(binary)
         if actual_digest != expected_digest:
             raise ValueError("native executable changed after preflight: " + tool)
