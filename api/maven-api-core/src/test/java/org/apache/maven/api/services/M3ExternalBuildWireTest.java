@@ -20,6 +20,8 @@ package org.apache.maven.api.services;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.AbstractList;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -175,6 +177,55 @@ final class M3ExternalBuildWireTest {
             assertEquals(original, decoded);
             assertArrayEquals(serialized, M3ExternalBuildWire.encode(decoded));
         }
+    }
+
+    @Test
+    void refusesOversizedOwnerListWithoutAccessingAnyChange() {
+        List<Change> untrusted = new AbstractList<>() {
+            @Override
+            public int size() {
+                return M3ExternalBuildService.MAX_CHANGES + 1;
+            }
+
+            @Override
+            public Change get(int index) {
+                throw new AssertionError("oversized list must not be traversed or copied");
+            }
+        };
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new M3ExternalBuildWire.Envelope("eclipse.m2e", "project", "AUTO", true, untrusted));
+    }
+
+    @Test
+    void refusesInconsistentOwnerListWhoseCopyExceedsReportedSize() {
+        Change entry = new Change("src/A.java", ChangeKind.ADDED, null);
+        List<Change> untrusted = new AbstractList<>() {
+            @Override
+            public int size() {
+                return 1;
+            }
+
+            @Override
+            public Change get(int index) {
+                if (index == 0) {
+                    return entry;
+                }
+                throw new IndexOutOfBoundsException();
+            }
+
+            @Override
+            public Object[] toArray() {
+                Object[] actual = new Object[M3ExternalBuildService.MAX_CHANGES + 1];
+                Arrays.fill(actual, entry);
+                return actual;
+            }
+        };
+        assertEquals(M3ExternalBuildService.MAX_CHANGES + 1, List.copyOf(untrusted).size());
+        var refused = assertThrows(
+                IllegalArgumentException.class,
+                () -> new M3ExternalBuildWire.Envelope("eclipse.m2e", "project", "AUTO", true, untrusted));
+        assertEquals("external delta row budget exceeded", refused.getMessage());
     }
 
     private static Generation generation(long number, boolean complete) {
