@@ -119,8 +119,10 @@ public final class M3ExternalBuildWire {
         for (Change change : envelope.changes()) {
             // UTF-8 cannot be shorter than the number of UTF-16 code units.
             // Refuse over-budget output before growing the intermediate string.
-            int rowChars = PREFIX_CHANGE.length() + change.kind().name().length()
-                    + change.relativePath().length() + 2;
+            int rowChars = PREFIX_CHANGE.length()
+                    + change.kind().name().length()
+                    + change.relativePath().length()
+                    + 2;
             if (value.length() > MAX_BYTES - rowChars) {
                 throw new IllegalArgumentException("external delta wire byte budget exceeded");
             }
@@ -201,15 +203,13 @@ public final class M3ExternalBuildWire {
                 throw new IOException("external delta row budget exceeded");
             }
             int end = content.indexOf('\n', cursor);
-            if (end < 0 || end - cursor > MAX_LINE_CHARS
-                    || !content.startsWith(PREFIX_CHANGE, cursor)) {
+            if (end < 0 || end - cursor > MAX_LINE_CHARS || !content.startsWith(PREFIX_CHANGE, cursor)) {
                 throw new IOException("noncanonical external delta row");
             }
             int kindStart = cursor + PREFIX_CHANGE.length();
             int separator = content.indexOf('\t', kindStart);
             int extraSeparator = separator < 0 ? -1 : content.indexOf('\t', separator + 1);
-            if (separator <= kindStart || separator >= end
-                    || (extraSeparator >= 0 && extraSeparator < end)) {
+            if (separator <= kindStart || separator >= end || (extraSeparator >= 0 && extraSeparator < end)) {
                 throw new IOException("external delta row requires kind and path");
             }
             try {
