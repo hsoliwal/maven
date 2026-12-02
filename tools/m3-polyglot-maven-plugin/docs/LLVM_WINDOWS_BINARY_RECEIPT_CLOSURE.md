@@ -322,3 +322,35 @@ Windows Clang22/MSVC/native Maven path, the canonical OpenRewrite Java21
 recipe executes and verifies exact fixed-point emission, and complete
 cross-runtime/source/rights checks are available. A queued or skipped
 Actions job is not a passing result. No merge is approved by this note.
+
+## December 2 hosted Windows receipt fixture cross-drive regression
+
+Maven PR #343 executed the original Windows LLVM22/MSVC proof
+[run 46884246561](https://github.com/hsoliwal/maven/actions/runs/46884246561),
+job 143471067500. Checkout and native owner-trigger checks passed.
+The Windows binary receipt negative-test suite failed in
+`test_relative_receipt_path_refused` **before calling the actual verifier**:
+the temporary receipt was on drive `D:` but `Path.cwd()` was on
+a different Windows drive `C:`. Python's
+`os.path.relpath(self.receipt, Path.cwd())` cannot compute a
+relative path between two volumes and raised
+`ValueError: path is on mount 'C:', start on mount 'D:'`
+(or reversed drive order depending on runner paths).
+
+The candidate test uses `Path(self.receipt.name)`, a portable
+relative basename that exercises **the same** actual
+`GATE.verify(relative, self.home)` and keeps
+`assertFalse(relative.is_absolute())` and
+`assertRaisesRegex(ValueError, "relative")`. It removes no
+method, changes no real binary, does not alter working directory,
+and does not change the fail-closed receipt-verification code.
+Other tests still use `os.link` to prove hard-link refusals.
+
+Because this preflight unit test failed, CI correctly skipped the
+original LLVM22/Clang/MSVC installation and Maven native runtime.
+The workflow's `if: always()` post-native identity step
+subsequently refused a missing native receipt; this is expected
+and must not be mistaken for a second independent compiler defect.
+The prior Linux Python 37/37 pass does not qualify Windows.
+Real Windows reexecution, original ABI/TaskRunner test and
+canonical OpenRewrite Java21 SDK are still **HOLD/NOT_QUALIFIED**.
