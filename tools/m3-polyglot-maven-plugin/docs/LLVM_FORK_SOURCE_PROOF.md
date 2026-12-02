@@ -173,7 +173,7 @@ compiler. Native LLVM output reuse remains disabled.
 
 The authentic [Maven LLVM24 exact-source run #46884246518](https://github.com/hsoliwal/maven/actions/runs/46884246518),
 head `818285e24e94ac918cac53ecc153798363adfea7`,
-completed **failure** after roughly 3,430/3,633 original Ninja build steps.
+completed **failure** at original Ninja step **3,560/3,633**, as recorded in the retained native build transcript.
 CMake and the original pinned-fork source revision checks passed,
 but source compilation of `lld/MachO/Arch/ARM64.cpp` stopped at the
 original `lld/MachO/Target.h` include
