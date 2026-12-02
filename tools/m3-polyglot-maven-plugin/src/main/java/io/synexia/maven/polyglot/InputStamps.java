@@ -299,7 +299,7 @@ final class InputStamps {
         if (namespace == null) {
             return true;
         }
-        if (statePath(relative(namespace, input)) || Files.isSymbolicLink(input)) {
+        if (statePath(relative(namespace, input))) {
             return true;
         }
         if (!Files.isDirectory(input, LinkOption.NOFOLLOW_LINKS)) {
@@ -313,7 +313,7 @@ final class InputStamps {
                     return true;
                 }
                 Path entry = cursor.next();
-                if (statePath(relative(namespace, entry)) || Files.isSymbolicLink(entry)) {
+                if (statePath(relative(namespace, entry))) {
                     return true;
                 }
             }
