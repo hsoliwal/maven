@@ -282,3 +282,43 @@ against locally generated hashes is **not** independent source-to-binary
 attestation, and neither this correction nor synthetic tests authorizes
 M3DB/native task reuse. Keep receiving PR #344 and canonical PR #19808
 **DRAFT/HOLD** until those gates actually pass.
+
+## 2 December 2026 source-only receiving qualification
+
+**Observed Maven master:** `b9f0eee85d86db3a68c9d49cc6a8cdc486847712`.
+**Receiver before this evidence-only update:** `829945805df617498f5ee416083af123c6a1eb8e`.
+**Canonical recipe owner:** [Synexia PR #19808](https://github.com/hsoliwal/com.synexia/pull/19808),
+packet `m3-llvm-windows-receipt-file-id-20261201`.
+
+The exact archived Maven receiver Python postimages were extracted again on
+2 December and independently hashed:
+
+- `.github/scripts/test_verify_m3_llvm_windows_receipt.py`:
+  SHA-256 `5b05f02d1a427230a03b355847136c5af3e4401905aed530a5d9ae1f0d1bdd59`,
+  Git blob `e1b3d2a6be3f0306af86a4e70e30e544ed67fa43`.
+- `.github/scripts/verify-m3-llvm-windows-receipt.py`:
+  SHA-256 `f04b094c1dcb8133cdeacb80bf382e939b3b988d965533cdde43cb4ac5ae4bc2`,
+  Git blob `f82183b34eeafb868a0692fa236617da15d1e01a`.
+
+A fresh `python3 -B -m unittest -v test_verify_m3_llvm_windows_receipt.py`
+executed all **37/37 tests** against these exact unmodified source bytes,
+including the extra-external-hardlink refusal, zero-inode and zero-link
+negatives, the Clang/Clang++ compatibility positives, and the original
+bounded-read, directory-symlink and subprocess refusal contracts.
+The local environment was Python 3.13.5 / Linux. It does **not**
+qualify Windows native filesystem behavior.
+
+The 2 December Maven `master` Java CI was observed **queued** (run
+[46862548949](https://github.com/hsoliwal/maven/actions/runs/46862548949));
+its `initial-build` job was still queued, not passed. As of this source
+check, PR #344 itself had **zero** check runs and workflow runs on its
+then-current head. This evidence-only update intentionally leaves the two
+exact Python source images, Synexia two-file hash manifest, and native
+cache/M3DB restrictions unchanged. It is also a new pull-request synchronize
+event requesting native qualification, not a substitute for it.
+
+**HOLD** until the reviewed receiving-branch CI actually executes the
+Windows Clang22/MSVC/native Maven path, the canonical OpenRewrite Java21
+recipe executes and verifies exact fixed-point emission, and complete
+cross-runtime/source/rights checks are available. A queued or skipped
+Actions job is not a passing result. No merge is approved by this note.
