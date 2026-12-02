@@ -85,3 +85,29 @@ run is **not** an exact-head release pass for the current receiver.
 The upstream source pin remains
 `hsoliwal/llvm-project@591f3d1edf0a9ee718d17a0ee70dd013b3c01908`;
 LLVM source/build evidence and native provider cache-refusal rules are unchanged.
+
+## 2026-12-02: Fail closed on symmetrical unregistered proof owners
+
+The original Linux source-trigger verifier tested **missing** required owners and
+cross-event symmetry, but silently admitted an additional unregistered path
+when that same literal path appeared in both the push and pull-request owner
+lists. Such a path was not checked by `validate_owners()`, yet the verifier
+could still report `PASS: 31 mandatory owners` for a 32-path trigger set.
+The Windows guard already required exact owner-set equality.
+
+The corrected Linux validator now explicitly refuses any path outside its
+31 reviewed `REQUIRED` owners, as well as missing owners. Its existing
+Python unittest adds a source-specific negative fixture that injects the
+*same unregistered path in both event lists*; the unmodified verifier
+accepted that fixture, while the corrected guard rejects it. Legitimate
+new native source owners must first be added deliberately to both workflow
+path lists **and** to the reviewable registry with tests; source paths cannot
+be silently admitted by YAML edits alone. No registered owner or compiler
+execution contract is removed.
+
+The authoritative sealed OpenRewrite manifest and postimage fixtures were
+updated in canonical Synexia before copying the exact outputs to Maven.
+This is a strict CI configuration contract correction, not a new native
+compiler proof, release pass or artifact-cache admission. Current-head
+Linux nine-tool LLVM24, Windows LLVM22/MSVC and Java21 SDK execution remain
+subject to their independent hosted evidence gates.
