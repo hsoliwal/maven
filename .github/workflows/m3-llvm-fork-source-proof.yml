@@ -105,10 +105,16 @@ jobs:
           git init -q llvm-source
           git -C llvm-source remote add origin https://github.com/hsoliwal/llvm-project.git
           git -C llvm-source sparse-checkout init --cone
-          git -C llvm-source sparse-checkout set llvm clang cmake third-party libc lld
+          git -C llvm-source sparse-checkout set llvm clang cmake third-party libc libunwind lld
           git -C llvm-source -c protocol.version=2 fetch --depth=1 --filter=blob:none origin \
             591f3d1edf0a9ee718d17a0ee70dd013b3c01908
           git -C llvm-source checkout --detach --force FETCH_HEAD
+          # The original pinned LLD MachO target includes this native header.
+          # Check sparse source closure before starting the expensive build.
+          test -f llvm-source/libunwind/include/mach-o/compact_unwind_encoding.h || {
+            printf 'Missing pinned LLVM24 LLD MachO compact-unwind header\n' >&2
+            exit 66
+          }
           test "$(git -C llvm-source rev-parse HEAD)" = \
             591f3d1edf0a9ee718d17a0ee70dd013b3c01908
       - name: Install reproducible host build prerequisites
