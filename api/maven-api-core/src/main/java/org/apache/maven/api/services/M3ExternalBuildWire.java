@@ -79,6 +79,10 @@ public final class M3ExternalBuildWire {
                 throw new IllegalArgumentException("external delta row budget exceeded");
             }
             changes = List.copyOf(changes);
+            // Retain original post-copy admission for mutable or inconsistent Lists.
+            if (changes.size() > M3ExternalBuildService.MAX_CHANGES) {
+                throw new IllegalArgumentException("external delta row budget exceeded");
+            }
             String previous = null;
             for (Change change : changes) {
                 if (change.contentSha256() != null) {
