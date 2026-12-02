@@ -233,7 +233,9 @@ class WindowsReceiptTests(unittest.TestCase):
             GATE.verify(self.receipt, aliased_home)
 
     def test_relative_receipt_path_refused(self) -> None:
-        relative = Path(os.path.relpath(self.receipt, Path.cwd()))
+        # Different Windows drives make os.path.relpath(receipt, cwd) fail
+        # before the verifier can reject a genuinely relative path.
+        relative = Path(self.receipt.name)
         self.assertFalse(relative.is_absolute())
         with self.assertRaisesRegex(ValueError, "relative"):
             GATE.verify(relative, self.home)
