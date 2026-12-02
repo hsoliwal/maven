@@ -141,6 +141,9 @@ def trigger_paths(source: str) -> dict[str, tuple[str, ...]]:
         missing = sorted(REQUIRED.difference(files))
         if missing:
             raise ValueError(event + " misses required paths: " + ", ".join(missing))
+        extra = sorted(set(files).difference(REQUIRED))
+        if extra:
+            raise ValueError(event + " has unregistered source-proof paths: " + ", ".join(extra))
     if set(events["push"]) != set(events["pull_request"]):
         raise ValueError("source-proof push and pull_request paths differ")
     return {event: tuple(sorted(files)) for event, files in events.items()}
