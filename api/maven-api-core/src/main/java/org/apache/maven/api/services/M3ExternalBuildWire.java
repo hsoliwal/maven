@@ -73,10 +73,12 @@ public final class M3ExternalBuildWire {
             if (deltaComplete && (buildKind.equals("FULL") || buildKind.equals("CLEAN"))) {
                 throw new IllegalArgumentException("FULL/CLEAN cannot assert a complete incremental delta");
             }
-            changes = List.copyOf(Objects.requireNonNull(changes, "changes"));
+            Objects.requireNonNull(changes, "changes");
+            // Reject oversized hostile inputs before copying or visiting rows.
             if (changes.size() > M3ExternalBuildService.MAX_CHANGES) {
                 throw new IllegalArgumentException("external delta row budget exceeded");
             }
+            changes = List.copyOf(changes);
             String previous = null;
             for (Change change : changes) {
                 if (change.contentSha256() != null) {

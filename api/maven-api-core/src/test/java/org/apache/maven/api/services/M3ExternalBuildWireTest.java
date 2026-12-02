@@ -20,6 +20,7 @@ package org.apache.maven.api.services;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -175,6 +176,24 @@ final class M3ExternalBuildWireTest {
             assertEquals(original, decoded);
             assertArrayEquals(serialized, M3ExternalBuildWire.encode(decoded));
         }
+    }
+
+    @Test
+    void refusesOversizedOwnerListWithoutAccessingAnyChange() {
+        List<Change> untrusted = new AbstractList<>() {
+            @Override
+            public int size() {
+                return M3ExternalBuildService.MAX_CHANGES + 1;
+            }
+
+            @Override
+            public Change get(int index) {
+                throw new AssertionError("oversized list must not be traversed or copied");
+            }
+        };
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new M3ExternalBuildWire.Envelope("eclipse.m2e", "project", "AUTO", true, untrusted));
     }
 
     private static Generation generation(long number, boolean complete) {
