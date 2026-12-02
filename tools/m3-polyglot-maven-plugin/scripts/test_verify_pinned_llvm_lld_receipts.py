@@ -241,6 +241,37 @@ class ReceiptAuditTests(unittest.TestCase):
         self.f.write("maven-test-compile-attempt-2.log", "[INFO] BUILD SUCCESS\n")
         self.refuses("warning-only 429 cannot authorize a Maven retry")
 
+    def test_partial_ninja_completion_refused_in_runner_and_archive(self) -> None:
+        self.f.write("native-build.log", "[1/2] Compiling source\n")
+        self.refuses("truncated original Ninja source build")
+        self.refuses("truncated archived Ninja source build", archived=True)
+
+    def test_missing_middle_ninja_step_refused(self) -> None:
+        self.f.write("native-build.log",
+                     "[1/3] Compiling source\n[3/3] Linking CXX executable bin/lld\n")
+        self.refuses("missing original Ninja numbered step", archived=True)
+
+    def test_conflicting_ninja_total_refused(self) -> None:
+        self.f.write("native-build.log",
+                     "[1/3] Compiling source\n[2/2] Linking CXX executable bin/lld\n")
+        self.refuses("conflicting original Ninja total")
+
+    def test_duplicate_ninja_step_refused(self) -> None:
+        self.f.write("native-build.log",
+                     "[1/3] Compiling source\n[2/3] Compiling source\n"
+                     "[2/3] Linking CXX executable bin/lld\n")
+        self.refuses("duplicate original Ninja completed step")
+
+    def test_429_intermediate_success_cannot_authorize_retry(self) -> None:
+        self.f.write("maven-test-compile-attempt-1.log",
+                     "[ERROR] Could not transfer artifact x from/to central "
+                     "(https://repo.maven.apache.org/maven2): HTTP Status: 429\n"
+                     "[INFO] BUILD SUCCESS\n")
+        self.f.write("maven-test-compile-attempt-2.log",
+                     (self.f.evidence / "maven-test-compile.log").read_text())
+        self.refuses("successful Maven prerequisite must not retry")
+        self.refuses("archived successful prerequisite must not retry", archived=True)
+
     def test_valid_synthetic_runner(self) -> None:
         result = self.f.cli()
         self.assertEqual(result.returncode, 0, result.stderr)

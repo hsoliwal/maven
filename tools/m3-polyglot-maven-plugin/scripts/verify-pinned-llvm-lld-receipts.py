@@ -344,9 +344,12 @@ def source_build_logs(reader: Reader) -> None:
             "incomplete source-built CMake configuration log")
     native = text(reader, RECEIPTS_PREFIX + "native-build.log")
     coherent_log(native, "native-build.log")
-    require(re.search(r"(?m)^\[[1-9][0-9]*/[1-9][0-9]*\] ", native) is not None
+    progress = re.findall(r"(?m)^\[([1-9][0-9]*)/([1-9][0-9]*)\] ", native)
+    require(bool(progress) and all(
+        int(step) == position and int(total) == len(progress)
+        for position, (step, total) in enumerate(progress, 1))
             and re.search(r"(?m)^FAILED:", native) is None,
-            "incomplete or failed source-built Ninja compilation log")
+            "incomplete, noncontiguous or failed source-built Ninja compilation log")
     # Both standalone Javac stages can produce no stdout/stderr on success.
     # Nevertheless, the original execution owner always creates both files.
     for kind in ("ir", "lld"):
@@ -383,6 +386,8 @@ def maven_retry_logs(reader: Reader) -> None:
             r"from/to central \(https://repo\.maven\.apache\.org/maven2\): HTTP Status: 429$",
             failed) is not None,
             f"original Maven prerequisite attempt {index} lacks Central 429 diagnostic")
+        require(re.search(r"(?m)^\[INFO\] BUILD SUCCESS$", failed) is None,
+                f"original Maven prerequisite attempt {index} already succeeded")
 
 def audit(reader: Reader, *, check_runner_binary_bytes: bool) -> dict[str, str]:
     receipt(reader)
