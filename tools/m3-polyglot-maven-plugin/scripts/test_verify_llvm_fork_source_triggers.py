@@ -58,6 +58,16 @@ class TriggerProofTests(unittest.TestCase):
         )
         self.assertEqual(GATE.trigger_paths(changed), GATE.trigger_paths(self.workflow))
 
+    def test_symmetric_unregistered_owner_is_refused(self) -> None:
+        # Existing gate checked only missing owners and list symmetry.
+        # An extra, unreviewed path in BOTH trigger events previously passed.
+        original = "      - '.github/workflows/m3-llvm-fork-source-proof.yml'\n"
+        extra = "      - '.github/workflows/unregistered-llvm-proof.yml'\n"
+        source = self.workflow.replace(original, original + extra)
+        self.assertEqual(source.count(extra), 2, "inject one owner per event")
+        with self.assertRaisesRegex(ValueError, "unregistered source-proof paths"):
+            GATE.trigger_paths(source)
+
     def test_rejects_trigger_bypasses(self) -> None:
         source = self.workflow
         variants = {
