@@ -3,7 +3,7 @@
 
 # Exact-fork LLVM source-built Maven native proof
 
-The six-language Ubuntu LLVM 18 test in the Maven CI is **distribution-binary evidence**, not proof of the selected LLVM fork. This separate and intentionally slower workflow checks out `hsoliwal/llvm-project` at the exact audited commit `591f3d1edf0a9ee718d17a0ee70dd013b3c01908` (LLVM major 24), verifies that its checkout has no modified or untracked source, then builds the *original* LLVM Clang, Clang++ and `llc` from those sources with CMake/Ninja. The source is sparse-checked out with the required `llvm`, `clang`, `cmake`, `third-party`, and `libc` sibling directories. The build and its evidence live outside that source tree.
+The six-language Ubuntu LLVM 18 test in the Maven CI is **distribution-binary evidence**, not proof of the selected LLVM fork. This separate and intentionally slower workflow checks out `hsoliwal/llvm-project` at the exact audited commit `591f3d1edf0a9ee718d17a0ee70dd013b3c01908` (LLVM major 24), verifies that its checkout has no modified or untracked source, then builds the *original* LLVM Clang, Clang++ and `llc` from those sources with CMake/Ninja. The source is sparse-checked out with the required `llvm`, `clang`, `cmake`, `third-party`, `libc`, `libunwind`, and `lld` sibling directories. The build and its evidence live outside that source tree.
 
 The proof build explicitly sets `-DCLANG_ENABLE_CIR=OFF`. At this pinned LLVM 24 revision, ClangIR is otherwise enabled by default and adds MLIR as a required source dependency. This lane does not build or qualify ClangIR; MLIR tools retain their separate qualification gates.
 
@@ -168,3 +168,41 @@ only the exact-fork hosted execution can qualify real native binaries.
 A successful run does not certify the complete OS/SDK dependency closure,
 Flang, MLIR, LLD, cross-platform ABIs or reproducibility of the host
 compiler. Native LLVM output reuse remains disabled.
+
+## December 2, 2026: original LLD Mach-O source header closure
+
+The authentic [Maven LLVM24 exact-source run #46884246518](https://github.com/hsoliwal/maven/actions/runs/46884246518),
+head `818285e24e94ac918cac53ecc153798363adfea7`,
+completed **failure** at original Ninja step **3,560/3,633**, as recorded in the retained native build transcript.
+CMake and the original pinned-fork source revision checks passed,
+but source compilation of `lld/MachO/Arch/ARM64.cpp` stopped at the
+original `lld/MachO/Target.h` include
+`mach-o/compact_unwind_encoding.h`: file missing.
+
+This is a reproducible **sparse checkout source-closure error**, not
+evidence of a faulty LLVM compiler or cache state. The exact pinned fork
+`hsoliwal/llvm-project@591f3d1edf0a9ee718d17a0ee70dd013b3c01908` contains
+`libunwind/include/mach-o/compact_unwind_encoding.h`
+at Git blob `2bfa4dd7b13a184d0908e7df0a588203bef63187`, independently fetched from GitHub.
+LLD's original CMake compile already includes the sibling
+`libunwind/include` directory; the workflow's sparse-checkout list
+omitted `libunwind`, so that include directory did not physically
+exist at build time.
+
+The existing source-build workflow now includes the original pinned
+`libunwind` tree in the *same* sparse checkout and tests for the
+specific header immediately after checkout, failing with exit **66**
+before a slow CMake/Ninja invocation when absent. The original
+`verify-pinned-llvm-fork.sh` source-closure loop also requires this
+exact header **before creating output directories or proof receipts**.
+The original SHA-pinned checkout, LLVM24 version, untouched source
+working tree, CMake/Ninja targets, Maven TaskRunner vector, Java 17/21
+runtime tests, fresh-output refusals, independent nine-tool auditor,
+provenance receipts, and native cache ban are unchanged.
+
+This is still a candidate: **neither the full source-built nine-tool
+LLD/Wasm/COFF proof nor the Java21 OpenRewrite SDK** is qualified by
+this review alone. A real rerun on the exact receiving commit must
+complete the native build, both runtime lanes and the independent
+nine-tool/complete-log auditor before promotion. The November 25
+six-tool success is historical, not a replacement.
