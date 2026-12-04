@@ -688,6 +688,20 @@ public class DefaultMavenPluginManager implements MavenPluginManager {
                 pomConfiguration,
                 expressionEvaluator);
 
+        injectResolutionFields(mojo, mojoDescriptor, pluginDescriptor, sessionV4, project);
+
+        return mojo;
+    }
+
+    // Inject the fields annotated with @Resolution: the dependency resolution of a path scope
+    // (result, root node, nodes, paths or dispatched paths) or the collected main-runtime graph.
+    private static void injectResolutionFields(
+            Object mojo,
+            MojoDescriptor mojoDescriptor,
+            PluginDescriptor pluginDescriptor,
+            InternalMavenSession sessionV4,
+            Project project)
+            throws PluginConfigurationException {
         for (Resolution resolution : mojoDescriptor.getMojoDescriptorV4().getResolutions()) {
             Field field = null;
             for (Class<?> clazz = mojo.getClass(); clazz != Object.class; clazz = clazz.getSuperclass()) {
@@ -760,8 +774,6 @@ public class DefaultMavenPluginManager implements MavenPluginManager {
                         e);
             }
         }
-
-        return mojo;
     }
 
     private static XmlNode toXmlConfiguration(PlexusConfiguration configuration) {
