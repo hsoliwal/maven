@@ -33,11 +33,40 @@ class TriggerProofTests(unittest.TestCase):
         self.assertEqual(result["push"], result["pull_request"])
         self.assertEqual(set(result["push"]), GATE.REQUIRED)
 
+    def test_provider_role_enum_is_mandatory_for_native_source_proof(self) -> None:
+        # The capability enum is used by both LLVM tool providers and the
+        # task registry. Its changes must invalidate the source-built proof.
+        owner = "tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ToolCapability.java"
+        self.assertIn(owner, GATE.REQUIRED)
+        expected = GATE.trigger_paths(self.workflow)
+        self.assertIn(owner, expected["push"])
+        self.assertIn(owner, expected["pull_request"])
+        removed = self.workflow.replace("      - '" + owner + "'" + chr(10), "")
+        self.assertNotEqual(removed, self.workflow)
+        with self.assertRaisesRegex(ValueError, "misses required paths"):
+            GATE.trigger_paths(removed)
+        with tempfile.TemporaryDirectory(prefix="m3-llvm-missing-role-") as directory:
+            root = Path(directory)
+            self.fixture_owner_root(root)
+            (root / owner).unlink()
+            with self.assertRaisesRegex(ValueError, "absent"):
+                GATE.validate_owners(root)
+
     def test_unchanged_on_reformatting_with_comments(self) -> None:
         changed = self.workflow.replace(
             "  workflow_dispatch:\n", "  # Manual qualification is retained\n  workflow_dispatch:\n", 1
         )
         self.assertEqual(GATE.trigger_paths(changed), GATE.trigger_paths(self.workflow))
+
+    def test_symmetric_unregistered_owner_is_refused(self) -> None:
+        # Existing gate checked only missing owners and list symmetry.
+        # An extra, unreviewed path in BOTH trigger events previously passed.
+        original = "      - '.github/workflows/m3-llvm-fork-source-proof.yml'\n"
+        extra = "      - '.github/workflows/unregistered-llvm-proof.yml'\n"
+        source = self.workflow.replace(original, original + extra)
+        self.assertEqual(source.count(extra), 2, "inject one owner per event")
+        with self.assertRaisesRegex(ValueError, "unregistered source-proof paths"):
+            GATE.trigger_paths(source)
 
     def test_rejects_trigger_bypasses(self) -> None:
         source = self.workflow

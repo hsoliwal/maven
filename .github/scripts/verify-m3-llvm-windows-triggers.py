@@ -24,6 +24,7 @@ REQUIRED = frozenset({
     "tools/m3-polyglot-maven-plugin/docs/LLVM_WINDOWS_BINARY_RECEIPT_CLOSURE.md",
     "tools/m3-polyglot-maven-plugin/pom.xml",
     "tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/LlvmCompilerProvider.java",
+    "tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ToolCapability.java",
     "tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ToolProvider.java",
     "tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ToolProviders.java",
     "tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ToolReuseInputs.java",
@@ -142,6 +143,7 @@ def self_test(workflow: str, preflight: str) -> None:
     workflow_contract(workflow)
     preflight_contract(preflight)
     owner = "      - '" + WORKFLOW + "'"
+    role_owner = "      - 'tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ToolCapability.java'"
     mutations = {
         "duplicate on": workflow + "\non:\n  workflow_dispatch:\n",
         "privileged event": workflow.replace("  pull_request:\n", "  pull_request_target:\n", 1),
@@ -150,6 +152,7 @@ def self_test(workflow: str, preflight: str) -> None:
         "missing dispatch": workflow.replace("  workflow_dispatch:\n", "", 1),
         "manual inputs": workflow.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n", 1),
         "missing path": workflow.replace(owner + "\n", "", 1),
+        "missing provider role owner": workflow.replace(role_owner + "\n", "", 1),
         "duplicated owner": workflow.replace(owner, owner + "\n" + owner, 1),
         "wildcard": workflow.replace(owner, "      - 'tools/**'", 1),
         "negated path": workflow.replace(owner, "      - '!src/main/java'", 1),
@@ -195,7 +198,7 @@ def self_test(workflow: str, preflight: str) -> None:
         except ValueError:
             continue
         raise AssertionError("admitted unsafe preflight mutation: " + name)
-    print("PASS: Windows LLVM trigger self-test, 24 negative mutations rejected")
+    print("PASS: Windows LLVM trigger self-test, 25 negative mutations rejected")
 
 
 def main() -> None:

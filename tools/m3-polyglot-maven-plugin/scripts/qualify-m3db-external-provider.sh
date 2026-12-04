@@ -29,7 +29,7 @@ import hashlib
 import sys
 root=Path(sys.argv[1])/'src/main/java/io/synexia/maven/polyglot'
 expected={
- 'InputStamps.java':'8e4b7e4cd72a1b523a501a2b8a28dd1ef51030300bdf2afb2994ce76615f9e5d',
+ 'InputStamps.java':'8fb567eee72a2fbbc8f750fd5d9e49732c29548f9e1eb95540b67eb6a6ceacad',
  'ModuleStateDb.java':'d5df5ed73e15d6430bf0a7af631fe694761223b99f3696900f9e34e5808fac8d',
  'M3DbModuleStore.java':'6a0689922ce8a6037b4ef44cf2948dd32f1711ccad163f6a27c197a6768d8700',
  'M3ModuleJdbcStorage.java':'f3578d9939db344959054ee42c7599dc9084dc1f87b2a46975cc5230722f8dc9',
