@@ -272,6 +272,36 @@ class ReceiptAuditTests(unittest.TestCase):
         self.refuses("successful Maven prerequisite must not retry")
         self.refuses("archived successful prerequisite must not retry", archived=True)
 
+    def test_429_crlf_success_refused_in_runner_and_archive(self) -> None:
+        self.f.write("maven-test-compile-attempt-1.log",
+                     "[ERROR] Could not transfer artifact x from/to central "
+                     "(https://repo.maven.apache.org/maven2): HTTP Status: 429\n"
+                     "[INFO] BUILD SUCCESS\r\n")
+        self.f.write("maven-test-compile-attempt-2.log",
+                     (self.f.evidence / "maven-test-compile.log").read_text())
+        self.refuses("CRLF success cannot authorize retry")
+        self.refuses("CRLF success cannot authorize archived retry", archived=True)
+
+    def test_429_bare_cr_success_refused_in_runner_and_archive(self) -> None:
+        self.f.write("maven-test-compile-attempt-1.log",
+                     "[ERROR] Could not transfer artifact x from/to central "
+                     "(https://repo.maven.apache.org/maven2): HTTP Status: 429\n"
+                     "[INFO] BUILD SUCCESS\rnext event\r")
+        self.f.write("maven-test-compile-attempt-2.log",
+                     (self.f.evidence / "maven-test-compile.log").read_text())
+        self.refuses("bare CR success cannot authorize retry")
+        self.refuses("bare CR success cannot authorize archived retry", archived=True)
+
+    def test_429_whitespace_success_refused_in_runner_and_archive(self) -> None:
+        self.f.write("maven-test-compile-attempt-1.log",
+                     "[ERROR] Could not transfer artifact x from/to central "
+                     "(https://repo.maven.apache.org/maven2): HTTP Status: 429\n"
+                     "  [INFO] BUILD SUCCESS  \r\n")
+        self.f.write("maven-test-compile-attempt-2.log",
+                     (self.f.evidence / "maven-test-compile.log").read_text())
+        self.refuses("whitespace success cannot authorize retry")
+        self.refuses("whitespace success cannot authorize archived retry", archived=True)
+
     def test_valid_synthetic_runner(self) -> None:
         result = self.f.cli()
         self.assertEqual(result.returncode, 0, result.stderr)

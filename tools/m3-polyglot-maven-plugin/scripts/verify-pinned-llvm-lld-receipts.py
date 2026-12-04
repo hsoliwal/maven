@@ -386,7 +386,8 @@ def maven_retry_logs(reader: Reader) -> None:
             r"from/to central \(https://repo\.maven\.apache\.org/maven2\): HTTP Status: 429$",
             failed) is not None,
             f"original Maven prerequisite attempt {index} lacks Central 429 diagnostic")
-        require(re.search(r"(?m)^\[INFO\] BUILD SUCCESS$", failed) is None,
+        require(not any(line.strip() == "[INFO] BUILD SUCCESS"
+                        for line in failed.splitlines()),
                 f"original Maven prerequisite attempt {index} already succeeded")
 
 def audit(reader: Reader, *, check_runner_binary_bytes: bool) -> dict[str, str]:
