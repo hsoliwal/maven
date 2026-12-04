@@ -19,7 +19,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1] / 'src' / 'main' / 'java' / 'io' / 'synexia' / 'maven' / 'polyglot'
 PIN = {
-    'InputStamps.java': '8e4b7e4cd72a1b523a501a2b8a28dd1ef51030300bdf2afb2994ce76615f9e5d',
+    'InputStamps.java': '8fb567eee72a2fbbc8f750fd5d9e49732c29548f9e1eb95540b67eb6a6ceacad',
     'ModuleStateDb.java': 'd5df5ed73e15d6430bf0a7af631fe694761223b99f3696900f9e34e5808fac8d',
     'M3DbModuleStore.java': '6a0689922ce8a6037b4ef44cf2948dd32f1711ccad163f6a27c197a6768d8700',
     'M3ModuleJdbcStorage.java': 'f3578d9939db344959054ee42c7599dc9084dc1f87b2a46975cc5230722f8dc9',
@@ -279,7 +279,14 @@ public class OriginalM3DbProviderSourceProof {
             Path link = base.resolve("alias");
             try {
                 Files.createSymbolicLink(link, external);
-                expectState(module, link, true, "external symlink");
+                expectState(module, link, false, "ordinary external symlink is not reserved state");
+                try {
+                    InputStamps.providerIdentity(
+                            new M3ToolReuseInputs("m3.symlink-refusal.v1", List.of(link)), module);
+                    throw new AssertionError("external symlink unexpectedly hashable");
+                } catch (IOException expectedRejection) {
+                    check(true, "external symlink cannot authorize provider reuse");
+                }
             } catch (UnsupportedOperationException | java.nio.file.FileSystemException unsupported) {
                 System.out.println("NOTE: symlink creation unsupported; remaining tests still completed");
             }
