@@ -57,6 +57,8 @@ def verify(receipt: Path, llvm_home: Path) -> dict[str, str]:
     """Refuse missing, forged, aliased, changed or incomplete Windows tools."""
     if not receipt.is_absolute():
         raise ValueError("relative Windows LLVM receipt path")
+    if ".." in receipt.parts:
+        raise ValueError("noncanonical Windows LLVM receipt traversal")
     _refuse_aliased_ancestors(receipt, "Windows LLVM receipt")
     if not receipt.is_file() or receipt.is_symlink():
         raise ValueError("missing or aliased Windows LLVM receipt")
@@ -87,9 +89,15 @@ def verify(receipt: Path, llvm_home: Path) -> dict[str, str]:
         raise ValueError("real C++20 MSVC STL smoke proof is absent")
     if not llvm_home.is_absolute() or not llvm_home.is_dir():
         raise ValueError("selected LLVM home is absent, relative or aliased")
+    if ".." in llvm_home.parts:
+        raise ValueError("noncanonical selected LLVM home traversal")
     _refuse_aliased_ancestors(llvm_home, "selected LLVM home")
     canonical_home = llvm_home.resolve(strict=True)
     results: dict[str, str] = {}
+    # Distinct LLVM roles must not be backed by the same filesystem file.
+    # Clang and Clang++ alone may share an inode (hardlink or legal symlink)
+    # because LLVM selects the language driver from its executable name.
+    seen_file_ids: dict[tuple[int, int], str] = {}
     for tool, row in zip(TOOLS, records[2:-1], strict=True):
         if len(row) != 3 or not HEX_SHA256.fullmatch(row[1]):
             raise ValueError("missing or malformed native executable digest: " + tool)
@@ -120,6 +128,21 @@ def verify(receipt: Path, llvm_home: Path) -> dict[str, str]:
             getattr(binary.lstat(), "st_file_attributes", 0) & 0x400
         ):
             raise ValueError("aliased LLVM tool reparse point: " + tool)
+        metadata = binary.stat()
+        # A zero inode or zero links supplies no reliable identity even when
+        # six distinct path spellings and six matching digests are recorded.
+        if metadata.st_ino <= 0 or metadata.st_nlink < 1:
+            raise ValueError("unverifiable LLVM file identity: " + tool)
+        # The six-driver inventory cannot account for hard links to unselected
+        # (possibly outside-installation) files. Permit the documented
+        # clang/clang++ driver pair only; all other roles must be single-link.
+        if tool not in ("clang", "clang++") and metadata.st_nlink != 1:
+            raise ValueError("unapproved LLVM hardlink: " + tool)
+        identity = (metadata.st_dev, metadata.st_ino)
+        previous_role = seen_file_ids.get(identity)
+        if previous_role is not None and {previous_role, tool} != {"clang", "clang++"}:
+            raise ValueError("unexpected LLVM cross-role hardlink: " + previous_role + "/" + tool)
+        seen_file_ids.setdefault(identity, tool)
         actual_digest = _file_sha256(binary)
         if actual_digest != expected_digest:
             raise ValueError("native executable changed after preflight: " + tool)
