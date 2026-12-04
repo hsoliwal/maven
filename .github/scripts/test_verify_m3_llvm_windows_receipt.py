@@ -235,10 +235,18 @@ class WindowsReceiptTests(unittest.TestCase):
     def test_relative_receipt_path_refused(self) -> None:
         # Different Windows drives make os.path.relpath(receipt, cwd) fail
         # before the verifier can reject a genuinely relative path.
-        relative = Path(self.receipt.name)
-        self.assertFalse(relative.is_absolute())
-        with self.assertRaisesRegex(ValueError, "relative"):
-            GATE.verify(relative, self.home)
+        # Every drive-independent relative spelling must be refused as
+        # relative, including one with '..' (checked before traversal).
+        spellings = (
+            Path(self.receipt.name),
+            Path("relative") / self.receipt.name,
+            Path("..") / self.receipt.name,
+        )
+        for relative in spellings:
+            with self.subTest(relative=relative.as_posix()):
+                self.assertFalse(relative.is_absolute())
+                with self.assertRaisesRegex(ValueError, "^relative "):
+                    GATE.verify(relative, self.home)
 
     def test_windows_junction_ancestor_refused_simulated(self) -> None:
         if not hasattr(Path, "is_junction"):
