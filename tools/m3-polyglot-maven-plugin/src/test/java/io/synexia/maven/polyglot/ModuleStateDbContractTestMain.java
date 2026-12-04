@@ -95,6 +95,15 @@ public final class ModuleStateDbContractTestMain {
         try (ModuleStateDb reopened = ModuleStateDb.open(module, backend)) {
             require(!reopened.upToDate(task, changedStamp), "deleted output always invalidates");
         }
+        try (ModuleStateDb reopened = ModuleStateDb.open(module, backend)) {
+            boolean missingOutputRefused = false;
+            try {
+                reopened.record(task, changedStamp);
+            } catch (IOException expected) {
+                missingOutputRefused = true;
+            }
+            require(missingOutputRefused, "missing outputs may never be recorded as successful");
+        }
         Files.write(database, new byte[] {1, 2, 3, 4});
         try (ModuleStateDb corrupt = ModuleStateDb.open(module, backend)) {
             require(!corrupt.upToDate(task, changedStamp), "malformed state is a safe cache miss");
