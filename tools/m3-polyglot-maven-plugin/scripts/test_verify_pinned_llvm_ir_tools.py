@@ -15,6 +15,7 @@ import unittest
 
 SCRIPT = Path(__file__).with_name("verify-pinned-llvm-ir-tools.sh")
 SOURCE_SCRIPT = Path(__file__).with_name("verify-pinned-llvm-fork.sh")
+UNWIND_HEADER = "libunwind/include/mach-o/compact_unwind_encoding.h"
 PIN = "591f3d1edf0a9ee718d17a0ee70dd013b3c01908"
 TOOLS = ("clang", "clang++", "llc", "opt", "llvm-as", "llvm-link")
 
@@ -283,6 +284,11 @@ class MavenPrerequisiteFixture:
             path.write_text("set(LLVM_VERSION_MAJOR 24)\n", encoding="utf-8")
         for name in ("third-party", "libc"):
             (self.source / name).mkdir()
+        # LLD MachO includes this pinned libunwind header; the source admission
+        # refuses a sparse checkout without it (exit 66) before Maven or outputs.
+        header = self.source / UNWIND_HEADER
+        header.parent.mkdir(parents=True)
+        header.write_text("/* pinned compact-unwind header fixture */\n", encoding="utf-8")
         self.failure = root / "maven-failure.log"
         # Original Maven diagnostics from the failed source-build job
         # 138203287519. These establish retry classification, not a real build.
@@ -456,6 +462,15 @@ class MavenPrerequisiteAdmissionTests(unittest.TestCase):
         (self.f.source / "lld/tools/lld/CMakeLists.txt").unlink()
         result = self.f.run()
         self.assertEqual(result.returncode, 66, result.stdout)
+        self.assertEqual(self.f.observed(), [])
+        self.assertFalse(self.f.build.exists())
+        self.assertFalse(self.f.evidence.exists())
+
+    def test_missing_libunwind_header_refuses_before_maven(self) -> None:
+        (self.f.source / UNWIND_HEADER).unlink()
+        result = self.f.run()
+        self.assertEqual(result.returncode, 66, result.stdout)
+        self.assertIn("Missing pinned source closure: " + UNWIND_HEADER, result.stdout)
         self.assertEqual(self.f.observed(), [])
         self.assertFalse(self.f.build.exists())
         self.assertFalse(self.f.evidence.exists())
