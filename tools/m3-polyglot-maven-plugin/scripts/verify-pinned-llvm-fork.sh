@@ -40,7 +40,7 @@ if [[ -n "$(git -C "$SOURCE" status --porcelain --untracked-files=normal)" ]]; t
   echo 'LLVM fork checkout has uncommitted or untracked source changes' >&2
   exit 66
 fi
-for required in llvm/CMakeLists.txt clang/tools/driver/CMakeLists.txt cmake/Modules/LLVMVersion.cmake third-party libc lld/CMakeLists.txt lld/tools/lld/CMakeLists.txt; do
+for required in llvm/CMakeLists.txt clang/tools/driver/CMakeLists.txt cmake/Modules/LLVMVersion.cmake third-party libc libunwind/include/mach-o/compact_unwind_encoding.h lld/CMakeLists.txt lld/tools/lld/CMakeLists.txt; do
   test -e "$SOURCE/$required" || { printf 'Missing pinned source closure: %s\n' "$required" >&2; exit 66; }
 done
 # The source under proof is LLVM 24, but the commit identity is the actual gate.

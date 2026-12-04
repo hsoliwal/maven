@@ -23,6 +23,7 @@ REQUIRED = frozenset({
     "tools/m3-polyglot-maven-plugin/docs/LLVM_FORK_SOURCE_PROOF.md",
     "tools/m3-polyglot-maven-plugin/pom.xml",
     "tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/LlvmCompilerProvider.java",
+    "tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ToolCapability.java",
     "tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ToolProvider.java",
     "tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ToolProviders.java",
     "tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ToolReuseInputs.java",
@@ -140,6 +141,9 @@ def trigger_paths(source: str) -> dict[str, tuple[str, ...]]:
         missing = sorted(REQUIRED.difference(files))
         if missing:
             raise ValueError(event + " misses required paths: " + ", ".join(missing))
+        extra = sorted(set(files).difference(REQUIRED))
+        if extra:
+            raise ValueError(event + " has unregistered source-proof paths: " + ", ".join(extra))
     if set(events["push"]) != set(events["pull_request"]):
         raise ValueError("source-proof push and pull_request paths differ")
     return {event: tuple(sorted(files)) for event, files in events.items()}
