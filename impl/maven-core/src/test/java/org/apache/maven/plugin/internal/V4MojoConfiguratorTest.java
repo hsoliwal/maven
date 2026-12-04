@@ -336,6 +336,40 @@ class V4MojoConfiguratorTest {
         assertEquals(7, mojo.bean.count);
     }
 
+    // Class whose only constructor takes an argument: no no-arg constructor to instantiate (issue #13459)
+    static class NoDefaultConstructorBean {
+        String value;
+
+        NoDefaultConstructorBean(String value) {
+            this.value = value;
+        }
+    }
+
+    public static class NoDefaultConstructorBeanMojo {
+        NoDefaultConstructorBean bean;
+    }
+
+    @Test
+    void testNoDefaultConstructorBeanThrows() {
+        NoDefaultConstructorBeanMojo mojo = new NoDefaultConstructorBeanMojo();
+        XmlNode config = new XmlNodeImpl(
+                "configuration",
+                null,
+                Map.of(),
+                List.of(new XmlNodeImpl("bean", null, Map.of(), List.of(new XmlNodeImpl("value", "v")), null)),
+                null);
+
+        PluginConfigurationException ex = assertThrows(
+                PluginConfigurationException.class,
+                () -> configurator.configure(mojo, config),
+                "A bean without a no-arg constructor must throw PluginConfigurationException");
+        assertInstanceOf(
+                NoSuchMethodException.class,
+                ex.getCause(),
+                "Cause must be the NoSuchMethodException for the missing no-arg constructor");
+        assertNull(mojo.bean);
+    }
+
     // Record configuration
     public record ConfigRecord(String key, int number) {}
 
