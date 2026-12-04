@@ -9,34 +9,45 @@ SPDX-License-Identifier: Apache-2.0
 > this fork. The owner has not chosen the release name, the coordinates, the
 > version or where to publish (see "Open before release").
 >
-> - Checked against `master` at `babf090e9e8c` (merge of #340, 2026-11-30).
-> - GitHub lists 334 merged pull requests in this fork, #1 to #341 (2026-10-17
->   to 2026-11-30). 331 of them reached `master`. #47, #48 and #55 were merged
->   into other branches and are not on `master`. Seven more were closed without
->   merging. The changes are grouped by topic, not itemised one by one.
+> - Checked against `master` at `213e8fb2ee53` (merge of #345, 2026-12-04).
+>   The previous check was at `babf090e9e8c` (merge of #340, 2026-11-30).
+> - GitHub lists 345 merged pull requests in this fork, #1 to #353 (2026-10-17
+>   to 2026-12-04). 340 of them reached `master`. #47, #48, #55, #352 and #353
+>   were merged into other branches and are not on `master`. Seven more were
+>   closed without merging, and #351 and #354 are open. The changes up to #341
+>   are grouped by topic, not itemised one by one; #343 to #350 are listed one
+>   per line in "Changes merged from 2026-12-02 to 2026-12-04". #342 changed
+>   only these notes.
 > - The fork tracks apache/maven `master`. #340 merged upstream `master` at
 >   `edd58872f927` (2026-11-28), the 47 upstream commits that followed the
 >   previous merge base `68efb356909` (the #137 sync). On 2026-11-30 the fork
->   was 0 commits behind upstream `master`. See "Changes from the upstream
+>   was 0 commits behind upstream `master`; on 2026-12-04 it was 16 commits
+>   behind (merge base still `edd58872f927`). See "Changes from the upstream
 >   sync".
 > - Measured numbers are copied from the pull request or fork document named
 >   next to them. Most of this fork's pull requests report test counts and
 >   contract results, not timings. None of the numbers comes from a CI
 >   benchmark.
-> - **There is no CI evidence for the current `master`.** No Actions workflow
->   has run on this fork since 2026-11-25 14:28 UTC (run 45634377089), and the
->   upstream sync (#340) was not built with Maven at all. See "Test status".
+> - **CI on the current `master` is red.** Actions workflows run on this fork
+>   again since 2026-12-02 (first run 46834318371), after none had run since
+>   2026-11-25. On `213e8fb2ee53`, Java CI stops in `initial-build` at a
+>   Checkstyle violation in maven-core, so its full builds and integration
+>   tests did not run, and the LLVM source-built proof fails its script
+>   self-tests. See "Test status".
 
 ## Open before release
 
 These owner decisions are open. These notes do not decide them.
 
-- **CI of record.** No Actions workflow has run on this fork since
-  2026-11-25 14:28 UTC (run 45634377089). Of the 29 pull requests merged since
-  the last Java CI run, 23 (#319 to #341, including the upstream sync) have no
-  run at all, and #315 ran only on earlier commits. Open: get workflows running
-  on this fork again or name another CI of record, then run `maven.yml` on the
-  release commit.
+- **CI of record.** As of 2026-11-30, no Actions workflow had run on this fork
+  since 2026-11-25 14:28 UTC (run 45634377089). Of the 29 pull requests merged
+  since the last Java CI run, 23 (#319 to #341, including the upstream sync)
+  have no run at all, and #315 ran only on earlier commits. Workflows run
+  again since 2026-12-02, but Java CI has not passed on `master` since then:
+  on 2026-12-02 it failed Spotless in `maven-api-core` (run 46862548949),
+  and on the current tip it fails Checkstyle in maven-core (run
+  47272464059). Open: get `maven.yml` green, including its full-build and
+  integration-test legs, on the release commit, or name another CI of record.
 - **Coordinates and naming.** The fork still uses upstream's coordinates:
   `org.apache.maven:*:4.2.0-SNAPSHOT`, the same as upstream `master`.
   - With `-Pplugins`, the bundled plugins use the stock
@@ -58,8 +69,10 @@ These owner decisions are open. These notes do not decide them.
   their titles. #14, #16, #17 and #26 were merged while still marked as drafts
   on GitHub. #330's body says DRAFT/HOLD, and the bodies of many other merged
   pull requests (for example #326 to #331) ask to keep them as drafts or on
-  HOLD. Their content is on `master`. Open: accept them as released
-  content, or revert them.
+  HOLD. Of the later pull requests, #345, #348 and #350 have
+  "[DRAFT/HOLD]" in their titles, and the bodies of #343, #344, #346 and
+  #349 ask to keep them as drafts or on HOLD. Their content is on `master`.
+  Open: accept them as released content, or revert them.
 - **JDK matrix and Windows LLVM.** #333 lets the Java 27 legs of `full-build`
   and `integration-tests` fail without failing the run, and installs a pinned
   LLVM 22.1.8 on the Windows legs. It has not run (see "Test status"). Open:
@@ -301,6 +314,8 @@ Javadoc only.
   #330 adds a differential test against the previous codec (5,606 cases,
   passed locally on two copies of the old code); it has not run against
   `master`.
+- **`M3ExternalBuildWire.Envelope` checks its row limit before copying
+  (#346).** See "Changes merged from 2026-12-02 to 2026-12-04".
 - **Upstream's new convention.** The 26 types keep their `getXxx()` method
   names. Four of them (`ProcessLaunchRequest`, `ResourceFilterRequest`,
   `ProcessLaunchResult` and `ResourceFilterResult`) extend upstream's `Request`
@@ -384,6 +399,88 @@ CI and documentation:
     (`m3db-exact-source-java17-preflight.yml`).
 - #339 adds RAT licence gates to four parentless tool modules and a Spotless
   SPDX header guard to `impl/maven-impl` (see "Licensing facts").
+- #343, #344, #345 and #348 also change only `tools/` scripts, CI and tool
+  documentation; #350 changes the polyglot plugin. See the next section.
+
+## Changes merged from 2026-12-02 to 2026-12-04 (#343 to #350)
+
+#346 and #347 were merged on 2026-12-02, the others on 2026-12-04. #348 was
+merged into #345's branch and reached `master` with #345. #352 and #353 were
+merged into other branches and are not on `master`. #346, #347, #349 and #350
+change Java sources; the others change only verification scripts, workflows
+and tool documentation.
+
+### Fixes
+
+- **`M3ExternalBuildWire.Envelope` refuses an oversized change list before
+  copying it (#346).** A `changes` list that reports more than 65,536 rows
+  now gets `IllegalArgumentException("external delta row budget exceeded")`
+  before `List.copyOf` reads any element. The check after the copy stays, for
+  a list that misreports its size or changes while it is copied. No public
+  signature, constant or wire format changes.
+- **The polyglot plugin rejects symlinks inside declared inputs again
+  (#350).** `InputStamps.containsReservedState` no longer treats a symbolic
+  link as reserved M3 state, so an ordinary nested symlink is refused by the
+  input walk instead of being left out of the input identity. #350 states that
+  #322 had brought back the behaviour that #280 removed.
+
+### Performance
+
+- No change in this range claims a speed-up. #346 avoids copying an oversized
+  list before refusing it; it reports no measurement.
+
+### CI and build
+
+- #343: the Linux source-built LLVM proof and the Windows LLVM/MSVC STL
+  workflow also run when `M3ToolCapability.java` changes; their trigger
+  verifiers now require that path (31 and 24 exact paths).
+- #344: the Windows LLVM receipt verifier refuses `..` in the receipt and LLVM
+  home paths, and refuses hard links that make two different LLVM roles one
+  file (for example `opt.exe` and `clang.exe`); the `clang.exe`/`clang++.exe`
+  pair is still accepted.
+- #345: the LLD receipt auditor requires a complete, contiguous Ninja
+  `[step/total]` progress log, and refuses an HTTP 429 retry attempt whose
+  log also reports `BUILD SUCCESS`.
+- #348 (merged through #345): that refusal now also applies when the log uses
+  CRLF or bare CR line endings.
+- #346: `m3-ide-wire-contract.yml` requires at least 10 Jupiter tests with no
+  failures, errors or skips, including the two new regression tests.
+- #347 and #349: formatting of `M3ExternalBuildWire.java` and its test for
+  `spotless:check`; no behaviour change.
+
+### Tests
+
+- #346 adds `refusesOversizedOwnerListWithoutAccessingAnyChange` and
+  `refusesInconsistentOwnerListWhoseCopyExceedsReportedSize` (10 test
+  methods in `M3ExternalBuildWireTest`).
+- #344 adds five verifier tests (34 in all). The pull request reports 34/34
+  passing in three local Python 3.13 runs.
+- #349 reports a local `mvn -pl api/maven-api-core -am
+  -Dtest=M3ExternalBuildWireTest` run with JDK 21: 11 reactor modules
+  succeeded, 10 tests, 0 failures.
+- #345, #348 and #350 report only focused local checks; their bodies list the
+  native LLVM builds, the full Python suites and the full Maven reactor as
+  NOT RUN.
+- For the CI runs on `master`, see "Test status".
+
+### Known issues and holds
+
+- **Java CI fails on `master`:** `initial-build` stops at maven-core
+  Checkstyle (`MethodLength`: `DefaultMavenPluginManager.loadV4Mojo` is 153
+  lines, the limit is 150; run 47272464059). The file carries both fork
+  changes and upstream changes merged by #340.
+- **The LLVM source-built proof fails on `master`** (run 47272464151): cases
+  in `test_verify_pinned_llvm_ir_tools.py` stop at "Missing pinned source
+  closure: libunwind/include/mach-o/compact_unwind_encoding.h". The libunwind
+  change in #353 was merged into another branch, not `master`; #351 and #354
+  are open.
+- **Windows LLVM/MSVC STL qualification** failed on the last heads of #343,
+  #344 and #350 (runs 47270650986, 47270688246 and 47270795003).
+- **#350 on Windows:** on #350's last head, `M3 external provider state
+  admission` passed on Ubuntu (JDK 17 and 21) and failed on Windows (JDK 17
+  and 21).
+- #345, #348 and #350 were merged with "[DRAFT/HOLD]" in their titles (see
+  "Open before release").
 
 ## Upgrade notes
 
@@ -454,7 +551,10 @@ CI and documentation:
   a pinned Clang 22.1.8, and #333 runs the same preflight in the Windows legs of
   `maven.yml`. #334 repaired #323's workflow file, which was not valid YAML on
   `master`. #336, #338 and #341 add and tighten a host-binary receipt check
-  for those legs. None of this has run.
+  for those legs. None of this had run by 2026-11-30. Since then the separate
+  Windows LLVM/MSVC STL workflow failed on the last heads of #343, #344 and
+  #350, and on `master` Java CI has not reached its Windows legs, because
+  `initial-build` fails first (see "Test status").
 - **Upstream sync not exercised.** #340 lists these as not exercised:
   - how upstream's logging rewrite and `boot/` layout interact with the fork's
     `lib/ext` extension, the `-Pplugins` boot repository and its licence check
@@ -465,6 +565,27 @@ CI and documentation:
 
 ## Test status at the time of writing
 
+- **On the current `master` (`213e8fb2ee53`, 2026-12-04),** the push runs
+  were:
+  - `Java CI` (run 47272464059): `initial-build` failed in the step "Build and
+    test Maven (stock bindings)" at maven-core Checkstyle
+    (`DefaultMavenPluginManager.loadV4Mojo`, 153 lines, limit 150).
+    `full-build`, `integration-tests` and `consolidate-caches` were skipped.
+    Earlier in the same log, `M3ExternalBuildWireTest` ran 10 tests with 0
+    failures.
+  - `M3 LLVM exact-fork source-built Maven native proof` (run 47272464151):
+    failed in its script self-tests (see "Known issues and holds" in the
+    2026-12-02 to 2026-12-04 section).
+  - Passed: `Fork checks superset` (run 47272464058; `contract-and-plugin`
+    on JDK 17 and 21 passed, its other five jobs were skipped),
+    `M3 project DB native Gradle evidence` (47272464087), and the CDT, Corrosion
+    Cargo, Eclipse descriptor and JDT, Eclipse generic language SPI and Tycho
+    FINAL p2 Maven-Gradle acceptance workflows (47272464077, 47272464086,
+    47272464088, 47272464371 and 47272464038).
+- **On 2026-12-02,** the first `Java CI` push run after Actions resumed (run
+  46862548949, on `b9f0eee85d86`, the merge of #347) failed Spotless in
+  `maven-api-core`; #349 applied the remaining formatting.
+- The statements below are as of 2026-11-30.
 - **Last Java CI run on `master`:** run 45548322193, 2026-11-25, on
   `6a0919e1dc4b` (#312). Of 20 jobs, 8 passed, 11 failed and 1 was skipped.
   - Passed:
@@ -495,10 +616,10 @@ CI and documentation:
   head has no error that fork `master` did not already have.
 - **#339:** RAT ran locally on the four gated modules (0 unapproved files);
   its Spotless check is NOT_RUN for the same offline reason.
-- No workflow has run on this fork since run 45634377089 (2026-11-25, 14:28
+- No workflow had run on this fork since run 45634377089 (2026-11-25, 14:28
   UTC). Several merged pull requests (for example #332 and #333) state that
   GitHub Actions is paused on this fork; the repository's own Actions setting
-  is enabled.
+  is enabled. Workflows run again since 2026-12-02 (see above).
 
 ## Versions
 

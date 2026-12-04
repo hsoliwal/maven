@@ -336,6 +336,143 @@ class V4MojoConfiguratorTest {
         assertEquals(7, mojo.bean.count);
     }
 
+    // Class whose only constructor takes an argument: no no-arg constructor to instantiate (issue #13459)
+    static class NoDefaultConstructorBean {
+        String value;
+
+        NoDefaultConstructorBean(String value) {
+            this.value = value;
+        }
+    }
+
+    public static class NoDefaultConstructorBeanMojo {
+        NoDefaultConstructorBean bean;
+    }
+
+    @Test
+    void testNoDefaultConstructorBeanThrows() {
+        NoDefaultConstructorBeanMojo mojo = new NoDefaultConstructorBeanMojo();
+        XmlNode config = new XmlNodeImpl(
+                "configuration",
+                null,
+                Map.of(),
+                List.of(new XmlNodeImpl("bean", null, Map.of(), List.of(new XmlNodeImpl("value", "v")), null)),
+                null);
+
+        PluginConfigurationException ex = assertThrows(
+                PluginConfigurationException.class,
+                () -> configurator.configure(mojo, config),
+                "A bean without a no-arg constructor must throw PluginConfigurationException");
+        assertInstanceOf(
+                NoSuchMethodException.class,
+                ex.getCause(),
+                "Cause must be the NoSuchMethodException for the missing no-arg constructor");
+        assertNull(mojo.bean);
+    }
+
+    @Test
+    void testNoDefaultConstructorLeafValueThrows() {
+        NoDefaultConstructorBeanMojo mojo = new NoDefaultConstructorBeanMojo();
+        XmlNode config = new XmlNodeImpl("configuration", null, Map.of(), List.of(new XmlNodeImpl("bean", "v")), null);
+
+        PluginConfigurationException ex = assertThrows(
+                PluginConfigurationException.class,
+                () -> configurator.configure(mojo, config),
+                "A text value for a bean without a no-arg constructor must throw PluginConfigurationException");
+        assertInstanceOf(
+                NoSuchMethodException.class,
+                ex.getCause(),
+                "Cause must be the NoSuchMethodException for the missing no-arg constructor");
+        assertNull(mojo.bean);
+    }
+
+    public static class NoDefaultConstructorListMojo {
+        List<NoDefaultConstructorBean> beans;
+    }
+
+    @Test
+    void testNoDefaultConstructorCollectionElementThrows() {
+        NoDefaultConstructorListMojo mojo = new NoDefaultConstructorListMojo();
+        XmlNode config = new XmlNodeImpl(
+                "configuration",
+                null,
+                Map.of(),
+                List.of(new XmlNodeImpl(
+                        "beans",
+                        null,
+                        Map.of(),
+                        List.of(new XmlNodeImpl("bean", null, Map.of(), List.of(new XmlNodeImpl("value", "v")), null)),
+                        null)),
+                null);
+
+        PluginConfigurationException ex = assertThrows(
+                PluginConfigurationException.class,
+                () -> configurator.configure(mojo, config),
+                "A collection element without a no-arg constructor must throw PluginConfigurationException");
+        assertInstanceOf(
+                NoSuchMethodException.class,
+                ex.getCause(),
+                "Cause must be the NoSuchMethodException for the missing no-arg constructor");
+        assertNull(mojo.beans);
+    }
+
+    // Class whose no-arg constructor is private (non-public constructor, issue #13459)
+    static class PrivateConstructorBean {
+        String name;
+
+        private PrivateConstructorBean() {}
+    }
+
+    public static class PrivateConstructorBeanMojo {
+        PrivateConstructorBean bean;
+    }
+
+    @Test
+    void testPrivateConstructorBeanInstantiation() throws Exception {
+        PrivateConstructorBeanMojo mojo = new PrivateConstructorBeanMojo();
+        XmlNode config = new XmlNodeImpl(
+                "configuration",
+                null,
+                Map.of(),
+                List.of(new XmlNodeImpl("bean", null, Map.of(), List.of(new XmlNodeImpl("name", "private")), null)),
+                null);
+
+        configurator.configure(mojo, config);
+
+        assertNotNull(mojo.bean);
+        assertEquals("private", mojo.bean.name);
+    }
+
+    // Abstract bean type without an implementation hint: it cannot be instantiated
+    public abstract static class AbstractBean {
+        String name;
+    }
+
+    public static class AbstractBeanMojo {
+        AbstractBean bean;
+    }
+
+    @Test
+    void testAbstractBeanTypeThrows() {
+        AbstractBeanMojo mojo = new AbstractBeanMojo();
+        XmlNode config = new XmlNodeImpl(
+                "configuration",
+                null,
+                Map.of(),
+                List.of(new XmlNodeImpl("bean", null, Map.of(), List.of(new XmlNodeImpl("name", "abstract")), null)),
+                null);
+
+        PluginConfigurationException ex = assertThrows(
+                PluginConfigurationException.class,
+                () -> configurator.configure(mojo, config),
+                "An abstract bean type must throw PluginConfigurationException");
+        assertInstanceOf(
+                InstantiationException.class,
+                ex.getCause(),
+                "Cause must be the InstantiationException for the abstract type");
+        assertNull(mojo.bean);
+    }
+
     // Record configuration
     public record ConfigRecord(String key, int number) {}
 

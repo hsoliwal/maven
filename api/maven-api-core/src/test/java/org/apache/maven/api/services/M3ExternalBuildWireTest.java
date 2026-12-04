@@ -114,8 +114,7 @@ final class M3ExternalBuildWireTest {
                 new String(valid, StandardCharsets.UTF_8).replace("src/a.java", "../escape.java"),
                 new String(valid, StandardCharsets.UTF_8).replace("change\tADDED", "change\tUNKNOWN"),
                 new String(valid, StandardCharsets.UTF_8).replace("\n", "\r\n"))) {
-            assertThrows(
-                    IOException.class, () -> M3ExternalBuildWire.decode(invalid.getBytes(StandardCharsets.UTF_8)));
+            assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(invalid.getBytes(StandardCharsets.UTF_8)));
         }
         assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(new byte[] {(byte) 0xc3, 0x28}));
         assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(new byte[0]));
@@ -131,7 +130,8 @@ final class M3ExternalBuildWireTest {
         var envelope = new M3ExternalBuildWire.Envelope("eclipse.m2e", "project", "AUTO", true, rows);
         byte[] packet = M3ExternalBuildWire.encode(envelope);
         assertEquals(
-                M3ExternalBuildService.MAX_CHANGES, M3ExternalBuildWire.decode(packet).changes().size());
+                M3ExternalBuildService.MAX_CHANGES,
+                M3ExternalBuildWire.decode(packet).changes().size());
         String beyond = new String(packet, StandardCharsets.UTF_8) + "change\tMODIFIED\tsrc/65536.java\n";
         assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(beyond.getBytes(StandardCharsets.UTF_8)));
     }
@@ -144,13 +144,11 @@ final class M3ExternalBuildWireTest {
                 + "x".repeat(5_000)
                 + "\n"
                 + header.substring(header.indexOf("project64\t"));
-        assertThrows(
-                IOException.class, () -> M3ExternalBuildWire.decode(largeHeader.getBytes(StandardCharsets.UTF_8)));
+        assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(largeHeader.getBytes(StandardCharsets.UTF_8)));
         String largeRow = header + "change\tMODIFIED\t" + "x".repeat(5_000) + "\n";
         assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(largeRow.getBytes(StandardCharsets.UTF_8)));
         String extraColumn = header + "change\tADDED\tsrc/A.java\tother\n";
-        assertThrows(
-                IOException.class, () -> M3ExternalBuildWire.decode(extraColumn.getBytes(StandardCharsets.UTF_8)));
+        assertThrows(IOException.class, () -> M3ExternalBuildWire.decode(extraColumn.getBytes(StandardCharsets.UTF_8)));
     }
 
     @Test
@@ -158,8 +156,7 @@ final class M3ExternalBuildWireTest {
         var rows = new ArrayList<Change>();
         String padding = "x".repeat(2_029);
         for (int index = 0; index < 5_000; index++) {
-            rows.add(new Change(
-                    "src/" + String.format(Locale.ROOT, "%05d", index) + padding, ChangeKind.ADDED, null));
+            rows.add(new Change("src/" + String.format(Locale.ROOT, "%05d", index) + padding, ChangeKind.ADDED, null));
         }
         var envelope = new M3ExternalBuildWire.Envelope("eclipse.m2e", "project", "AUTO", true, rows);
         assertThrows(IllegalArgumentException.class, () -> M3ExternalBuildWire.encode(envelope));
@@ -172,8 +169,8 @@ final class M3ExternalBuildWireTest {
             List<Change> rows = new ArrayList<>();
             int count = random.nextInt(96);
             for (int index = 0; index < count; index++) {
-                String relativePath = "src/" + String.format(Locale.ROOT, "%05d", index)
-                        + (random.nextBoolean() ? "é" : "雪");
+                String relativePath =
+                        "src/" + String.format(Locale.ROOT, "%05d", index) + (random.nextBoolean() ? "é" : "雪");
                 rows.add(new Change(relativePath, ChangeKind.values()[random.nextInt(3)], null));
             }
             var original = new M3ExternalBuildWire.Envelope("eclipse.m2e", "résumé 雪", "AUTO", true, rows);
@@ -226,7 +223,8 @@ final class M3ExternalBuildWireTest {
                 return actual;
             }
         };
-        assertEquals(M3ExternalBuildService.MAX_CHANGES + 1, List.copyOf(untrusted).size());
+        assertEquals(
+                M3ExternalBuildService.MAX_CHANGES + 1, List.copyOf(untrusted).size());
         var refused = assertThrows(
                 IllegalArgumentException.class,
                 () -> new M3ExternalBuildWire.Envelope("eclipse.m2e", "project", "AUTO", true, untrusted));

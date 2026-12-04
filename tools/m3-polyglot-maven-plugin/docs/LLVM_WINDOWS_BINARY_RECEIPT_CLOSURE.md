@@ -186,3 +186,171 @@ native Maven execution, updated source-built ORC/JNI or the full reactor.
 Actions currently has no receiving-head check run. This is an additive
 read-only verifier improvement, not artifact-origin attestation or a
 guarantee against concurrent file replacement.
+
+## Cross-role hard links and canonical path admission (1 December 2026)
+
+A later exact-source audit of the merged [PR #341](https://github.com/hsoliwal/maven/pull/341)
+receipt verifier reproduced two further successful admissions of incorrect
+native tool roles, despite the symlink and Windows junction guards:
+
+- `opt.exe` was a **hard link** to `clang.exe`, and `llvm-as.exe` could be a
+  hard link to `llvm-link.exe`. Neither hard link has the symlink/reparse
+  attribute; both were accepted when their self-consistent receipt digests
+  were recalculated. These represent different original LLVM operations
+  and must never be treated as interchangeable native executables.
+- An absolute receipt path containing `..` was accepted. An LLVM-home path
+  containing `..` was only rejected later as a mismatched compiler path
+  rather than by an explicit canonical-location admission rule.
+
+The bounded correction keeps the previously supported source, API and
+native contracts: after validating each original `bin/<role>.exe` path it
+uses `stat().st_dev` and `stat().st_ino` to refuse **two selected LLVM
+roles with the same filesystem file ID**, except the one documented
+`clang`/`clang++` driver pair. If file IDs are unavailable and a
+non-Clang tool reports multiple hard links, it fails closed rather than
+asserting unverified role uniqueness. It also rejects `..` path
+components in the absolute receipt and LLVM installation-root spellings
+before inspecting either file tree.
+
+The existing legitimate `clang++.exe` → `clang.exe` **file symlink**
+remains admitted under the previous exact-target condition, and its new
+**hard-link** equivalent is also explicitly tested and retained.
+The original selected paths, six exact SHA-256 checks, bounded receipt
+read, Windows junction/reparse restrictions, test command vectors,
+native-cache exclusion and upstream installer pin are unchanged.
+
+The local test-first negative control ran the merged byte-exact Python
+verifier with five additional cases (four negative, one positive). It
+reproduced **four original failures / 30 successes**; both unintended
+hard links passed the old verifier, and noncanonical paths were not
+refused by their explicit path-admission gate. After the correction the
+full **34/34** suite passed in **three consecutive serial** Python 3.13
+runs, without removing any of the existing 29 cases. The exact verified
+candidate Git blobs and test logs are recorded in the receiving PR.
+
+**Limit:** inode comparison detects cross-role identity sharing among
+the six selected tools, not hard links to unrelated/unselected files,
+tool functionality, executable origin, signatures, changes between
+the verification and the eventual native run, or arbitrary filesystem
+races. It is not a signed Windows LLVM source/binary provenance proof.
+A real Windows NTFS/Clang 22.1.8/MSVC execution, Maven native tests,
+the current reactor, complete history/rights audit and Synexia recipe
+qualification remain **NOT_RUN / HOLD** until actually executed.
+
+## File-ID availability and unselected external hard links — 1 December 2026
+
+The earlier six-tool role comparison was scoped to **hard links among six
+selected LLVM names**. A test-first review of that exact proposed verifier
+also found a non-Clang `opt.exe` hard-linked to a **seventh, unselected
+file outside the chosen installation** was admitted with a self-consistent
+digest. The same verifier admitted a simulated `st_ino=0` (unknown file
+identity) and `st_nlink=0` (no linked directory entry) for an otherwise
+valid `opt.exe`. These three cases are **false accepts under the
+fail-closed source/role identity contract**, not evidence of a compromised
+GitHub runner or a verified third-party binary signature.
+
+The canonical owner is [Synexia recipe PR #19808](https://github.com/hsoliwal/com.synexia/pull/19808),
+packet `m3-llvm-windows-receipt-file-id-20261201`, reusing the existing
+`M3HashPinnedTextSnapshotRecipe`. The exact two-source hash-pinned
+preimages are the product PR #344 Git blobs
+`27feb9b52277790fa4b0ec1fe6b2b4ac27034bd8` (tests) and
+`0bac865336b9601e77cf7a9e82813e136fad60d5` (verifier). Its reviewed
+postimages are `e1b3d2a6be3f0306af86a4e70e30e544ed67fa43` (37 tests)
+and `f82183b34eeafb868a0692fa236617da15d1e01a` (verifier). The
+sorted SHA-256 manifest, complete before/postimage templates, and an
+OpenRewrite Java21 fixed-point/atomic-refusal JUnit test are stored with
+that canonical recipe, **not** as another Maven production rewriter.
+
+The verifier now refuses `st_ino <= 0` and `st_nlink < 1` for every
+selected executable. **Non-Clang roles must report exactly one hard link.**
+The existing `clang.exe` / `clang++.exe` role-sharing exception remains
+unchanged, including their real hardlink and documented compatible symlink
+cases. Every existing tool path, SHA-256 digest and native output-cache
+refusal remains authoritative. This is conservative: a legitimate extra
+hard link on an otherwise sound non-Clang Windows installation will now
+require separate qualification rather than silent acceptance.
+
+**Executed local controls:** 34 original tests passed; adding three
+negative cases gave exactly **3 failures / 34 passes** on the unchanged
+source. After the narrow correction, **37/37 passed three consecutive
+Python 3.13 runs**, with both local source Git identities unchanged
+through replay. **NOT_RUN:** canonical Java21 OpenRewrite SDK/JUnit,
+actual Windows NTFS/Clang22.1.8/MSVC compiler/linker, original Maven
+native integration, full reactor and the complete history/rights gate.
+GitHub Actions has no newly observed qualifying run. A receipt validated
+against locally generated hashes is **not** independent source-to-binary
+attestation, and neither this correction nor synthetic tests authorizes
+M3DB/native task reuse. Keep receiving PR #344 and canonical PR #19808
+**DRAFT/HOLD** until those gates actually pass.
+
+## 2 December 2026 source-only receiving qualification
+
+**Observed Maven master:** `b9f0eee85d86db3a68c9d49cc6a8cdc486847712`.
+**Receiver before this evidence-only update:** `829945805df617498f5ee416083af123c6a1eb8e`.
+**Canonical recipe owner:** [Synexia PR #19808](https://github.com/hsoliwal/com.synexia/pull/19808),
+packet `m3-llvm-windows-receipt-file-id-20261201`.
+
+The exact archived Maven receiver Python postimages were extracted again on
+2 December and independently hashed:
+
+- `.github/scripts/test_verify_m3_llvm_windows_receipt.py`:
+  SHA-256 `5b05f02d1a427230a03b355847136c5af3e4401905aed530a5d9ae1f0d1bdd59`,
+  Git blob `e1b3d2a6be3f0306af86a4e70e30e544ed67fa43`.
+- `.github/scripts/verify-m3-llvm-windows-receipt.py`:
+  SHA-256 `f04b094c1dcb8133cdeacb80bf382e939b3b988d965533cdde43cb4ac5ae4bc2`,
+  Git blob `f82183b34eeafb868a0692fa236617da15d1e01a`.
+
+A fresh `python3 -B -m unittest -v test_verify_m3_llvm_windows_receipt.py`
+executed all **37/37 tests** against these exact unmodified source bytes,
+including the extra-external-hardlink refusal, zero-inode and zero-link
+negatives, the Clang/Clang++ compatibility positives, and the original
+bounded-read, directory-symlink and subprocess refusal contracts.
+The local environment was Python 3.13.5 / Linux. It does **not**
+qualify Windows native filesystem behavior.
+
+The 2 December Maven `master` Java CI was observed **queued** (run
+[46862548949](https://github.com/hsoliwal/maven/actions/runs/46862548949));
+its `initial-build` job was still queued, not passed. As of this source
+check, PR #344 itself had **zero** check runs and workflow runs on its
+then-current head. This evidence-only update intentionally leaves the two
+exact Python source images, Synexia two-file hash manifest, and native
+cache/M3DB restrictions unchanged. It is also a new pull-request synchronize
+event requesting native qualification, not a substitute for it.
+
+**HOLD** until the reviewed receiving-branch CI actually executes the
+Windows Clang22/MSVC/native Maven path, the canonical OpenRewrite Java21
+recipe executes and verifies exact fixed-point emission, and complete
+cross-runtime/source/rights checks are available. A queued or skipped
+Actions job is not a passing result. No merge is approved by this note.
+
+## December 2 hosted Windows receipt fixture cross-drive regression
+
+Maven PR #343 executed the original Windows LLVM22/MSVC proof
+[run 46884246561](https://github.com/hsoliwal/maven/actions/runs/46884246561),
+job 143471067500. Checkout and native owner-trigger checks passed.
+The Windows binary receipt negative-test suite failed in
+`test_relative_receipt_path_refused` **before calling the actual verifier**:
+the temporary receipt was on drive `D:` but `Path.cwd()` was on
+a different Windows drive `C:`. Python's
+`os.path.relpath(self.receipt, Path.cwd())` cannot compute a
+relative path between two volumes and raised
+`ValueError: path is on mount 'C:', start on mount 'D:'`
+(or reversed drive order depending on runner paths).
+
+The candidate test uses `Path(self.receipt.name)`, a portable
+relative basename that exercises **the same** actual
+`GATE.verify(relative, self.home)` and keeps
+`assertFalse(relative.is_absolute())` and
+`assertRaisesRegex(ValueError, "relative")`. It removes no
+method, changes no real binary, does not alter working directory,
+and does not change the fail-closed receipt-verification code.
+Other tests still use `os.link` to prove hard-link refusals.
+
+Because this preflight unit test failed, CI correctly skipped the
+original LLVM22/Clang/MSVC installation and Maven native runtime.
+The workflow's `if: always()` post-native identity step
+subsequently refused a missing native receipt; this is expected
+and must not be mistaken for a second independent compiler defect.
+The prior Linux Python 37/37 pass does not qualify Windows.
+Real Windows reexecution, original ABI/TaskRunner test and
+canonical OpenRewrite Java21 SDK are still **HOLD/NOT_QUALIFIED**.
