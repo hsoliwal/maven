@@ -233,7 +233,9 @@ class WindowsReceiptTests(unittest.TestCase):
             GATE.verify(self.receipt, aliased_home)
 
     def test_relative_receipt_path_refused(self) -> None:
-        relative = Path(os.path.relpath(self.receipt, Path.cwd()))
+        # Different Windows drives make os.path.relpath(receipt, cwd) fail
+        # before the verifier can reject a genuinely relative path.
+        relative = Path(self.receipt.name)
         self.assertFalse(relative.is_absolute())
         with self.assertRaisesRegex(ValueError, "relative"):
             GATE.verify(relative, self.home)
@@ -359,6 +361,100 @@ class WindowsReceiptTests(unittest.TestCase):
         self.assertNotEqual(process.returncode, 0)
         self.assertNotIn("PASS:", process.stdout)
         self.assertIn("opt", process.stderr)
+
+    def test_hardlink_opt_to_clang_refused(self) -> None:
+        # File hardlinks are not symlinks/reparse points. A forged optimizer
+        # receipt could otherwise bind Clang's bytes to the opt role.
+        optimizer = self.binary["opt"]
+        optimizer.unlink()
+        os.link(self.binary["clang"], optimizer)
+        self._write()
+        with self.assertRaisesRegex(ValueError, "hardlink|role alias"):
+            GATE.verify(self.receipt, self.home)
+
+    def test_hardlink_llvm_as_to_llvm_link_refused(self) -> None:
+        assembler = self.binary["llvm-as"]
+        assembler.unlink()
+        os.link(self.binary["llvm-link"], assembler)
+        self._write()
+        with self.assertRaisesRegex(ValueError, "hardlink|role alias"):
+            GATE.verify(self.receipt, self.home)
+
+    def test_legitimate_clang_clangxx_hardlink_accepted(self) -> None:
+        # Both names intentionally select a different clang driver mode via
+        # argv[0]. Preserve this explicitly permitted file-sharing case.
+        cpp = self.binary["clang++"]
+        cpp.unlink()
+        os.link(self.binary["clang"], cpp)
+        self._write()
+        self.assertEqual(len(GATE.verify(self.receipt, self.home)), len(GATE.TOOLS))
+
+    def test_noncanonical_dotdot_receipt_path_refused(self) -> None:
+        # A path spelling containing '..' must not evade original ancestor
+        # checks even when the temporary intermediate folder exists.
+        root = self.receipt.parent
+        (root / "intermediate directory").mkdir()
+        altered = root / "intermediate directory" / ".." / self.receipt.name
+        self.assertTrue(altered.is_absolute())
+        self.assertTrue(altered.is_file())
+        self.assertIn("..", altered.parts)
+        with self.assertRaisesRegex(ValueError, "noncanonical|traversal"):
+            GATE.verify(altered, self.home)
+
+    def test_noncanonical_dotdot_home_path_refused(self) -> None:
+        parent = self.home.parent
+        (parent / "intermediate directory").mkdir()
+        alias = parent / "intermediate directory" / ".." / self.home.name
+        self.assertTrue(alias.is_dir())
+        self.assertIn("..", alias.parts)
+        rows = self._lines()
+        for index, role in enumerate(GATE.TOOLS, start=2):
+            row = rows[index].split("\t")
+            row[2] = str(alias / "bin" / (role + ".exe"))
+            rows[index] = "\t".join(row)
+        self._write(rows)
+        with self.assertRaisesRegex(ValueError, "noncanonical|traversal"):
+            GATE.verify(self.receipt, alias)
+
+    def test_external_hardlink_to_unselected_file_refused(self) -> None:
+        # All six selected tools can remain distinct while an optimizer is
+        # hard-linked to an unselected file outside the trusted installation.
+        outside = Path(self.temporary.name) / "unselected-opt.exe"
+        os.link(self.binary["opt"], outside)
+        self.assertEqual(self.binary["opt"].stat().st_nlink, 2)
+        self._write()
+        with self.assertRaisesRegex(ValueError, "unapproved.*hardlink"):
+            GATE.verify(self.receipt, self.home)
+
+    def test_zero_inode_identity_refused_even_with_single_link(self) -> None:
+        optimizer = self.binary["opt"]
+        original_stat = Path.stat
+        class UnknownIdentity:
+            def __init__(self, stat):
+                self.stat = stat
+            def __getattr__(self, name):
+                return 0 if name == "st_ino" else getattr(self.stat, name)
+        def no_identity(path: Path, *args, **kwargs):
+            state = original_stat(path, *args, **kwargs)
+            return UnknownIdentity(state) if path == optimizer else state
+        with mock.patch.object(Path, "stat", no_identity):
+            with self.assertRaisesRegex(ValueError, "unverifiable.*identity"):
+                GATE.verify(self.receipt, self.home)
+
+    def test_zero_file_link_count_refused(self) -> None:
+        optimizer = self.binary["opt"]
+        original_stat = Path.stat
+        class ZeroLinks:
+            def __init__(self, stat):
+                self.stat = stat
+            def __getattr__(self, name):
+                return 0 if name == "st_nlink" else getattr(self.stat, name)
+        def no_links(path: Path, *args, **kwargs):
+            state = original_stat(path, *args, **kwargs)
+            return ZeroLinks(state) if path == optimizer else state
+        with mock.patch.object(Path, "stat", no_links):
+            with self.assertRaisesRegex(ValueError, "unverifiable.*identity"):
+                GATE.verify(self.receipt, self.home)
 
     def test_relative_home_refused(self) -> None:
         with self.assertRaisesRegex(ValueError, "relative"):
