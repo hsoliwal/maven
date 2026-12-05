@@ -19,6 +19,11 @@ under the License.
 
 # M3 Maven — native open-source static-analysis evidence
 
+**Current source/release checkpoint (5 December 2026):**
+[Source-custody and admission ledger](M3-STATIC-ANALYSIS-RELEASE-LEDGER-20261205.md).
+Older dated sections below are preserved as historical design records; a
+merged adapter is not proof that current Maven/Gradle CI passed.
+
 ## Architecture and compatibility
 
 The new experimental `M3StaticAnalysisService` is a read-only Maven API
@@ -65,12 +70,16 @@ silently skip an existing goal. A validated receipt authenticates bytes,
 | JDK javac / CompilerFactsService / M3AST | Existing compiler facts or locally computed static checks | Preserve original attribution and JDK/compiler owner |
 | OpenRewrite | Registered recipes for approved fixes | Analyzers only propose; recipe proof and tests are separate |
 
-The `tools/m3-polyglot-maven-plugin` integration already delegates CodeQL
-and OpenRewrite to their original tools; it is not supplanted. Analyzer
-output format adapters are separately qualified, version-pinned components.
-This commit **does not** implement PMD XML, Checkstyle XML, SpotBugs XML,
-Semgrep JSON or CodeQL SARIF conversion, and does not copy third-party
-engines into Maven Core.
+The `tools/m3-polyglot-maven-plugin` integration delegates CodeQL
+and OpenRewrite to their original tools; it is not supplanted. The
+separately packaged `tools/m3-analyzer-report-adapter` now has
+source-format adapters for Checkstyle, PMD, SpotBugs, CPD, SARIF 2.1.0,
+Semgrep CLI JSON, Eclipse JDT/ECJ diagnostics and javac logs. These
+adapters translate original **already produced reports**; they do not
+replace the original analyzer engines, assert execution completeness,
+or admit build-cache reuse. Maven Core remains free of copied
+third-party analyzer engines. Adapter feature availability and
+full runtime/release qualification are distinct states.
 
 ## Canonical v1 normalized report
 
@@ -148,12 +157,14 @@ partial/failed coverage, sorted range data, malformed report refusal,
 budgets and cross-session isolation.
 
 Before broad release, run JDK 17/21/25 where supported; Maven reactor
-`verify`, Checkstyle, Spotless, plugin compatibility and Maven integration
-fixtures. Add separately tested source-bound adapters for PMD, Checkstyle
-and SpotBugs before connecting CI policy. Qualify Error Prone through the
-actual compiler, and Semgrep/CodeQL via external licensed processes and
-their original output formats. Use original OpenRewrite recipes only after
-DIFF → LINT → COMPILE → TEST and source ABI/behavior checks.
+`verify`, Checkstyle, Spotless, RAT, plugin compatibility and original
+analyzer integration fixtures. Source adapters now exist for PMD,
+Checkstyle and SpotBugs, but their full real-engine differential and
+cross-build acceptance still requires execution at the exact receiving
+source revision. Qualify Error Prone through its original compiler and
+Semgrep/CodeQL through their original, separately licensed engines.
+Use OpenRewrite recipes only after DIFF → LINT → COMPILE → TEST,
+source ABI/behavior checks and explicit user approval.
 
 See [shared plugin services](M3-PLUGIN-SERVICES.md) for previously merged
 resource, compiler, dependency, policy and fingerprint primitives.
