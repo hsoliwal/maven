@@ -50,7 +50,9 @@ public final class LintAllMojo extends AbstractMojo {
 
     @Override public void execute() throws MojoExecutionException {
         try {
-            Path root = sourceRoot == null ? baseDir.toPath() : sourceRoot.toPath();
+            Path base = baseDir.toPath().toAbsolutePath().normalize();
+            Path requested = sourceRoot == null ? base : sourceRoot.toPath();
+            Path root = (requested.isAbsolute() ? requested : base.resolve(requested)).normalize();
             AllSourceSelection selection = AllSourceSelection.of(packages, includes, excludes);
             AllSourceTriage.Policy view = AllSourceTriage.Policy.of(codePatterns, severities, batchSize);
             AllSourceLint.Result result = AllSourceLint.scan(baseDir.toPath(), root, selection);
