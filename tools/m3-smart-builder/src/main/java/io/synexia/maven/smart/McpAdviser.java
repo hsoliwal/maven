@@ -43,6 +43,8 @@ public final class McpAdviser {
     private static final int MAX_PROMPT_BYTES = 65_536;
     private static final int MAX_CANDIDATE_BYTES = 32_768;
     private static final long MAX_ARTIFACT_BYTES = 64L * 1024 * 1024 * 1024;
+    static final Set<String> MODEL_ARTIFACT_OPTIONS = Set.of("--model-url", "--model-sha256",
+            "--model-cache-dir", "--model-bytes", "--model-follow-redirects", "--model-download-timeout-seconds");
 
     public record Config(Path moduleJar, String backend, Path binary, Path model, int timeoutSeconds) {
         public Config {
@@ -100,7 +102,7 @@ public final class McpAdviser {
     }
 
     /** Validated provider command; artifact acquisition remains owned by ChromeLLM. */
-    private record Invocation(List<String> command, int timeoutSeconds) {
+    private record Invocation(List<String> command, int timeoutSeconds, int wallTimeoutSeconds) {
         private Invocation {
             command = List.copyOf(command);
         }
@@ -124,6 +126,10 @@ public final class McpAdviser {
             throw new IllegalArgumentException("invalid advisory timeout");
         int timeout = Integer.parseInt(rawTimeout);
         if (timeout < 1 || timeout > 120) throw new IllegalArgumentException("invalid advisory timeout");
+        return invocation(values, timeout, false);
+    }
+
+    private static Invocation invocation(Map<String, String> values, int timeout, boolean lifecycleHook) {
         Path module = existing(values, "--module-jar");
         String backend = values.get("--backend");
         if (!"cli".equals(backend) && !"jni".equals(backend))
@@ -141,19 +147,32 @@ public final class McpAdviser {
             command.addAll(List.of(backend.equals("jni") ? "--jni-lib" : "--llama-bin",
                     existing(values, "--binary").toString()));
         }
+        int wallTimeout = timeout;
         if (hasArtifact(values, "model")) {
             if (values.containsKey("--model")) throw new IllegalArgumentException("choose one model source");
             artifact(values, "model", command);
             String redirects = values.getOrDefault("--model-follow-redirects", "false");
             if (!redirects.equals("true") && !redirects.equals("false"))
                 throw new IllegalArgumentException("invalid model redirect flag");
+            int transferTimeout = timeout;
+            if (lifecycleHook) {
+                String budget = values.getOrDefault("--model-download-timeout-seconds", "3600");
+                if (!budget.matches("[1-9][0-9]{0,3}") || Integer.parseInt(budget) > 3600)
+                    throw new IllegalArgumentException("model acquisition timeout outside 1..3600 seconds");
+                Path target = Path.of(values.get("--model-cache-dir")).resolve(values.get("--model-sha256") + ".gguf");
+                // The metadata hint grants time only. ChromeLLM verifies every cached or downloaded byte.
+                if (offline.equals("false") && Files.notExists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    transferTimeout = Integer.parseInt(budget);
+                    wallTimeout += transferTimeout;
+                }
+            }
             command.addAll(List.of("--model-max-bytes", values.get("--model-bytes"),
-                    "--model-download-timeout-seconds", Integer.toString(timeout),
+                    "--model-download-timeout-seconds", Integer.toString(transferTimeout),
                     "--model-follow-redirects", redirects));
         } else {
             command.addAll(List.of("--model", existing(values, "--model").toString()));
         }
-        return new Invocation(command, timeout);
+        return new Invocation(command, timeout, wallTimeout);
     }
 
     private static Path existing(Map<String, String> values, String name) {
@@ -198,6 +217,22 @@ public final class McpAdviser {
         return propose(command, config.timeoutSeconds(), prompt);
     }
 
+    /** Acquire an explicitly pinned build-hook model using the same ChromeLLM command as completion. */
+    static String proposePinnedModel(Path module, String backend, Path binary, Map<String, String> options,
+                                     int timeout, String prompt) throws Exception {
+        if (options.containsKey("--model")) throw new IllegalArgumentException("choose one model source");
+        Map<String, String> values = new HashMap<>();
+        for (String key : MODEL_ARTIFACT_OPTIONS) {
+            if (options.containsKey(key)) values.put(key, options.get(key));
+        }
+        values.put("--module-jar", module.toString());
+        values.put("--backend", backend);
+        values.put("--binary", binary.toString());
+        values.put("--offline", options.getOrDefault("--offline", "true"));
+        Invocation invocation = invocation(values, timeout, true);
+        return propose(invocation.command(), invocation.timeoutSeconds(), invocation.wallTimeoutSeconds(), prompt);
+    }
+
     private static List<String> command(Path moduleJar) {
         Path javaExe = Path.of(System.getProperty("java.home"), "bin",
                 System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java");
@@ -209,9 +244,14 @@ public final class McpAdviser {
     }
 
     private static String propose(List<String> command, int timeoutSeconds, String prompt) throws Exception {
+        return propose(command, timeoutSeconds, timeoutSeconds, prompt);
+    }
+
+    private static String propose(List<String> command, int timeoutSeconds, int wallTimeoutSeconds,
+                                  String prompt) throws Exception {
         utf8(prompt, MAX_PROMPT_BYTES);
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException("MCP advisory interrupted");
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(wallTimeoutSeconds);
         Process process = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start();
         var pool = daemonWorker("maven-native-advisory-mcp");
         Future<String> future = null;

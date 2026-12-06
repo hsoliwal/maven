@@ -191,6 +191,33 @@ def acceptance(maven: str, plugin: Path, repository: Path, work: Path,
     if diagnose_bytes != (output / "diagnose.json").read_bytes():
         raise AssertionError("Maven diagnosis replay is not byte-identical")
 
+    # Exercise the effective Maven offline request through the generated Mojo descriptor.
+    classes = work / "fixture-classes"
+    classes.mkdir()
+    provider = work / "mcp-fixture.jar"
+    sources = sorted((plugin / "src/test/fixture").rglob("*.java"))
+    java = shutil.which("java")
+    if java is None or run_logged([java, "com.sun.tools.javac.Main", "-encoding", "UTF-8", "-d",
+              str(classes), *map(str, sources)], work, logs / "fixture-compile.log") != 0:
+        raise AssertionError("Synthetic provider compilation failed")
+    with zipfile.ZipFile(provider, "w") as jar:
+        for entry in sorted(classes.rglob("*.class")):
+            jar.write(entry, entry.relative_to(classes))
+    settings = ["-Dm3.smart.phase=pre-build", "-Dm3.smart.llmBackend=cli",
+                f"-Dm3.smart.chromeLlmJar={provider}", f"-Dm3.smart.llamaBin={fx['candidate']}",
+                "-Dm3.smart.modelUrl=https://example.invalid/approved.gguf",
+                f"-Dm3.smart.modelSha256={sha256(ARTIFACT_BYTES)}", "-Dm3.smart.modelBytes=4500000000",
+                f"-Dm3.smart.modelCacheDir={fx['cache']}", "-Dm3.smart.llmAllowDownloads=true"]
+    goal("09-hook-offline-model", "build-hook", settings, True)
+    seen = (fx["cache"] / "lazy-fixture.gguf.arguments").read_text()
+    if "--offline=true" not in seen or "--model-max-bytes=4500000000" not in seen:
+        raise AssertionError("Maven -o or exact large model size did not reach ChromeLLM")
+    goal("10-hook-optional-refusal", "build-hook", settings + [
+        f"-Dm3.smart.modelPath={fx['candidate']}", "-Dm3.smart.failOnError=false"], True)
+    _, hook = assert_receipt(output / "pre-build.json", "m3.smart.build-hook.v1")
+    if hook.get("adviceStatus") != "failed" or hook.get("buildOutcome") != "not-run":
+        raise AssertionError("Optional model refusal changed the hook's observed build outcome")
+
     return {"schema": "m3.smart.maven-runtime.acceptance.v1", "status": "PASS",
             "mavenPluginJarSha256": plugin_sha, "planSha256": sha256(plan_bytes),
             "provisionSha256": sha256(provision_bytes), "diagnosisSha256": sha256(diagnose_bytes),
@@ -408,7 +435,7 @@ def main(argv: list[str] | None = None) -> int:
     assert maven is not None and repository is not None
     receipt = acceptance(maven, plugin, repository, work, fx)
     write_new(work / "acceptance.json", (json.dumps(receipt, sort_keys=True, indent=2) + "\n").encode())
-    print("PASS: real Maven plugin descriptor and eight goal invocations; receipts in", work)
+    print("PASS: real Maven plugin descriptor and", receipt["realMavenGoalRuns"], "goal invocations; receipts in", work)
     return 0
 
 
