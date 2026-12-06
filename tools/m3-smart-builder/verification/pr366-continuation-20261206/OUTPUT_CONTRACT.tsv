@@ -1,0 +1,12 @@
+artifact	format	purpose	status
+STATUS.tsv	TSV	gates	DELIVERED
+FINAL_REPORT.md	Markdown	report	DELIVERED
+RUN_CONTEXT.tsv	TSV	host and source	DELIVERED
+PROVENANCE.tsv	TSV	donor and file identity	DELIVERED
+VERIFY_CONTRACT.tsv	TSV	test ordering	DELIVERED
+OUTPUT_CONTRACT.tsv	TSV	contract	DELIVERED
+INVENTORY.tsv	TSV	changed file census	DELIVERED
+ACTION_QUEUE.tsv	TSV	priority and next proofs	DELIVERED
+SUMMARY.tsv	TSV	checkpoint	DELIVERED
+hosted Maven acceptance logs	GitHub artifact	actual runtime receipt	QUEUED
+Drive continuation archive	ZIP	versioned backup	SEPARATE_DELIVERY_PENDING
