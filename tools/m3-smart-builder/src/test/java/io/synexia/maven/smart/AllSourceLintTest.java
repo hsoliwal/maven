@@ -88,6 +88,28 @@ public final class AllSourceLintTest {
             require(Files.readString(safeOutput.resolve("lint-all.json")).equals(everyFile.json())
                     && Files.readString(safeOutput.resolve("lint-all-triage.json")).equals(fullView.json()),
                     "whole-source reports must survive approved atomic safe writer");
+            // The default javac limit of 100 errors must not hide independent
+            // parse problems within a single file.
+            Path stress = Files.createDirectory(project.resolve("stress"));
+            StringBuilder many = new StringBuilder("class Many {\n");
+            for (int i = 0; i < 140; i++) many.append("int bad").append(i).append(" = ;\n");
+            many.append("}\n");
+            Path manyFile = stress.resolve("Many.java");
+            Files.writeString(manyFile, many.toString());
+            var stressReport = AllSourceLint.scan(project, stress);
+            require(stressReport.errors() >= 140, "javac's default 100-error cap hid remaining syntax errors");
+            require(stressReport.sourceFiles().size() == 1
+                            && stressReport.sourceFiles().get(0).sha256().equals(Hashes.sha256(manyFile))
+                            && stressReport.sourceFiles().get(0).bytes() == Files.size(manyFile),
+                    "source SHA-256 manifest does not match original bytes");
+            require(stressReport.json().contains("\"sourceDigestSha256\"")
+                            && stressReport.json().contains("\"sourceFiles\""),
+                    "source-bound report must retain coverage identity");
+            require(stressReport.json().equals(AllSourceLint.scan(project, stress).json()),
+                    "source digest changed without a source edit");
+            Files.writeString(manyFile, many.toString().replace("bad139", "fixed139"));
+            require(!stressReport.sourceDigest().equals(AllSourceLint.scan(project, stress).sourceDigest()),
+                    "a same-size file edit must invalidate the syntax source identity");
             expectInvalid(() -> AllSourceSelection.of("com..acme", null, null));
             expectInvalid(() -> AllSourceSelection.of(null, "../secrets/*", null));
             expectInvalid(() -> AllSourceSelection.of(null, "regex:.*", null));
