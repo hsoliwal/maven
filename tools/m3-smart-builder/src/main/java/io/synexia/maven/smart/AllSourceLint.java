@@ -3,6 +3,7 @@
  */
 package io.synexia.maven.smart;
 
+import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.util.JavacTask;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -16,6 +17,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaCompiler;
@@ -35,12 +39,18 @@ public final class AllSourceLint {
     private AllSourceLint() { }
 
     public static Result scan(Path projectBase, Path sourceRoot) throws IOException {
+        return scan(projectBase, sourceRoot, AllSourceSelection.of(null, null, null));
+    }
+
+    public static Result scan(Path projectBase, Path sourceRoot, AllSourceSelection selection) throws IOException {
+        if (selection == null) throw new IllegalArgumentException("lint selection required");
         Path base = projectBase.toAbsolutePath().normalize();
         Path root = sourceRoot.toAbsolutePath().normalize();
-        if (!root.startsWith(base) || root.equals(base)) {
-            throw new IOException("source root must be beneath project base");
+        if (!root.startsWith(base)) {
+            throw new IOException("source root must be at or beneath project base");
         }
         Path cursor = base;
+        if (Files.isSymbolicLink(cursor)) throw new IOException("symbolic-link project root");
         for (Path segment : base.relativize(root)) {
             cursor = cursor.resolve(segment);
             if (Files.isSymbolicLink(cursor)) throw new IOException("symbolic link in source root");
@@ -82,18 +92,33 @@ public final class AllSourceLint {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) throw new IOException("JDK compiler is required for lint-all");
         List<Problem> problems = new ArrayList<>();
-        int scanned = 0;
+        int matchedPaths = 0, scanned = 0, unknownPackages = 0;
         try (var manager = compiler.getStandardFileManager(null, Locale.ROOT, StandardCharsets.UTF_8)) {
             for (Path file : sources) {
+                String path = realRoot.relativize(file).toString().replace('\\', '/');
+                if (!selection.includesPath(path)) continue;
+                matchedPaths++;
+                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+                        || Files.size(file) > MAX_FILE_BYTES) throw new IOException("source changed during scan");
                 // Each source file has its own parse task: a broken file cannot stop later files.
                 DiagnosticCollector<JavaFileObject> collector = new DiagnosticCollector<>();
                 var units = manager.getJavaFileObjectsFromPaths(List.of(file));
                 JavacTask task = (JavacTask) compiler.getTask(null, manager, collector,
                         List.of("-proc:none", "-Xlint:all"), null, units);
+                String packageName = "";
                 try {
-                    task.parse();
+                    for (CompilationUnitTree unit : task.parse()) {
+                        if (unit.getPackageName() != null) packageName = unit.getPackageName().toString();
+                    }
                 } catch (RuntimeException failure) {
-                    throw new IOException("javac parser failed on " + realRoot.relativize(file), failure);
+                    throw new IOException("javac parser failed on " + path, failure);
+                }
+                if (!selection.includesPackage(packageName)) {
+                    if (packageName.isEmpty() && selection.restrictsPackages()
+                            && collector.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
+                        unknownPackages++;
+                    }
+                    continue;
                 }
                 scanned++;
                 for (Diagnostic<? extends JavaFileObject> diagnostic : collector.getDiagnostics()) {
@@ -101,37 +126,65 @@ public final class AllSourceLint {
                             && diagnostic.getKind() != Diagnostic.Kind.WARNING
                             && diagnostic.getKind() != Diagnostic.Kind.MANDATORY_WARNING) continue;
                     if (problems.size() >= MAX_DIAGNOSTICS) throw new IOException("diagnostic limit exceeded");
-                    String path = realRoot.relativize(file).toString().replace('\\', '/');
-                    problems.add(new Problem(path, diagnostic.getLineNumber(),
+                    String code = diagnostic.getCode() == null ? "unknown" : diagnostic.getCode();
+                    problems.add(new Problem(path, packageName, diagnostic.getLineNumber(),
                             diagnostic.getColumnNumber(), diagnostic.getKind().name(),
-                            diagnostic.getCode(), diagnostic.getMessage(Locale.ROOT)));
+                            code, diagnostic.getMessage(Locale.ROOT)));
                 }
             }
         }
         problems.sort(Comparator.comparing(Problem::path).thenComparingLong(Problem::line)
                 .thenComparingLong(Problem::column).thenComparing(Problem::code));
-        return new Result(scanned, List.copyOf(problems));
+        return new Result(sources.size(), matchedPaths, scanned, unknownPackages,
+                selection, List.copyOf(problems));
     }
 
-    public record Problem(String path, long line, long column, String severity, String code, String message) {
+    public record Problem(String path, String packageName, long line, long column,
+                          String severity, String code, String message) {
         String json() {
-            return "{\"path\":" + TinyJson.quote(path) + ",\"line\":" + line
-                    + ",\"column\":" + column + ",\"severity\":" + TinyJson.quote(severity)
+            return "{\"path\":" + TinyJson.quote(path) + ",\"package\":" + TinyJson.quote(packageName)
+                    + ",\"line\":" + line + ",\"column\":" + column
+                    + ",\"severity\":" + TinyJson.quote(severity)
                     + ",\"code\":" + TinyJson.quote(code)
                     + ",\"message\":" + TinyJson.quote(message) + "}";
         }
     }
 
-    public record Result(int scannedFiles, List<Problem> diagnostics) {
+    public record Result(int discoveredFiles, int matchedPaths, int scannedFiles,
+                         int unresolvedPackageFiles, AllSourceSelection selection, List<Problem> diagnostics) {
         public long errors() {
             return diagnostics.stream().filter(d -> "ERROR".equals(d.severity())).count();
         }
+
+        /** Group by compiler diagnostic code, not a speculative shared root cause. */
+        private String groupedCodesJson() {
+            Map<String, List<Problem>> groups = new TreeMap<>();
+            for (Problem problem : diagnostics) {
+                groups.computeIfAbsent(problem.code(), key -> new ArrayList<>()).add(problem);
+            }
+            StringBuilder out = new StringBuilder("[");
+            for (var entry : groups.entrySet()) {
+                if (out.length() > 1) out.append(',');
+                TreeSet<String> files = new TreeSet<>();
+                for (Problem p : entry.getValue()) files.add(p.path());
+                out.append("{\"code\":").append(TinyJson.quote(entry.getKey()))
+                        .append(",\"count\":").append(entry.getValue().size())
+                        .append(",\"files\":").append(files.size()).append('}');
+            }
+            return out.append(']').toString();
+        }
+
         public String json() {
-            StringBuilder out = new StringBuilder("{\"schema\":\"m3.smart.lint-all.v1\",")
+            StringBuilder out = new StringBuilder("{\"schema\":\"m3.smart.lint-all.v2\",")
                     .append("\"scope\":\"independent-java-syntax\",")
                     .append("\"completeSemanticAnalysis\":false,")
-                    .append("\"scannedFiles\":").append(scannedFiles)
+                    .append("\"selection\":").append(selection.json())
+                    .append(",\"discoveredFiles\":").append(discoveredFiles)
+                    .append(",\"matchedPaths\":").append(matchedPaths)
+                    .append(",\"scannedFiles\":").append(scannedFiles)
+                    .append(",\"unresolvedPackageFiles\":").append(unresolvedPackageFiles)
                     .append(",\"errors\":").append(errors())
+                    .append(",\"diagnosticCodeGroups\":").append(groupedCodesJson())
                     .append(",\"diagnostics\":[");
             for (int i = 0; i < diagnostics.size(); i++) {
                 if (i > 0) out.append(',');
