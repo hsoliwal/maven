@@ -41,18 +41,27 @@ public final class LintAllMojo extends AbstractMojo {
     private String includes;
     @Parameter(property = "m3.smart.lintExcludes")
     private String excludes;
+    @Parameter(property = "m3.smart.lintCodePatterns")
+    private String codePatterns;
+    @Parameter(property = "m3.smart.lintSeverities")
+    private String severities;
+    @Parameter(property = "m3.smart.lintBatchSize", defaultValue = "64")
+    private int batchSize;
 
     @Override public void execute() throws MojoExecutionException {
         try {
             Path root = sourceRoot == null ? baseDir.toPath() : sourceRoot.toPath();
             AllSourceSelection selection = AllSourceSelection.of(packages, includes, excludes);
+            AllSourceTriage.Policy view = AllSourceTriage.Policy.of(codePatterns, severities, batchSize);
             AllSourceLint.Result result = AllSourceLint.scan(baseDir.toPath(), root, selection);
             Path directory = SafeBuildOutput.directory(baseDir.toPath(), buildDir.toPath());
+            AllSourceTriage.Plan triage = AllSourceTriage.plan(result, view);
             Path report = SafeBuildOutput.write(directory, "lint-all.json", result.json());
+            Path triageReport = SafeBuildOutput.write(directory, "lint-all-triage.json", triage.json());
             getLog().info("M3 lint-all: " + result.discoveredFiles() + " discovered, "
                     + result.matchedPaths() + " path-matched, "
                     + result.scannedFiles() + " package-selected Java files, "
-                    + result.errors() + " syntax errors. Report: " + report);
+                    + result.errors() + " syntax errors. Reports: " + report + ", " + triageReport);
             if (result.scannedFiles() == 0) {
                 getLog().warn("M3 lint-all selected no Java files; inspect lintRoot/packages/includes/excludes");
             }
