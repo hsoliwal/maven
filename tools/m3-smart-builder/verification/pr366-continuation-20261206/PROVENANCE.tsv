@@ -1,0 +1,10 @@
+origin	path	identity_type	value	interpretation
+Maven PR366	AllSourceLint.java	git_blob_sha1	bd9712a185a345a548e636a1ae79dd282ac63109	selected source content identity
+Maven PR366	AllSourceLintTest.java	git_blob_sha1	4e394041ac68679a701f6f3953ae8a81b0f6b303	140 errors and same-byte-size edit test
+Maven PR366	SmartBuilderAdapterTest.java	git_blob_sha1	4048901d37f79d6fa4cf706faad2ab50d4543f22	stubbed Mojo test
+Maven PR366	verify.sh	git_blob_sha1	83d7d05c0142597b3b3682211e5cf4cd3a7aacf9	JDK-only test admission
+Maven PR366	m3-lint-all-real-host-20261206.yml	git_blob_sha1	e08a50868e46b4734cf9b0a60bb75f43409e9d87	Maven real-host workflow
+Maven PR366	LINT_ALL_CONTRACT.md	git_blob_sha1	fb83928063c61ac796895f676bf938334aa95efe	contract
+Synexia donor PR20551	M3-Maven-All-Source-Diagnostics-20261206.zip	sha256	ec7facdd37d89e41cfbf5e5c4b1ab7ccc8f17759293668f290606c2cb65f5d5c	original verified ZIP
+Drive original canon	M3Scale.txt	sha256	5ec31d51207bda02d2f1f9a7fcd940f2ae5e1bfc9f0ef9358139fe62b47f393b	locked v3.0
+Drive derived agent	M3ScaleCodingAgent.txt	sha256	c73d6f321717813ea5d95a970ab338dc3c6731020c8725fa87182de187814fdf	secondary not primary law
