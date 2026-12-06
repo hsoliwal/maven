@@ -96,6 +96,39 @@ The planner never runs a model, changes a source, chooses a command or claims
 compiler semantic, runtime, JNI or API contract proofs. More structural and
 semantic scopes are planned in the [whole-repository design](WHOLE_REPOSITORY_DIAGNOSTIC_ENGINE.md).
 
+## Strong source identity and expanded bounded error collection
+
+Every package-selected Java source is now represented by a sourceFiles entry
+with project-root-relative path, parsed declared package, file size and the
+actual source SHA-256. The report includes sourceDigestSha256 derived in stable
+path order from those relative path and content-digest pairs. The scanner
+checks each file's bytes and size both before and after the JDK parser pass;
+concurrent source mutation is a refused run, not a clean diagnosis. These
+receipts identify the inspected input; they do **not** certify that the
+compiler resolved symbols or that all possible bugs have been found.
+
+JavacTask.parse is invoked per file with -proc:none, -Xlint:all, and explicit
+-Xmaxerrs/-Xmaxwarns budgets of 100000. This avoids javac's ordinary
+100-error presentation cap. A separate cumulative 100000-diagnostic
+safety bound still refuses exhaustion without silently claiming that the
+inventory is complete. The result records all returned parse-time errors
+within that budget, but not the independent compilation/type-checking
+diagnostics that only JavacTask.analyze or a real Maven compiler execution
+can discover.
+
+Source manifests are SHA-bound inputs for downstream repair planning, not
+permission to skip compilation, depend on stale bytecode, or promote an LLM
+patch. A source-only hash is insufficient to cache semantic analyses; the
+effective compiler/JDK, classpath, processors, options and transitive inputs
+must also be admitted.
+
+The separate [Synexia scope witness PR #20551](https://github.com/hsoliwal/com.synexia/pull/20551)
+is a reviewed *donor candidate*, not merged implementation proof. Its
+historical independent 32-assertion selector and javac 130-error fixture
+were replayed locally on Java 21; its proposed Maven CLI flags are not
+implemented by this plugin. The Maven fork owns its explicit m3:lint-all
+goal and existing normalized analyzer bridge.
+
 ## Machine-readable report / LLM batch contract
 
 The deterministic safe writer creates target/m3-smart/lint-all.json.
