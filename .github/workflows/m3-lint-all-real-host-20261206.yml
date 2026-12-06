@@ -89,6 +89,11 @@ jobs:
           assert full['schema'] == 'm3.smart.lint-all.v2'
           assert full['completeSemanticAnalysis'] is False
           assert full['scannedFiles'] == 2 and full['discoveredFiles'] == 3
+          assert len(full['sourceFiles']) == 2
+          for source in full['sourceFiles']:
+              original = Path(os.environ['M3_LINT_HOST_ROOT']) / 'fixture' / source['path']
+              assert hashlib.sha256(original.read_bytes()).hexdigest() == source['sha256']
+          assert len(full['sourceDigestSha256']) == 64
           assert full['errors'] >= 2
           assert all(d['package'] == 'com.acme' for d in full['diagnostics'])
           assert triage['mode'] == 'review-only'
