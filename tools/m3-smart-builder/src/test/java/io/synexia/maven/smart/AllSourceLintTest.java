@@ -73,6 +73,62 @@ public final class AllSourceLintTest {
             require(fullView.json().contains("\"sourceReportSha256\"")
                     && fullView.json().contains("\"groupIsRootCauseProof\":false"),
                     "triage cannot invent root-cause proof");
+            // Full source analysis with a focused repair projection must preserve
+            // every original finding, including excluded and uncertain packages.
+            var focused = AllSourceTriage.plan(everyFile,
+                    AllSourceTriage.Policy.of("compiler.err.*", "ERROR", 8,
+                            AllSourceSelection.of("com.acme", "**/src/main/java/**/*.java", null)));
+            require(focused.totalDiagnostics() == everyFile.diagnostics().size(),
+                    "repair focus silently discarded full-source findings");
+            require(focused.selectedDiagnostics() >= 1
+                            && focused.outsideIndices().size() >= 2
+                            && focused.unknownIndices().isEmpty(),
+                    "selected/outside repair-focus classification must be explicit");
+            require(focused.selectedDiagnostics() + focused.outsideIndices().size()
+                            + focused.unknownIndices().size() == focused.totalDiagnostics(),
+                    "repair-focus conservation law violated");
+            require(focused.json().contains("\"outsideDiagnosticIndices\"")
+                            && focused.json().contains("\"repairFocus\""),
+                    "repair-focus view must describe both scope and excluded references");
+            var unknownPackage = AllSourceTriage.plan(everyFile,
+                    AllSourceTriage.Policy.of(null, null, 8,
+                            AllSourceSelection.of("org.other", "**/*.java", null)));
+            require(unknownPackage.selectedDiagnostics() >= 1,
+                    "repair focus could not select other module's diagnostics");
+            // Malformed package declarations are UNKNOWN, even though javac
+            // renders their synthetic identifier as <error> rather than null.
+            Path unknownRoot = Files.createDirectory(project.resolve("unknown-package"));
+            Files.writeString(unknownRoot.resolve("Unknown.java"),
+                    "package ; class Unknown { int x = ; }");
+            var unknownReport = AllSourceLint.scan(project, unknownRoot);
+            var unknownFocus = AllSourceTriage.plan(unknownReport,
+                    AllSourceTriage.Policy.of(null, "ERROR", 8,
+                            AllSourceSelection.of("com.acme", "**/*.java", null)));
+            require(unknownReport.errors() > 0 && unknownFocus.selectedDiagnostics() == 0
+                            && unknownFocus.outsideIndices().isEmpty()
+                            && unknownFocus.unknownIndices().size() == unknownReport.diagnostics().size(),
+                    "malformed package declaration must be UNKNOWN, not silently OUTSIDE");
+            require(unknownReport.diagnostics().stream().allMatch(d -> !d.packageIdentityKnown()),
+                    "javac synthetic <error> package is not a known declared package");
+            Path unnamedRoot = Files.createDirectory(project.resolve("unnamed-package"));
+            Files.writeString(unnamedRoot.resolve("Unnamed.java"), "class Unnamed { int x = ; }");
+            var unnamedReport = AllSourceLint.scan(project, unnamedRoot);
+            var unnamedFocus = AllSourceTriage.plan(unnamedReport,
+                    AllSourceTriage.Policy.of(null, "ERROR", 8,
+                            AllSourceSelection.of("com.acme", "**/*.java", null)));
+            require(unnamedReport.diagnostics().stream().allMatch(AllSourceLint.Problem::packageIdentityKnown)
+                            && unnamedFocus.outsideIndices().size() == unnamedReport.diagnostics().size()
+                            && unnamedFocus.unknownIndices().isEmpty(),
+                    "known unnamed Java package must not be conflated with unknown package identity");
+            require(AllSourceSelection.globMatches("**/src/main/java/**/*.java", "src/main/java/A.java")
+                            && AllSourceSelection.globMatches("**/src/main/java/**/*.java", "mod/src/main/java/a/A.java")
+                            && !AllSourceSelection.globMatches("*.java", "mod/A.java")
+                            && !AllSourceSelection.globMatches("?.java", "ab.java"),
+                    "bounded DP glob must preserve segment and zero-directory semantics");
+            String adversarial = "dir/".repeat(100) + "File.java";
+            String deepGlob = "**/".repeat(45) + "File.java";
+            require(AllSourceSelection.globMatches(deepGlob, adversarial),
+                    "many recursive globs must be handled in polynomial work, not regex backtracking");
             var warningView = AllSourceTriage.plan(everyFile,
                     AllSourceTriage.Policy.of(null, "WARNING", 8));
             require(warningView.selectedDiagnostics() == 0
