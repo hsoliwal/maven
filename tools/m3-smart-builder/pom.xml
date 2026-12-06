@@ -51,6 +51,14 @@ limitations under the License.
         <configuration><mainClass>io.synexia.maven.smart.AllSourceLintTest</mainClass>
           <classpathScope>test</classpathScope></configuration>
       </execution>
+      <execution><id>lint-glob-differential-tests</id><phase>verify</phase><goals><goal>java</goal></goals>
+        <configuration><mainClass>io.synexia.maven.smart.GlobEquivalenceTest</mainClass>
+          <classpathScope>test</classpathScope></configuration>
+      </execution>
+      <execution><id>lint-all-mojo-contract-tests</id><phase>verify</phase><goals><goal>java</goal></goals>
+        <configuration><mainClass>io.synexia.maven.smart.LintAllMojoContractTest</mainClass>
+          <classpathScope>test</classpathScope></configuration>
+      </execution>
       <execution><id>build-hook-tests</id><phase>verify</phase><goals><goal>java</goal></goals>
         <configuration><mainClass>io.synexia.maven.smart.BuildHookTest</mainClass><classpathScope>test</classpathScope></configuration>
       </execution>
