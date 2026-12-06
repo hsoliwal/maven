@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Opt-in M3 recipe descriptor; no default lifecycle mutation.
+type: specs.openrewrite.org/v1beta/recipe
+name: io.synexia.maven.smart.EnableWholeSourceDiagnostics
+displayName: Enable M3 whole-source diagnostic collection
+description: >-
+  Select the M3 lint-all goal for an explicit diagnostic pass. This recipe
+  intentionally does not change ordinary Maven lifecycle behavior.
+recipeList: []
