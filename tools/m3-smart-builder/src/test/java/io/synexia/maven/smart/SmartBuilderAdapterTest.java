@@ -196,6 +196,11 @@ public final class SmartBuilderAdapterTest {
         require(triageReport.contains("\"selectedDiagnostics\":1")
                         && triageReport.contains("\"sourceReportSha256\""),
                 "Maven adapter publishes a source-bound bounded diagnostic batch");
+        set(lint, "sourceRoot", new File("src"));
+        lint.execute();
+        require(Files.readString(build.resolve("m3-smart/lint-all.json")).equals(wholeReport),
+                "relative lintRoot must resolve against Maven project basedir, not JVM working directory");
+        set(lint, "sourceRoot", source.toFile());
         set(lint, "failOnError", true);
         try {
             lint.execute();
