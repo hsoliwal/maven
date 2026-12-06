@@ -110,6 +110,16 @@ public class LayeredMavenOptions<O extends MavenOptions> extends LayeredOptions<
     }
 
     @Override
+    public Optional<Boolean> allErrors() {
+        return returnFirstPresentOrEmpty(MavenOptions::allErrors);
+    }
+
+    @Override
+    public Optional<Boolean> lintAll() {
+        return returnFirstPresentOrEmpty(MavenOptions::lintAll);
+    }
+
+    @Override
     public Optional<Boolean> resume() {
         return returnFirstPresentOrEmpty(MavenOptions::resume);
     }

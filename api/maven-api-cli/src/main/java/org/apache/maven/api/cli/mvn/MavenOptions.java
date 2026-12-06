@@ -253,4 +253,28 @@ public interface MavenOptions extends Options {
      */
     @Nonnull
     Optional<Boolean> listAliases();
+
+    /**
+     * Indicates whether Maven should report every error of the build in one run: fail at end, keep building
+     * modules downstream of failed ones, let the compiler report all errors and write one aggregated
+     * diagnostics report.
+     *
+     * @return an {@link Optional} containing true if all-errors mode is requested, or empty if not specified
+     * @since 4.2.0
+     */
+    @Nonnull
+    default Optional<Boolean> allErrors() {
+        return Optional.empty();
+    }
+
+    /**
+     * Indicates whether Maven should run all-errors mode with every compiler lint enabled.
+     *
+     * @return an {@link Optional} containing true if lint-all mode is requested, or empty if not specified
+     * @since 4.2.0
+     */
+    @Nonnull
+    default Optional<Boolean> lintAll() {
+        return Optional.empty();
+    }
 }

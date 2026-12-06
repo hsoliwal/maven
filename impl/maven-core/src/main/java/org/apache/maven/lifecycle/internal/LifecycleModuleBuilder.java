@@ -35,6 +35,7 @@ import org.apache.maven.execution.ProjectExecutionEvent;
 import org.apache.maven.execution.ProjectExecutionListener;
 import org.apache.maven.internal.transformation.TransformerManager;
 import org.apache.maven.lifecycle.MavenExecutionPlan;
+import org.apache.maven.lifecycle.internal.allerrors.AllErrorsCollector;
 import org.apache.maven.lifecycle.internal.builder.BuilderCommon;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.project.MavenProject;
@@ -56,6 +57,16 @@ public class LifecycleModuleBuilder {
     private final ExecutionEventCatapult eventCatapult;
     private final ProjectExecutionListener projectExecutionListener;
     private final TransformerManager transformerManager;
+    private final AllErrorsCollector allErrorsCollector;
+
+    public LifecycleModuleBuilder(
+            MojoExecutor mojoExecutor,
+            BuilderCommon builderCommon,
+            ExecutionEventCatapult eventCatapult,
+            List<ProjectExecutionListener> listeners,
+            TransformerManager transformerManager) {
+        this(mojoExecutor, builderCommon, eventCatapult, listeners, transformerManager, new AllErrorsCollector());
+    }
 
     @Inject
     public LifecycleModuleBuilder(
@@ -63,12 +74,14 @@ public class LifecycleModuleBuilder {
             BuilderCommon builderCommon,
             ExecutionEventCatapult eventCatapult,
             List<ProjectExecutionListener> listeners,
-            TransformerManager transformerManager) {
+            TransformerManager transformerManager,
+            AllErrorsCollector allErrorsCollector) {
         this.mojoExecutor = mojoExecutor;
         this.builderCommon = builderCommon;
         this.eventCatapult = eventCatapult;
         this.projectExecutionListener = new CompoundProjectExecutionListener(listeners);
         this.transformerManager = transformerManager;
+        this.allErrorsCollector = allErrorsCollector;
     }
 
     public void buildProject(
@@ -109,6 +122,8 @@ public class LifecycleModuleBuilder {
             projectExecutionListener.beforeProjectLifecycleExecution(
                     new ProjectExecutionEvent(session, currentProject, mojoExecutions));
             mojoExecutor.execute(session, mojoExecutions);
+            // all-errors mode: compiler errors that were deferred until here fail the module now
+            allErrorsCollector.realize(session, currentProject);
 
             Instant buildEndTime = MonotonicClock.now();
 

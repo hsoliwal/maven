@@ -72,6 +72,7 @@ import org.apache.maven.execution.ProfileActivation;
 import org.apache.maven.execution.ProjectActivation;
 import org.apache.maven.jline.MessageUtils;
 import org.apache.maven.lifecycle.LifecycleExecutionException;
+import org.apache.maven.lifecycle.internal.allerrors.AllErrorsMode;
 import org.apache.maven.logging.LoggingExecutionListener;
 import org.apache.maven.logging.MavenTransferListener;
 import org.apache.maven.project.MavenProject;
@@ -340,6 +341,7 @@ public class MavenInvoker extends LookupInvoker<MavenContext> {
         request.setNoSnapshotUpdates(context.options().suppressSnapshotUpdates().orElse(false));
         request.setGoals(expandAliases(context.options().goals().orElse(List.of()), context.effectiveAliases));
         request.setReactorFailureBehavior(determineReactorFailureBehaviour(context));
+        populateAllErrors(context, request);
         request.setRecursive(!context.options().nonRecursive().orElse(!request.isRecursive()));
         request.setOffline(context.options().offline().orElse(request.isOffline()));
         request.setUpdateSnapshots(context.options().updateSnapshots().orElse(false));
@@ -429,6 +431,24 @@ public class MavenInvoker extends LookupInvoker<MavenContext> {
             return modelProcessor.locateExistingPom(current);
         } else {
             return Files.isRegularFile(current) ? current : null;
+        }
+    }
+
+    /**
+     * {@code --all-errors} and {@code --lint-all}: user properties read by Maven core, and fail-at-end unless
+     * fail-never was requested.
+     */
+    protected void populateAllErrors(MavenContext context, MavenExecutionRequest request) {
+        boolean lint = context.options().lintAll().orElse(false);
+        if (!lint && !context.options().allErrors().orElse(false)) {
+            return;
+        }
+        request.getUserProperties().setProperty(AllErrorsMode.ENABLED, "true");
+        if (lint) {
+            request.getUserProperties().setProperty(AllErrorsMode.LINT, "true");
+        }
+        if (!MavenExecutionRequest.REACTOR_FAIL_NEVER.equals(request.getReactorFailureBehavior())) {
+            request.setReactorFailureBehavior(MavenExecutionRequest.REACTOR_FAIL_AT_END);
         }
     }
 

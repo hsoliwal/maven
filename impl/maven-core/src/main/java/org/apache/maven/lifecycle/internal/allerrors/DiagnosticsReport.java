@@ -1,0 +1,450 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package org.apache.maven.lifecycle.internal.allerrors;
+
+// SPDX-FileCopyrightText: 2026 Hitesh Soliwal and Contributors to the Synexia Project
+// SPDX-License-Identifier: Apache-2.0
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * Writes the aggregated report of an all-errors build into one directory:
+ *
+ * <ul>
+ *   <li>{@code DIAGNOSTICS.tsv}: line 1 is a {@code #} comment with the selectors, line 2 the column header, then one
+ *       record per line (backslash, tab, CR and LF escaped);</li>
+ *   <li>{@code DIAGNOSTICS.json}: selectors, summary, modules, diagnostics;</li>
+ *   <li>{@code BY_PACKAGE.tsv}: counts per package, module, key and severity;</li>
+ *   <li>{@code BY_KEY.tsv}: counts per key and severity, with the number of packages and modules;</li>
+ *   <li>{@code BY_PATTERN.tsv}: with a pattern rule table only, counts per rule (every rule, also unmatched).</li>
+ * </ul>
+ */
+final class DiagnosticsReport {
+    static final String TSV = "DIAGNOSTICS.tsv";
+    static final String JSON = "DIAGNOSTICS.json";
+    static final String BY_PACKAGE = "BY_PACKAGE.tsv";
+    static final String BY_KEY = "BY_KEY.tsv";
+    static final String BY_PATTERN = "BY_PATTERN.tsv";
+    static final String SCHEMA = "maven-all-errors/2";
+    static final String HEADER =
+            "module\tpackage\tphase\ttool\tfile\tline\tcolumn\tseverity\tcode\tmessage\tcascade\tpatterns";
+    static final List<String> PHASES = List.of(
+            "validate",
+            "initialize",
+            "generate-sources",
+            "process-sources",
+            "generate-resources",
+            "process-resources",
+            "compile",
+            "process-classes",
+            "generate-test-sources",
+            "process-test-sources",
+            "generate-test-resources",
+            "process-test-resources",
+            "test-compile",
+            "process-test-classes",
+            "test",
+            "prepare-package",
+            "package",
+            "pre-integration-test",
+            "integration-test",
+            "post-integration-test",
+            "verify",
+            "install",
+            "deploy");
+
+    /**
+     * Counts of one build. Error and warning counts are of reported (in-scope) records.
+     *
+     * @param reached modules whose build started
+     * @param built modules that succeeded
+     * @param failed modules that failed
+     * @param cascaded failed modules with a failed upstream module and only CASCADE errors
+     * @param skipped modules skipped by the reactor
+     * @param errors reported error records
+     * @param cascadeErrors reported error records marked CASCADE
+     * @param warnings reported warning records
+     * @param errorsOutOfScope error records the selectors left out
+     * @param warningsOutOfScope warning records the selectors left out
+     */
+    record Summary(
+            int reached,
+            int built,
+            int failed,
+            int cascaded,
+            int skipped,
+            long errors,
+            long cascadeErrors,
+            long warnings,
+            long errorsOutOfScope,
+            long warningsOutOfScope) {
+        String line(Path report) {
+            return "all-errors: modules reached=" + reached + " built=" + built + " failed=" + failed + " cascaded="
+                    + cascaded + " skipped=" + skipped + " | errors=" + errors + " (cascade=" + cascadeErrors
+                    + ") warnings=" + warnings + " | out of scope: errors=" + errorsOutOfScope + " warnings="
+                    + warningsOutOfScope + " | report=" + report;
+        }
+    }
+
+    /**
+     * Status of one module.
+     *
+     * @param module the module name in the report
+     * @param id {@code groupId:artifactId:version}
+     * @param path the module directory relative to the top-level project directory
+     * @param status {@code SUCCESS}, {@code FAILED}, {@code SKIPPED} or {@code NOT_REACHED}
+     * @param cascaded whether it failed only with CASCADE errors and has a failed upstream module
+     * @param failedUpstream module names of failed upstream modules
+     * @param errors reported error records
+     * @param warnings reported warning records
+     */
+    record ModuleStatus(
+            String module,
+            String id,
+            String path,
+            String status,
+            boolean cascaded,
+            List<String> failedUpstream,
+            long errors,
+            long warnings) {}
+
+    private DiagnosticsReport() {}
+
+    /** {@return the order of records: reactor order, lifecycle phase, tool, file, position, severity, code, text} */
+    static Comparator<DiagnosticRecord> order(Map<String, Integer> reactorOrder) {
+        return Comparator.<DiagnosticRecord>comparingInt(
+                        r -> reactorOrder.getOrDefault(r.projectKey(), Integer.MAX_VALUE))
+                .thenComparingInt(r -> phaseIndex(r.phase()))
+                .thenComparing(DiagnosticRecord::tool)
+                .thenComparing(DiagnosticRecord::file)
+                .thenComparingInt(DiagnosticRecord::line)
+                .thenComparingInt(DiagnosticRecord::column)
+                .thenComparing(DiagnosticRecord::severity)
+                .thenComparing(DiagnosticRecord::code)
+                .thenComparing(DiagnosticRecord::message);
+    }
+
+    private static int phaseIndex(String phase) {
+        int index = PHASES.indexOf(phase);
+        return index >= 0 ? index : PHASES.size();
+    }
+
+    /** Writes the report files into the directory, creating it; {@code BY_PATTERN.tsv} only with rules. */
+    static void write(
+            Path directory,
+            Summary summary,
+            Map<String, String> selectors,
+            List<ModuleStatus> modules,
+            List<DiagnosticRecord> records,
+            PatternRules rules)
+            throws IOException {
+        Files.createDirectories(directory);
+        Files.writeString(directory.resolve(TSV), tsv(selectors, records), StandardCharsets.UTF_8);
+        Files.writeString(
+                directory.resolve(JSON), json(summary, selectors, modules, records, rules), StandardCharsets.UTF_8);
+        Files.writeString(directory.resolve(BY_PACKAGE), byPackage(records), StandardCharsets.UTF_8);
+        Files.writeString(directory.resolve(BY_KEY), byKey(records), StandardCharsets.UTF_8);
+        if (rules != null && !rules.isEmpty()) {
+            Files.writeString(directory.resolve(BY_PATTERN), byPattern(records, rules), StandardCharsets.UTF_8);
+        }
+    }
+
+    static String selectorLine(Map<String, String> selectors) {
+        return "# " + SCHEMA + " selectors: "
+                + selectors.entrySet().stream()
+                        .map(e -> e.getKey() + '=' + cell(e.getValue()))
+                        .collect(Collectors.joining("; "));
+    }
+
+    static String tsv(Map<String, String> selectors, List<DiagnosticRecord> records) {
+        StringBuilder out = new StringBuilder(selectorLine(selectors))
+                .append('\n')
+                .append(HEADER)
+                .append('\n');
+        for (DiagnosticRecord r : records) {
+            out.append(String.join(
+                            "\t",
+                            cell(r.module()),
+                            cell(r.packageName()),
+                            cell(r.phase()),
+                            cell(r.tool()),
+                            cell(r.file()),
+                            number(r.line()),
+                            number(r.column()),
+                            cell(r.severity()),
+                            cell(r.code()),
+                            cell(r.message()),
+                            Boolean.toString(r.cascade()),
+                            patterns(r)))
+                    .append('\n');
+        }
+        return out.toString();
+    }
+
+    /** Counts per package, module, key and severity. */
+    static String byPackage(List<DiagnosticRecord> records) {
+        Map<List<String>, long[]> counts = new TreeMap<>(Comparator.comparing((List<String> k) -> k.get(0))
+                .thenComparing(k -> k.get(1))
+                .thenComparing(k -> k.get(2))
+                .thenComparing(k -> k.get(3)));
+        for (DiagnosticRecord r : records) {
+            long[] count = counts.computeIfAbsent(
+                    List.of(r.packageName(), r.module(), r.code(), r.severity()), k -> new long[2]);
+            count[0]++;
+            count[1] += r.cascade() ? 1 : 0;
+        }
+        StringBuilder out = new StringBuilder("package\tmodule\tkey\tseverity\tcount\tcascade\n");
+        counts.forEach((k, c) -> out.append(cell(k.get(0)))
+                .append('\t')
+                .append(cell(k.get(1)))
+                .append('\t')
+                .append(cell(k.get(2)))
+                .append('\t')
+                .append(k.get(3))
+                .append('\t')
+                .append(c[0])
+                .append('\t')
+                .append(c[1])
+                .append('\n'));
+        return out.toString();
+    }
+
+    /** Counts per key and severity, most frequent first. */
+    static String byKey(List<DiagnosticRecord> records) {
+        Map<List<String>, List<DiagnosticRecord>> groups =
+                records.stream().collect(Collectors.groupingBy(r -> List.of(r.code(), r.severity())));
+        List<Map.Entry<List<String>, List<DiagnosticRecord>>> rows = new ArrayList<>(groups.entrySet());
+        rows.sort(Comparator.comparingInt((Map.Entry<List<String>, List<DiagnosticRecord>> e) ->
+                        -e.getValue().size())
+                .thenComparing(e -> e.getKey().get(0))
+                .thenComparing(e -> e.getKey().get(1)));
+        StringBuilder out = new StringBuilder("key\tseverity\tcount\tcascade\tpackages\tmodules\n");
+        for (Map.Entry<List<String>, List<DiagnosticRecord>> row : rows) {
+            List<DiagnosticRecord> group = row.getValue();
+            out.append(cell(row.getKey().get(0)))
+                    .append('\t')
+                    .append(row.getKey().get(1))
+                    .append('\t')
+                    .append(group.size())
+                    .append('\t')
+                    .append(group.stream().filter(DiagnosticRecord::cascade).count())
+                    .append('\t')
+                    .append(distinct(group, DiagnosticRecord::packageName))
+                    .append('\t')
+                    .append(distinct(group, DiagnosticRecord::module))
+                    .append('\n');
+        }
+        return out.toString();
+    }
+
+    /** Counts per pattern rule, in table order, including rules without matches. */
+    static String byPattern(List<DiagnosticRecord> records, PatternRules rules) {
+        StringBuilder out = new StringBuilder(
+                "pattern\tcategory\tname\tcount\terrors\twarnings\tpackages\tcanonical_candidate\tcaveat\n");
+        for (PatternRules.Rule rule : rules.rules()) {
+            List<DiagnosticRecord> tagged = records.stream()
+                    .filter(r -> r.patterns().contains(rule.id()))
+                    .toList();
+            out.append(cell(rule.id()))
+                    .append('\t')
+                    .append(cell(rule.category()))
+                    .append('\t')
+                    .append(cell(rule.name()))
+                    .append('\t')
+                    .append(tagged.size())
+                    .append('\t')
+                    .append(tagged.stream().filter(DiagnosticRecord::isError).count())
+                    .append('\t')
+                    .append(tagged.stream()
+                            .filter(r -> DiagnosticRecord.WARNING.equals(r.severity()))
+                            .count())
+                    .append('\t')
+                    .append(distinct(tagged, DiagnosticRecord::packageName))
+                    .append('\t')
+                    .append(cell(rule.candidate()))
+                    .append('\t')
+                    .append(cell(rule.caveat()))
+                    .append('\n');
+        }
+        return out.toString();
+    }
+
+    private static int distinct(List<DiagnosticRecord> records, Function<DiagnosticRecord, String> value) {
+        return records.stream()
+                .map(value)
+                .collect(Collectors.toCollection(TreeSet::new))
+                .size();
+    }
+
+    static String json(
+            Summary summary,
+            Map<String, String> selectors,
+            List<ModuleStatus> modules,
+            List<DiagnosticRecord> records,
+            PatternRules rules) {
+        StringBuilder out = new StringBuilder(256 + records.size() * 256);
+        out.append("{\n  \"schema\": ").append(string(SCHEMA)).append(",\n  \"selectors\": {");
+        int s = 0;
+        for (Map.Entry<String, String> selector : selectors.entrySet()) {
+            out.append(s++ == 0 ? "" : ", ")
+                    .append(string(selector.getKey()))
+                    .append(": ")
+                    .append(string(selector.getValue()));
+        }
+        out.append("},\n  \"rulesRejected\": [");
+        List<String> rejected = rules != null ? rules.rejected() : List.of();
+        for (int i = 0; i < rejected.size(); i++) {
+            out.append(i == 0 ? "" : ", ").append(string(rejected.get(i)));
+        }
+        out.append("],\n  \"summary\": {")
+                .append("\"modulesReached\": ")
+                .append(summary.reached())
+                .append(", \"modulesBuilt\": ")
+                .append(summary.built())
+                .append(", \"modulesFailed\": ")
+                .append(summary.failed())
+                .append(", \"modulesCascaded\": ")
+                .append(summary.cascaded())
+                .append(", \"modulesSkipped\": ")
+                .append(summary.skipped())
+                .append(", \"errors\": ")
+                .append(summary.errors())
+                .append(", \"cascadeErrors\": ")
+                .append(summary.cascadeErrors())
+                .append(", \"warnings\": ")
+                .append(summary.warnings())
+                .append(", \"errorsOutOfScope\": ")
+                .append(summary.errorsOutOfScope())
+                .append(", \"warningsOutOfScope\": ")
+                .append(summary.warningsOutOfScope())
+                .append("},\n  \"modules\": [");
+        for (int i = 0; i < modules.size(); i++) {
+            ModuleStatus m = modules.get(i);
+            out.append(i == 0 ? "\n    " : ",\n    ")
+                    .append("{\"module\": ")
+                    .append(string(m.module()))
+                    .append(", \"id\": ")
+                    .append(string(m.id()))
+                    .append(", \"path\": ")
+                    .append(string(m.path()))
+                    .append(", \"status\": ")
+                    .append(string(m.status()))
+                    .append(", \"cascaded\": ")
+                    .append(m.cascaded())
+                    .append(", \"failedUpstream\": [")
+                    .append(m.failedUpstream().stream()
+                            .map(DiagnosticsReport::string)
+                            .collect(Collectors.joining(", ")))
+                    .append("], \"errors\": ")
+                    .append(m.errors())
+                    .append(", \"warnings\": ")
+                    .append(m.warnings())
+                    .append('}');
+        }
+        out.append(modules.isEmpty() ? "],\n" : "\n  ],\n").append("  \"diagnostics\": [");
+        for (int i = 0; i < records.size(); i++) {
+            DiagnosticRecord r = records.get(i);
+            out.append(i == 0 ? "\n    " : ",\n    ")
+                    .append("{\"module\": ")
+                    .append(string(r.module()))
+                    .append(", \"package\": ")
+                    .append(string(r.packageName()))
+                    .append(", \"phase\": ")
+                    .append(string(r.phase()))
+                    .append(", \"tool\": ")
+                    .append(string(r.tool()))
+                    .append(", \"file\": ")
+                    .append(string(r.file()))
+                    .append(", \"line\": ")
+                    .append(r.line())
+                    .append(", \"column\": ")
+                    .append(r.column())
+                    .append(", \"severity\": ")
+                    .append(string(r.severity()))
+                    .append(", \"code\": ")
+                    .append(string(r.code()))
+                    .append(", \"message\": ")
+                    .append(string(r.message()))
+                    .append(", \"cascade\": ")
+                    .append(r.cascade())
+                    .append(", \"patterns\": [")
+                    .append(r.patterns().stream().map(DiagnosticsReport::string).collect(Collectors.joining(", ")))
+                    .append("]}");
+        }
+        return out.append(records.isEmpty() ? "]\n}\n" : "\n  ]\n}\n").toString();
+    }
+
+    private static String patterns(DiagnosticRecord r) {
+        return r.patterns().isEmpty() ? DiagnosticRecord.NONE : cell(String.join(",", r.patterns()));
+    }
+
+    private static String number(int value) {
+        return value > 0 ? Integer.toString(value) : DiagnosticRecord.NONE;
+    }
+
+    /** {@return the value with backslash, tab, CR and LF escaped} */
+    static String cell(String value) {
+        StringBuilder out = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '\\' -> out.append("\\\\");
+                case '\t' -> out.append("\\t");
+                case '\r' -> out.append("\\r");
+                case '\n' -> out.append("\\n");
+                default -> out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    /** {@return a JSON string literal} */
+    static String string(String value) {
+        StringBuilder out = new StringBuilder(value.length() + 2).append('"');
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '"' -> out.append("\\\"");
+                case '\\' -> out.append("\\\\");
+                case '\n' -> out.append("\\n");
+                case '\r' -> out.append("\\r");
+                case '\t' -> out.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        out.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+                }
+            }
+        }
+        return out.append('"').toString();
+    }
+}

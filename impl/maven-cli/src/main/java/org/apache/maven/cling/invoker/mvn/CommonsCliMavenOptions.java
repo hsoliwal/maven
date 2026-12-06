@@ -143,6 +143,16 @@ public class CommonsCliMavenOptions extends CommonsCliOptions implements MavenOp
     }
 
     @Override
+    public Optional<Boolean> allErrors() {
+        return commandLine.hasOption(CLIManager.ALL_ERRORS) ? Optional.of(Boolean.TRUE) : Optional.empty();
+    }
+
+    @Override
+    public Optional<Boolean> lintAll() {
+        return commandLine.hasOption(CLIManager.LINT_ALL) ? Optional.of(Boolean.TRUE) : Optional.empty();
+    }
+
+    @Override
     public Optional<Boolean> resume() {
         if (commandLine.hasOption(CLIManager.RESUME)) {
             return Optional.of(Boolean.TRUE);
@@ -286,6 +296,8 @@ public class CommonsCliMavenOptions extends CommonsCliOptions implements MavenOp
         public static final String METADATA_UPDATE_POLICY = "metadata-update-policy";
         public static final String AT_FILE = "af";
         public static final String LIST_ALIASES = "list-aliases";
+        public static final String ALL_ERRORS = "all-errors";
+        public static final String LINT_ALL = "lint-all";
 
         @Override
         protected void prepareOptions(org.apache.commons.cli.Options options) {
@@ -431,6 +443,20 @@ public class CommonsCliMavenOptions extends CommonsCliOptions implements MavenOp
             options.addOption(Option.builder()
                     .longOpt(LIST_ALIASES)
                     .desc("List effective build aliases defined in settings files and exit.")
+                    .get());
+            prepareAllErrorsOptions(options);
+        }
+
+        /** All-errors mode options; kept apart so that {@link #prepareOptions} stays within the method length limit. */
+        private static void prepareAllErrorsOptions(org.apache.commons.cli.Options options) {
+            options.addOption(Option.builder()
+                    .longOpt(ALL_ERRORS)
+                    .desc(
+                            "Report every error in one run: fail at end, still build modules downstream of failed ones, lift javac error limits, defer compiler failures and write target/all-errors/DIAGNOSTICS.tsv and .json")
+                    .get());
+            options.addOption(Option.builder()
+                    .longOpt(LINT_ALL)
+                    .desc("Like --all-errors, and enable every javac lint (-Xlint:all -Xdoclint:all)")
                     .get());
         }
     }

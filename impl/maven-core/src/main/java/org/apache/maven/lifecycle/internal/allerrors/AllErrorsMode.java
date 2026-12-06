@@ -1,0 +1,138 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package org.apache.maven.lifecycle.internal.allerrors;
+
+// SPDX-FileCopyrightText: 2026 Hitesh Soliwal and Contributors to the Synexia Project
+// SPDX-License-Identifier: Apache-2.0
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Properties;
+
+import org.apache.maven.execution.MavenSession;
+
+/**
+ * Switches of the opt-in all-errors mode: one build compiles every reachable module, keeps javac going past its
+ * default limits, defers compiler failures to the end of each module and writes every diagnostic of the reactor to
+ * one report ({@code target/all-errors/DIAGNOSTICS.tsv} and {@code .json} of the top-level project).
+ *
+ * <p>Every switch is a user (or system) property, so the mode also works without the {@code --all-errors} and
+ * {@code --lint-all} command line options. Without {@link #ENABLED} or {@link #LINT} the build is unchanged.
+ */
+public final class AllErrorsMode {
+    /** Enables the mode ({@code --all-errors}). */
+    public static final String ENABLED = "maven.allErrors";
+
+    /** Enables the mode and adds {@code -Xlint:all -Xdoclint:all} and {@code showWarnings} ({@code --lint-all}). */
+    public static final String LINT = "maven.allErrors.lint";
+
+    /** javac {@code should-stop.ifError} policy, {@code FLOW} by default; {@code none} leaves javac's default. */
+    public static final String SHOULD_STOP = "maven.allErrors.shouldStop";
+
+    /** Report scope: comma-separated package globs ({@code *} one segment, {@code **} any number of segments). */
+    public static final String PACKAGES = "maven.allErrors.packages";
+
+    /** Report scope: comma-separated Ant-style path globs a source file must match, e.g. {@code **}{@code /M3*.java}. */
+    public static final String INCLUDES = "maven.allErrors.includes";
+
+    /** Report scope: comma-separated Ant-style path globs a source file must not match. */
+    public static final String EXCLUDES = "maven.allErrors.excludes";
+
+    /** Report scope: comma-separated diagnostic key globs ({@code *} matches any text), e.g. {@code compiler.err.*}. */
+    public static final String KEYS = "maven.allErrors.keys";
+
+    /** A census rule table (id, category, name, regex, canonical_candidate, caveat) to tag diagnostics with. */
+    public static final String PATTERNS = "maven.allErrors.patterns";
+
+    /** Lines of source before and after a diagnostic's line that pattern rules are matched against (default 0). */
+    public static final String PATTERN_CONTEXT = "maven.allErrors.patternContext";
+
+    static final String DEFAULT_SHOULD_STOP = "FLOW";
+
+    private AllErrorsMode() {}
+
+    /**
+     * {@return whether the all-errors mode is enabled for the session}
+     *
+     * @param session the session, may be {@code null}
+     */
+    public static boolean isEnabled(MavenSession session) {
+        return flag(session, ENABLED) || flag(session, LINT);
+    }
+
+    /**
+     * {@return whether lint-all is enabled for the session}
+     *
+     * @param session the session, may be {@code null}
+     */
+    public static boolean isLint(MavenSession session) {
+        return flag(session, LINT);
+    }
+
+    /** {@return the javac should-stop policy to pass, or {@code null} to pass none} */
+    static String shouldStop(MavenSession session) {
+        String value = property(session, SHOULD_STOP);
+        if (value == null || value.isBlank()) {
+            return DEFAULT_SHOULD_STOP;
+        }
+        String policy = value.trim().toUpperCase(Locale.ROOT);
+        return policy.equals("NONE") ? null : policy;
+    }
+
+    /** {@return the comma-separated values of a property, trimmed, without empty entries} */
+    static List<String> list(MavenSession session, String key) {
+        String value = property(session, key);
+        if (value == null) {
+            return List.of();
+        }
+        return Arrays.stream(value.split(","))
+                .map(String::trim)
+                .filter(v -> !v.isEmpty())
+                .toList();
+    }
+
+    /** {@return a non-negative integer property, or the fallback when absent or not a number} */
+    static int number(MavenSession session, String key, int fallback) {
+        String value = property(session, key);
+        try {
+            return value != null ? Math.max(0, Integer.parseInt(value.trim())) : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    /** {@return a user property, else a system property, else {@code null}} */
+    static String property(MavenSession session, String key) {
+        if (session == null) {
+            return null;
+        }
+        String value = get(session.getUserProperties(), key);
+        return value != null ? value : get(session.getSystemProperties(), key);
+    }
+
+    private static String get(Properties properties, String key) {
+        return properties != null ? properties.getProperty(key) : null;
+    }
+
+    private static boolean flag(MavenSession session, String key) {
+        String value = property(session, key);
+        return value != null && (value.isBlank() || Boolean.parseBoolean(value.trim()));
+    }
+}

@@ -44,6 +44,7 @@ import org.apache.maven.lifecycle.LifecycleNotFoundException;
 import org.apache.maven.lifecycle.LifecyclePhaseNotFoundException;
 import org.apache.maven.lifecycle.MavenExecutionPlan;
 import org.apache.maven.lifecycle.MojoExecutionConfigurator;
+import org.apache.maven.lifecycle.internal.allerrors.AllErrorsMojoConfigurer;
 import org.apache.maven.lifecycle.internal.builder.BuilderCommon;
 import org.apache.maven.plugin.BuildPluginManager;
 import org.apache.maven.plugin.InvalidPluginDescriptorException;
@@ -202,6 +203,9 @@ public class DefaultLifecycleExecutionPlanCalculator implements LifecycleExecuti
                 .configure(project, mojoExecution, MojoExecution.Source.CLI.equals(mojoExecution.getSource()));
 
         finalizeMojoConfiguration(mojoExecution);
+
+        // all-errors mode only: compiler keeps going and defers its failure (no-op otherwise)
+        AllErrorsMojoConfigurer.configure(session, project, mojoExecution);
 
         calculateForkedExecutions(mojoExecution, session, project, alreadyPlannedExecutions);
     }
