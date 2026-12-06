@@ -1,0 +1,16 @@
+gate	status	observation
+SOURCE_INVENTORY	PASS	17 GitHub PR paths read before evidence publication
+M3SCALE_LOCKED_CANON	PASS	M3Scale.txt SHA256 5ec31d51207bda02d2f1f9a7fcd940f2ae5e1bfc9f0ef9358139fe62b47f393b
+DONOR_ZIP_INTEGRITY	PASS	SHA256 ec7facdd37d89e41cfbf5e5c4b1ab7ccc8f17759293668f290606c2cb65f5d5c
+DONOR_JDK21_SELECTOR_FIXTURE	PASS	32 assertions; historical unmerged Synexia donor
+DONOR_JAVAC_FIXTURE	PASS	default 100 errors; expanded 130; semantic witness 1
+JDK21_JAVAC_OPTIONS	PASS	isolated JavacTask.parse exposed 140 errors with raised max errors
+PR366_FULL_SOURCE_JDK_COMPILE	NOT_RUN	current full PR Maven Java sources were not built locally
+MAVEN_PLUGIN_VERIFY	NOT_RUN	mvn unavailable on current container
+PR366_REAL_HOST_WORKFLOW	QUEUED	new Java21 Maven acceptance workflow lacks success receipt
+OPENREWRITE_RECIPE	NOT_RUN	original property recipe not executed
+COMPILER_SEMANTIC_DAG	NOT_IMPLEMENTED	JavacTask.parse syntax only
+ORIGINAL_ANALYZERS	NOT_RUN	8 existing normalized provider readers, no new source-attested runs
+JNI_NATIVE_ABI	NOT_RUN	outside syntax plane
+LLM_REPAIR_PROMOTION	NOT_IMPLEMENTED	review-only groups, no automatic source mutation
+MERGE	HOLD	PR366 remains draft and unmerged
