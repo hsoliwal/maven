@@ -65,7 +65,7 @@ public final class AllSourceLintTest {
                     AllSourceTriage.Policy.of("compiler.err.*", "ERROR", 1));
             require(fullView.selectedDiagnostics() >= 3,
                     "one-pass triage must include the three independent syntax failures");
-            require(fullView.batches().stream().allMatch(b -> b.diagnosticIndices().size() == 1),
+            require(fullView.batches().stream().allMatch(batch -> batch.diagnosticIndices().size() == 1),
                     "batch size must cap each repair batch");
             require(fullView.json().equals(AllSourceTriage.plan(everyFile,
                     AllSourceTriage.Policy.of("compiler.err.*", "ERROR", 1)).json()),
