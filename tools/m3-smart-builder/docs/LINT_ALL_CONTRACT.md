@@ -62,6 +62,10 @@ per-source size (4 MiB), and diagnostics (100,000). Limit violations fail
 explicitly rather than silently truncating evidence. A selection matching zero
 Java files emits a warning, not a false claim of a clean full-source scan.
 
+## Full observations versus targeted repair focus
+
+The `lintPackages`, `lintIncludes` and `lintExcludes` selectors restrict **which sources are parsed**. By contrast, `lintFocusPackages`, `lintFocusIncludes` and `lintFocusExcludes` select a **post-analysis repair view**, leaving the full diagnostic collection intact. The latter is preferred for LLM repair batches. The report retains selected, outside-focus and UNKNOWN finding indices with an exact sum invariant, and resolves relative `lintRoot` values from the Maven project base. Paths use a bounded DP glob matcher rather than untrusted regex backtracking. See [scoped repair-view contract](SCOPED_REPAIR_VIEW_CONTRACT.md).
+
 ## Diagnostic views and one-iteration repair batches
 
 The full syntax report is always distinct from its focused batch view. The
