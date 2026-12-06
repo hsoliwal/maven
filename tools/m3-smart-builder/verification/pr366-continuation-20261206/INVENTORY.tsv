@@ -1,0 +1,9 @@
+path	git_blob_sha1	owner	purpose
+.github/workflows/m3-lint-all-real-host-20261206.yml	e08a50868e46b4734cf9b0a60bb75f43409e9d87	Maven CI	exact-head real Maven goal
+tools/m3-smart-builder/src/main/java/io/synexia/maven/smart/AllSourceLint.java	bd9712a185a345a548e636a1ae79dd282ac63109	Maven Smart	syntax SHA manifests
+tools/m3-smart-builder/src/test/java/io/synexia/maven/smart/AllSourceLintTest.java	4e394041ac68679a701f6f3953ae8a81b0f6b303	Maven Smart	140 error and digest invalidation
+tools/m3-smart-builder/src/test/java/io/synexia/maven/smart/SmartBuilderAdapterTest.java	4048901d37f79d6fa4cf706faad2ab50d4543f22	Maven Smart	stubbed Mojo gate
+tools/m3-smart-builder/scripts/verify.sh	83d7d05c0142597b3b3682211e5cf4cd3a7aacf9	Maven Smart	JDK-only verification
+tools/m3-smart-builder/scripts/adapter-stubs/org/apache/maven/plugins/annotations/Mojo.java	48efda9c5b77ad2f075324479adb9a0c5a4e24b7	Maven Smart	aggregator annotation stub
+tools/m3-smart-builder/docs/LINT_ALL_CONTRACT.md	fb83928063c61ac796895f676bf938334aa95efe	Maven Smart	current contract
+tools/m3-smart-builder/docs/WHOLE_REPOSITORY_DIAGNOSTIC_ENGINE.md	92e439191d46ac0803cc50f0ca5192f4e42a0ee2	Maven Smart	future graph design
