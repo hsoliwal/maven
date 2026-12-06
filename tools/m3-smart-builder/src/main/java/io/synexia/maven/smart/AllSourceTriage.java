@@ -44,15 +44,24 @@ public final class AllSourceTriage {
         private final List<Pattern> codeMatchers;
         private final Set<String> severities;
         private final int maxPerBatch;
+        private final AllSourceSelection focus;
 
-        private Policy(List<String> codes, Set<String> severities, int maxPerBatch) {
+        private Policy(List<String> codes, Set<String> severities, int maxPerBatch,
+                       AllSourceSelection focus) {
             this.codeGlobs = List.copyOf(codes);
             this.codeMatchers = codes.stream().map(AllSourceTriage::glob).toList();
             this.severities = Set.copyOf(severities);
             this.maxPerBatch = maxPerBatch;
+            this.focus = focus;
         }
 
         public static Policy of(String codeGlobs, String severities, int maxPerBatch) {
+            return of(codeGlobs, severities, maxPerBatch, AllSourceSelection.of(null, null, null));
+        }
+
+        public static Policy of(String codeGlobs, String severities, int maxPerBatch,
+                                AllSourceSelection focus) {
+            if (focus == null) throw new IllegalArgumentException("explicit repair focus required");
             if (maxPerBatch < 1 || maxPerBatch > 256) {
                 throw new IllegalArgumentException("lint batch size must be 1..256");
             }
@@ -70,24 +79,43 @@ public final class AllSourceTriage {
                 levels.add(level);
             }
             if (levels.isEmpty()) levels.addAll(ALLOWED_SEVERITIES);
-            return new Policy(codes, levels, maxPerBatch);
+            return new Policy(codes, levels, maxPerBatch, focus);
+        }
+
+        private Disposition classify(AllSourceLint.Problem finding) {
+            if (!severities.contains(finding.severity())) return Disposition.OUTSIDE;
+            if (!codeMatchers.isEmpty()) {
+                boolean codeMatched = false;
+                for (Pattern matcher : codeMatchers) {
+                    if (matcher.matcher(finding.code()).matches()) {
+                        codeMatched = true;
+                        break;
+                    }
+                }
+                if (!codeMatched) return Disposition.OUTSIDE;
+            }
+            if (!focus.includesPath(finding.path())) return Disposition.OUTSIDE;
+            // Javac may emit a synthetic <error> package identifier even when
+            // the AST node's kind is IDENTIFIER. Expose this as unknown identity,
+            // not as a known package outside the selected repair focus.
+            if (focus.restrictsPackages() && !finding.packageIdentityKnown()) return Disposition.UNKNOWN;
+            return focus.includesPackage(finding.packageName())
+                    ? Disposition.SELECTED : Disposition.OUTSIDE;
         }
 
         boolean selects(AllSourceLint.Problem finding) {
-            if (!severities.contains(finding.severity())) return false;
-            if (codeMatchers.isEmpty()) return true;
-            for (Pattern matcher : codeMatchers) {
-                if (matcher.matcher(finding.code()).matches()) return true;
-            }
-            return false;
+            return classify(finding) == Disposition.SELECTED;
         }
 
         String json() {
             return "{\"codeGlobs\":" + array(codeGlobs)
                     + ",\"severities\":" + array(severities.stream().sorted().toList())
-                    + ",\"maxPerBatch\":" + maxPerBatch + "}";
+                    + ",\"maxPerBatch\":" + maxPerBatch
+                    + ",\"repairFocus\":" + focus.json() + "}";
         }
     }
+
+    private enum Disposition { SELECTED, OUTSIDE, UNKNOWN }
 
     private record Key(String packageName, String code, String severity) { }
 
@@ -106,9 +134,15 @@ public final class AllSourceTriage {
     }
 
     public record Plan(String sourceReportSha256, int totalDiagnostics, int selectedDiagnostics,
-                       Policy policy, List<Batch> batches) {
+                       Policy policy, List<Integer> outsideIndices, List<Integer> unknownIndices,
+                       List<Batch> batches) {
         public Plan {
+            outsideIndices = List.copyOf(outsideIndices);
+            unknownIndices = List.copyOf(unknownIndices);
             batches = List.copyOf(batches);
+            if (selectedDiagnostics + outsideIndices.size() + unknownIndices.size() != totalDiagnostics) {
+                throw new IllegalArgumentException("repair view lost original diagnostics");
+            }
         }
         public String json() {
             StringBuilder out = new StringBuilder("{\"schema\":\"m3.smart.lint-triage.v1\",")
@@ -121,6 +155,10 @@ public final class AllSourceTriage {
                     .append(",\"totalDiagnostics\":").append(totalDiagnostics)
                     .append(",\"selectedDiagnostics\":").append(selectedDiagnostics)
                     .append(",\"notSelectedByView\":").append(totalDiagnostics - selectedDiagnostics)
+                    .append(",\"outsideFocusDiagnostics\":").append(outsideIndices.size())
+                    .append(",\"unknownFocusDiagnostics\":").append(unknownIndices.size())
+                    .append(",\"outsideDiagnosticIndices\":").append(numbers(outsideIndices))
+                    .append(",\"unknownDiagnosticIndices\":").append(numbers(unknownIndices))
                     .append(",\"batches\":[");
             for (int i = 0; i < batches.size(); i++) {
                 if (i > 0) out.append(',');
@@ -138,9 +176,19 @@ public final class AllSourceTriage {
         Map<Key, List<Integer>> groups = new TreeMap<>(order);
         List<AllSourceLint.Problem> findings = report.diagnostics();
         int selected = 0;
+        List<Integer> outside = new ArrayList<>();
+        List<Integer> unknown = new ArrayList<>();
         for (int i = 0; i < findings.size(); i++) {
             var finding = findings.get(i);
-            if (!policy.selects(finding)) continue;
+            Disposition state = policy.classify(finding);
+            if (state == Disposition.OUTSIDE) {
+                outside.add(i);
+                continue;
+            }
+            if (state == Disposition.UNKNOWN) {
+                unknown.add(i);
+                continue;
+            }
             groups.computeIfAbsent(new Key(finding.packageName(), finding.code(), finding.severity()),
                     unused -> new ArrayList<>()).add(i);
             selected++;
@@ -162,7 +210,7 @@ public final class AllSourceTriage {
             }
         }
         return new Plan(Hashes.sha256(report.json().getBytes(StandardCharsets.UTF_8)),
-                findings.size(), selected, policy, batches);
+                findings.size(), selected, policy, outside, unknown, batches);
     }
 
     private static List<String> values(String csv) {
