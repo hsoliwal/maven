@@ -41,6 +41,12 @@ public final class LintAllMojo extends AbstractMojo {
     private String includes;
     @Parameter(property = "m3.smart.lintExcludes")
     private String excludes;
+    @Parameter(property = "m3.smart.lintFocusPackages")
+    private String focusPackages;
+    @Parameter(property = "m3.smart.lintFocusIncludes")
+    private String focusIncludes;
+    @Parameter(property = "m3.smart.lintFocusExcludes")
+    private String focusExcludes;
     @Parameter(property = "m3.smart.lintCodePatterns")
     private String codePatterns;
     @Parameter(property = "m3.smart.lintSeverities")
@@ -54,7 +60,8 @@ public final class LintAllMojo extends AbstractMojo {
             Path requested = sourceRoot == null ? base : sourceRoot.toPath();
             Path root = (requested.isAbsolute() ? requested : base.resolve(requested)).normalize();
             AllSourceSelection selection = AllSourceSelection.of(packages, includes, excludes);
-            AllSourceTriage.Policy view = AllSourceTriage.Policy.of(codePatterns, severities, batchSize);
+            AllSourceSelection focus = AllSourceSelection.of(focusPackages, focusIncludes, focusExcludes);
+            AllSourceTriage.Policy view = AllSourceTriage.Policy.of(codePatterns, severities, batchSize, focus);
             AllSourceLint.Result result = AllSourceLint.scan(baseDir.toPath(), root, selection);
             Path directory = SafeBuildOutput.directory(baseDir.toPath(), buildDir.toPath());
             AllSourceTriage.Plan triage = AllSourceTriage.plan(result, view);
