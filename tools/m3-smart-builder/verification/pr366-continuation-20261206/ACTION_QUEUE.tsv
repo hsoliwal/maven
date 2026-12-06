@@ -1,0 +1,9 @@
+priority	item	status	owner
+P0	Exact-head Maven-host real goal and plugin	QUEUED	Maven CI
+P0	JDK-only full PR source verify.sh	NOT_RUN	Maven CI
+P1	Original OpenRewrite recipe idempotence	NOT_RUN	M3 recipe owner
+P1	Dependency-aware semantic compiler DAG	NOT_IMPLEMENTED	Maven
+P1	Reuse eight original analyzer producers	NOT_IMPLEMENTED	Maven analyzer adapter
+P2	Symbol/AST/atom selectors	NOT_IMPLEMENTED	Maven AST owner
+P2	JNI/native contract and ABI checks	NOT_RUN	M3JDK21
+P2	LLM guided bounded recipe batches	NOT_IMPLEMENTED	M3 recipe owner
