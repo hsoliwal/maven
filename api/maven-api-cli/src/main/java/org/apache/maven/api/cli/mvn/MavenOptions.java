@@ -253,4 +253,21 @@ public interface MavenOptions extends Options {
      */
     @Nonnull
     Optional<Boolean> listAliases();
+
+    /**
+     * Indicates whether Maven should collect every compiler diagnostic of the build in one run ("lint all").
+     * When enabled, the reactor keeps building past failed modules, the user property {@code maven.lintAll}
+     * is set to {@code true}, and a machine-readable report is written under {@code target/lint-all}
+     * of the top-level project.
+     * <p>
+     * This is a default method so that existing implementations of this interface remain compatible;
+     * they report the option as not specified.
+     *
+     * @return an {@link Optional} containing true if lint-all mode is requested, or empty if not specified
+     * @since 4.2.0
+     */
+    @Nonnull
+    default Optional<Boolean> lintAll() {
+        return Optional.empty();
+    }
 }

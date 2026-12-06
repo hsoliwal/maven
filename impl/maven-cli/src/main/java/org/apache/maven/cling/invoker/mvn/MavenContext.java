@@ -50,6 +50,12 @@ public class MavenContext extends LookupContext {
      */
     public List<PhaseInjection> projectPhases;
 
+    /**
+     * The {@code --lint-all} report collector, or {@code null} when lint-all mode is off.
+     * Created in {@code MavenInvoker.determineExecutionListener()}.
+     */
+    public LintAllReport lintAllReport;
+
     @Override
     public void doCloseContainer() throws Exception {
         try {
