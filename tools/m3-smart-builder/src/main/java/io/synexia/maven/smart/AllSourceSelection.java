@@ -19,7 +19,6 @@ package io.synexia.maven.smart;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Pattern;
 
 /** Immutable, bounded package and Maven-style file glob selection for lint-all. */
 public final class AllSourceSelection {
@@ -29,15 +28,11 @@ public final class AllSourceSelection {
     private final List<String> packages;
     private final List<String> includes;
     private final List<String> excludes;
-    private final List<Pattern> includeMatchers;
-    private final List<Pattern> excludeMatchers;
 
     private AllSourceSelection(List<String> packages, List<String> includes, List<String> excludes) {
         this.packages = List.copyOf(packages);
         this.includes = List.copyOf(includes);
         this.excludes = List.copyOf(excludes);
-        this.includeMatchers = compile(includes);
-        this.excludeMatchers = compile(excludes);
     }
 
     public static AllSourceSelection of(String packagePrefixes, String includes, String excludes) {
@@ -90,34 +85,49 @@ public final class AllSourceSelection {
         }
     }
 
-    private static List<Pattern> compile(List<String> globs) {
-        List<Pattern> out = new ArrayList<>();
-        for (String glob : globs) {
-            StringBuilder regex = new StringBuilder("^");
-            for (int i = 0; i < glob.length(); i++) {
-                char c = glob.charAt(i);
-                if (c == '*') {
-                    if (i + 1 < glob.length() && glob.charAt(i + 1) == '*') {
-                        i++;
-                        if (i + 1 < glob.length() && glob.charAt(i + 1) == '/') {
-                            regex.append("(?:.*/)?");
-                            i++;
-                        } else regex.append(".*");
-                    } else regex.append("[^/]*");
-                } else if (c == '?') regex.append("[^/]");
-                else {
-                    if (".[]()^$+|".indexOf(c) >= 0) regex.append('\\');
-                    regex.append(c);
+    /**
+     * Bounded two-row dynamic-programming glob matcher. The bounded DP form
+     * follows the Apache-2.0 Synexia ScopedRepairView research donor
+     * (hsoliwal/com.synexia PR #20550): no regex backtracking or exponential
+     * adversarial-path behavior. '*' and '?' stay within one path segment;
+     * A double-star can cross separators; a following slash allows zero directories.
+     */
+    static boolean globMatches(String pattern, String path) {
+        if (path.length() > 8192) throw new IllegalArgumentException("lint glob input exceeds 8192 characters");
+        boolean[] previous = new boolean[path.length() + 1];
+        previous[0] = true;
+        for (int i = 0; i < pattern.length(); i++) {
+            char c = pattern.charAt(i);
+            boolean recursive = c == '*' && i + 1 < pattern.length() && pattern.charAt(i + 1) == '*';
+            if (recursive) i++;
+            boolean[] next = new boolean[previous.length];
+            if (recursive && i + 1 < pattern.length() && pattern.charAt(i + 1) == '/') {
+                i++;
+                boolean reachable = false;
+                for (int j = 0; j < next.length; j++) {
+                    reachable |= previous[j];
+                    next[j] = previous[j] || (j > 0 && path.charAt(j - 1) == '/' && reachable);
+                }
+            } else if (c == '*') {
+                next[0] = previous[0];
+                for (int j = 1; j < next.length; j++) {
+                    next[j] = previous[j] || (next[j - 1]
+                            && (recursive || path.charAt(j - 1) != '/'));
+                }
+            } else {
+                for (int j = 1; j < next.length; j++) {
+                    next[j] = previous[j - 1] && (c == '?'
+                            ? path.charAt(j - 1) != '/' : c == path.charAt(j - 1));
                 }
             }
-            out.add(Pattern.compile(regex.append('$').toString()));
+            previous = next;
         }
-        return List.copyOf(out);
+        return previous[path.length()];
     }
 
     public boolean includesPath(String slashRelativePath) {
-        return (includeMatchers.isEmpty() || matches(includeMatchers, slashRelativePath))
-                && !matches(excludeMatchers, slashRelativePath);
+        return (includes.isEmpty() || matches(includes, slashRelativePath))
+                && !matches(excludes, slashRelativePath);
     }
 
     public boolean includesPackage(String declaredPackage) {
@@ -137,8 +147,8 @@ public final class AllSourceSelection {
         return !packages.isEmpty() && !packages.contains("*");
     }
 
-    private static boolean matches(List<Pattern> matchers, String path) {
-        for (Pattern matcher : matchers) if (matcher.matcher(path).matches()) return true;
+    private static boolean matches(List<String> patterns, String path) {
+        for (String pattern : patterns) if (globMatches(pattern, path)) return true;
         return false;
     }
 
