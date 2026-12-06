@@ -188,7 +188,7 @@ public final class AllSourceTriage {
             else if (c == '?') pattern.append('.');
             else {
                 if (c == '.') pattern.append("\\.");
-                pattern.append(c);
+                else pattern.append(c);
             }
         }
         return Pattern.compile(pattern.append('$').toString());
