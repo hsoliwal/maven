@@ -104,4 +104,17 @@ class AllErrorsReactorTest {
         assertFalse(fail(true, MavenExecutionRequest.REACTOR_FAIL_FAST, core, service)
                 .isHalted());
     }
+
+    @Test
+    void moduleFailureMessageCarriesTheCauseChain() {
+        Exception failure = new Exception(
+                "Could not resolve dependencies for project g:flldcim:jar:1",
+                new Exception("The following artifacts could not be resolved: g:common:jar:1" + System.lineSeparator()
+                        + "more detail"));
+        assertEquals(
+                "Could not resolve dependencies for project g:flldcim:jar:1 | caused by: "
+                        + "The following artifacts could not be resolved: g:common:jar:1",
+                AllErrorsCollector.causeChain(failure));
+        assertEquals(null, AllErrorsCollector.causeChain(new Exception()));
+    }
 }

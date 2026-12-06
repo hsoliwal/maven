@@ -320,7 +320,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                         0,
                         DiagnosticRecord.ERROR,
                         cause.getClass().getName(),
-                        firstLine(cause.getMessage()),
+                        causeChain(cause),
                         false,
                         null,
                         null),
@@ -349,7 +349,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                         0,
                         DiagnosticRecord.ERROR,
                         cause.getClass().getName(),
-                        firstLine(cause.getMessage()),
+                        causeChain(cause),
                         false,
                         null,
                         null),
@@ -657,6 +657,21 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
             t = t.getCause();
         }
         return t;
+    }
+
+    /**
+     * {@return the first lines of up to four distinct messages of the cause chain, joined by
+     * {@code " | caused by: "}, so that a failure names what it depends on (e.g. the unresolved upstream artifact)}
+     */
+    static String causeChain(Throwable failure) {
+        List<String> lines = new ArrayList<>();
+        for (Throwable t = failure; t != null && lines.size() < 4; t = t.getCause() == t ? null : t.getCause()) {
+            String line = firstLine(t.getMessage());
+            if (line != null && !line.isEmpty() && lines.stream().noneMatch(seen -> seen.contains(line))) {
+                lines.add(line);
+            }
+        }
+        return lines.isEmpty() ? null : String.join(" | caused by: ", lines);
     }
 
     static String firstLine(String message) {
