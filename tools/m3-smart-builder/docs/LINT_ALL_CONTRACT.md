@@ -1,40 +1,96 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# M3 lint-all: independent full-source syntax diagnostics (v1)
+# M3 lint-all: full-reactor syntax diagnostics with package and glob selection (v2)
 
-The Maven fork's opt-in `m3:lint-all` goal scans all Java files under the selected
-source tree, regardless of reactor failure status. It collects syntax errors from
-each file independently, sorts the resulting diagnostics, and writes
-`target/m3-smart/lint-all.json`. It does not modify sources.
+The fork's opt-in **m3:lint-all** goal independently parses Java sources, even
+when other modules would fail compilation. This is an **explicit diagnostic
+pass**, not a replacement for Maven verify, Maven Compiler Plugin, Checkstyle,
+PMD, SpotBugs, OpenRewrite, or dependency-aware type checking. It does not
+modify sources or run an LLM.
 
-Run (after packaging/installing the plugin):
+## Explicit invocations
 
-```sh
+After packaging/installing m3-smart-maven-plugin locally, run from the
+reactor root:
+
+~~~sh
+# Whole checkout (default lintRoot=the invoked project's base directory)
+mvn io.synexia:m3-smart-maven-plugin:0.1.0-SNAPSHOT:lint-all
+
+# Focus one package, including descendants, across modules
 mvn io.synexia:m3-smart-maven-plugin:0.1.0-SNAPSHOT:lint-all \
-  -Dm3.smart.lintRoot=/absolute/project/path/src \
-  -Dm3.smart.lintFailOnError=false
-```
+  '-Dm3.smart.lintPackages=com.acme.core,com.acme.ast.*'
 
-The root must be inside the project directory. Default: `src`. The scan excludes
-`.git`, `target`, and `build` directories and rejects symbolic links. It bounds
-file count (100,000), directory count (100,000), per-source size (4 MiB), and
-diagnostics (100,000); an exceeded bound fails explicitly instead of silently
-reporting incomplete coverage.
+# Combine packages and source globs; comma-separated rule lists
+mvn io.synexia:m3-smart-maven-plugin:0.1.0-SNAPSHOT:lint-all \
+  '-Dm3.smart.lintPackages=io.synexia.maven.smart.*' \
+  '-Dm3.smart.lintIncludes=**/src/main/java/**/*.java,**/src/test/java/**/*.java' \
+  '-Dm3.smart.lintExcludes=**/*Generated.java,**/legacy/**' \
+  '-Dm3.smart.lintFailOnError=false'
+~~~
 
-**Scope and completeness:** This first implementation calls the JDK compiler's
-public parse API per source file with annotation processing disabled. It collects
-parse-time errors (and any parse-time warnings). `-Xlint:all` does not turn this
-into type-checking, Checkstyle, SpotBugs, PMD or OpenRewrite lint. Full compiler
-semantic diagnostics require a subsequent dependency-aware javac/ECJ pass;
-independent parser results cannot reveal missing symbols, invalid types or
-downstream compiler errors. The JSON has `completeSemanticAnalysis:false`.
-Native/JNI sources are not yet parsed by this goal.
+On Windows PowerShell, quote each -Dkey=value argument as a single string.
+The m3.smart.lintRoot property optionally sets another directory **inside the
+checkout** (e.g. src/main/java for a module-only scan). All include/exclude
+globs are relative to that selected root with slash (/) separators, not
+necessarily relative to a package or a Maven module.
 
-Diagnostic records provide source-relative path, line, column, severity, code,
-and message for one LLM repair batch. Treat messages/source paths as untrusted
-input. No LLM response is executed or applied by the goal. Repair recipes,
-contract tests and compiler verification remain separate proof gates.
+## Selection contract
 
-**Acceptance:** the executable `AllSourceLintTest` checks that two independently
-broken Java files are both reported and verifies stable repeat output. Actual
-Maven host execution must be evidenced separately before declaring integration
-verified.
+| Property | Default | Meaning |
+| --- | --- | --- |
+| m3.smart.lintRoot | Project base | Reactor or subtree root for eligible Java files |
+| m3.smart.lintPackages | blank (all) | Comma-separated declared Java package prefixes; com.acme and com.acme.* both include com.acme and subpackages; * selects all; (default) selects the unnamed package |
+| m3.smart.lintIncludes | blank (all) | Comma-separated positive file globs. * matches within one path segment; ? matches one character; ** matches across segments, with **/ matching zero or more directories |
+| m3.smart.lintExcludes | blank (none) | Comma-separated negative globs; always applied after positive patterns |
+| m3.smart.lintFailOnError | false | Fail the explicitly invoked goal after preserving the diagnostic report when parse errors are present |
+
+Multiple includes and multiple package prefixes are unions *within* their
+category. Package and path filters form an intersection, and excludes subtract
+from it. Package selection examines the Java AST's declared package **after
+parsing**, not directory naming. Syntax errors in a malformed package declaration
+can prevent package matching. The report separately counts excluded error-bearing
+files whose parsed package name is blank (unresolvedPackageFiles); this count
+can include truly unnamed-package files, so it is a diagnostic cue, not proof
+of unresolved package identity. Use a path-only pass for complete syntax coverage.
+
+Selectors are limited to 64 rules per dimension, 256 characters each.
+Absolute, escaping, regex, or backslash-based path patterns are refused;
+recognized file patterns are bounded glob syntax, not arbitrary regexes.
+The source walk never follows symbolic links. It excludes .git, target, and
+build subtrees, and bounds source count (100,000), directory count (100,000),
+per-source size (4 MiB), and diagnostics (100,000). Limit violations fail
+explicitly rather than silently truncating evidence. A selection matching zero
+Java files emits a warning, not a false claim of a clean full-source scan.
+
+## Machine-readable report / LLM batch contract
+
+The deterministic safe writer creates target/m3-smart/lint-all.json.
+Schema m3.smart.lint-all.v2 includes normalized selectors, source counts
+(discoveredFiles, matchedPaths, scannedFiles), parse-error count, and
+diagnostics with relative path, declared package, line, column, severity,
+compiler code and message. diagnosticCodeGroups includes code, count and
+distinct affected-file count, sorted by code. These are **patternization hints**:
+identical javac diagnostic codes do *not* prove identical defects, and one
+root cause may emit several codes. LLMs may batch proposals by package/code
+but must not treat them as repairs already applied.
+
+The report truthfully states completeSemanticAnalysis:false and
+scope:independent-java-syntax. JavacTask.parse() cannot expose unresolved
+symbols, type mismatches, annotation-processor failures, cross-file semantics,
+Checkstyle, PMD, SpotBugs or JNI/C++ lint. Complete "all errors" collection
+requires additional dependency-aware semantic and native passes.
+
+Output paths and source names are untrusted data; never execute any reported
+text. The goal does not send raw source or diagnostics to a model. Candidate
+repairs require deterministic scoped recipes, independently reviewed provenance,
+contract parity tests, native/JNI checks where applicable, and full Maven
+verification before any promotion.
+
+## Verification
+
+The standalone executable fixture AllSourceLintTest exercises multiple
+independently invalid modules, valid source filtering, target-directory pruning,
+package-prefix matching, include/exclude glob intersection, root-level **,
+invalid-rule rejection and byte-for-byte repeatability. The fixture can
+compile against the source implementation on Java 21 without invoking Maven;
+full plugin packaging and real Maven-host acceptance are separate gates.
