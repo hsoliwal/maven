@@ -62,6 +62,40 @@ per-source size (4 MiB), and diagnostics (100,000). Limit violations fail
 explicitly rather than silently truncating evidence. A selection matching zero
 Java files emits a warning, not a false claim of a clean full-source scan.
 
+## Diagnostic views and one-iteration repair batches
+
+The full syntax report is always distinct from its focused batch view. The
+linter exposes these additional optional, post-collection properties:
+
+| Property | Default | Effect |
+| --- | --- | --- |
+| m3.smart.lintCodePatterns | blank (all) | Comma-separated compiler diagnostic code globs, for example compiler.err.* |
+| m3.smart.lintSeverities | blank (all) | ERROR, WARNING, MANDATORY_WARNING; multiple selections separated by commas |
+| m3.smart.lintBatchSize | 64 | Number of diagnostic references in each batch, from 1 through 256 |
+
+Example (after installing the plugin):
+
+~~~sh
+mvn io.synexia:m3-smart-maven-plugin:0.1.0-SNAPSHOT:lint-all \
+  '-Dm3.smart.lintPackages=com.acme.*' \
+  '-Dm3.smart.lintCodePatterns=compiler.err.*' \
+  '-Dm3.smart.lintSeverities=ERROR' \
+  '-Dm3.smart.lintBatchSize=32'
+~~~
+
+The first receipt, target/m3-smart/lint-all.json, retains *all* parse findings
+from the source selection even if the view's code or severity rules do not match.
+The second receipt, target/m3-smart/lint-all-triage.json, contains an input
+report SHA-256, the view policy, total/selected/not-selected counters, and
+deterministic package+code+severity batches whose diagnosticIndices refer
+to the full report's zero-based diagnostics array. This reduces duplicated
+messages in prompts without suppressing original evidence.
+
+Compiler-code and package co-occurrence do NOT authenticate shared root causes.
+The planner never runs a model, changes a source, chooses a command or claims
+compiler semantic, runtime, JNI or API contract proofs. More structural and
+semantic scopes are planned in the [whole-repository design](WHOLE_REPOSITORY_DIAGNOSTIC_ENGINE.md).
+
 ## Machine-readable report / LLM batch contract
 
 The deterministic safe writer creates target/m3-smart/lint-all.json.
