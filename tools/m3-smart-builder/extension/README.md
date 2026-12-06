@@ -24,21 +24,25 @@ The original Maven plugin executes every cache miss. Reuse is admitted for this 
 
 | Plugin | Versions | Reusable goals |
 | --- | --- | --- |
-| maven-resources-plugin | 3.3.1 | resources, testResources |
-| maven-compiler-plugin | 3.13.0, 3.14.1 | compile, testCompile |
-| maven-jar-plugin | 3.4.1, 3.4.2 | jar |
+| maven-resources-plugin | 3.3.1, 3.5.0 | resources, testResources |
+| maven-compiler-plugin | 3.13.0, 3.14.1, 3.16.0 | compile, testCompile |
+| maven-jar-plugin | 3.4.1, 3.4.2, 3.5.1 | jar |
 
-**Limitation: this fork's default plugin bindings do not qualify.** Every version in the matrix is
-older than the version this fork's Maven core binds to the default lifecycle: maven-resources-plugin
-3.5.0, maven-compiler-plugin 3.16.0 and maven-jar-plugin 3.5.1 (the `lifecycle.*` properties in
-`impl/maven-core/pom.xml`), or the inline plugin copies under `plugins/`, at the fork's own version,
-when the distribution is built with `-Pplugins`. With the fork's `mvn`, a project that relies on the
-default bindings therefore gets no reuse. Its first resources or compiler goal is an unlisted
-producer, so that goal and every later goal of the project run through Maven's original runner.
-Reuse applies only when the project pins a listed version, for example in
-`<build><pluginManagement>`. Maven 3.9.11's own default bindings (resources 3.3.1, compiler 3.13.0,
-jar 3.4.1) are in the matrix. Admitting the newer versions needs the same review, receipts and
-tests as the existing entries.
+The newer versions have narrower configuration gates. Resources 3.5.0 must use
+content change detection. Compiler 3.16.0 requires explicit processor disablement
+(`proc=none`), the standard compile/testCompile executions, and no multi-release
+output. JAR 3.5.1 must attach the main artifact. Custom configurations and
+unlisted inline plugin versions continue through the original Maven runner.
+
+Fingerprint dependency resolution uses a detached project with copied mutable
+dependency artifacts. Goals without declared dependency scopes never resolve
+into the original Maven project. This prevents a resource goal from erasing the
+dependencies that a later original Maven compiler or test goal needs.
+
+For the standard processor-free Compiler 3.16.0 executions, a missing or
+physically empty generated source input represents the same empty source set.
+Existing generated sources remain content-hashed. Output verification still
+distinguishes missing and empty generated output directories.
 
 Parent module fingerprints also exclude output directories of nested Maven
 reactor projects, using the original `MavenSession` project metadata rather

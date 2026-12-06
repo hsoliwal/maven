@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -136,7 +137,14 @@ final class M3LifecycleFingerprint {
         }
         for (Path input : goalInputs) {
             refuseInternalState(root, input);
-            value.tree(input, List.of());
+            if (isStandardProcessorFreeGeneratedInput(session, execution, build, input)) {
+                // Creating an empty generated-source output cannot add a javac
+                // input to this processor-free goal. Keep the real directory
+                // in output verification; normalize only the empty input view.
+                value.optionalGeneratedInput(input);
+            } else {
+                value.tree(input, List.of());
+            }
         }
         String extra = M3LifecycleExecutionStrategy.property(session, "m3.lifecycle.inputs", "");
         if (!extra.isBlank()) {
@@ -218,6 +226,72 @@ final class M3LifecycleFingerprint {
                 throw new IOException("source or resource root overlaps another reactor module's output: " + source);
             }
         }
+    }
+
+    private static boolean isStandardProcessorFreeGeneratedInput(MavenSession session,
+            MojoExecution execution, Path build, Path input) throws IOException {
+        if (!"maven-compiler-plugin".equals(execution.getArtifactId())
+                || !"3.16.0".equals(execution.getVersion())) return false;
+        String standard = switch (execution.getGoal()) {
+            case "compile" -> "generated-sources/annotations";
+            case "testCompile" -> "generated-test-sources/test-annotations";
+            default -> null;
+        };
+        if (standard == null || !build.resolve(standard).equals(input)) return false;
+        try {
+            return M3LifecycleExecutionStrategy.explicitlyDisablesProcessing(
+                    session, execution, new PluginParameterExpressionEvaluator(session, execution));
+        } catch (Exception unresolved) {
+            throw new IOException("cannot qualify processor-free generated source input", unresolved);
+        }
+    }
+
+    private void optionalGeneratedInput(Path requested) throws IOException {
+        // Keep this digest isolated, but charge its traversal to the same
+        // observation and path/payload limits as every other explicit input.
+        var nested = new M3LifecycleFingerprint();
+        nested.bytes = bytes;
+        nested.paths = paths;
+        nested.hashedFiles = hashedFiles;
+        nested.generatedSourceTree(requested);
+        text(nested.finish());
+        bytes = nested.bytes;
+        paths = nested.paths;
+        hashedFiles = nested.hashedFiles;
+    }
+
+    static Evidence observeOptionalGeneratedSources(Path requested) throws IOException {
+        var value = new M3LifecycleFingerprint();
+        value.generatedSourceTree(requested);
+        return value.evidence();
+    }
+
+    private void generatedSourceTree(Path requested) throws IOException {
+        Path input = requested.toAbsolutePath().normalize();
+        rejectLinks(input);
+        text("m3.maven.processor-free-generated-input.v1");
+        text(input.toString());
+        BasicFileAttributes attributes;
+        try {
+            attributes = Files.readAttributes(input, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException absent) {
+            text("no-generated-sources");
+            return;
+        }
+        if (!attributes.isDirectory()) {
+            tree(input, List.of());
+            return;
+        }
+        boolean empty;
+        try (var entries = Files.newDirectoryStream(input)) {
+            empty = !entries.iterator().hasNext();
+        }
+        if (!empty) {
+            // Disappearance during traversal is not a verified empty input.
+            tree(input, List.of());
+            return;
+        }
+        text("no-generated-sources");
     }
 
     static String outputs(List<Path> outputs) throws IOException {

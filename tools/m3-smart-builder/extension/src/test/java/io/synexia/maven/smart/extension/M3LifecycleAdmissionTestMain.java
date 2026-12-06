@@ -13,10 +13,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.Properties;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import javax.tools.ToolProvider;
+import org.apache.maven.artifact.Artifact;
 import org.apache.maven.artifact.DefaultArtifact;
 import org.apache.maven.artifact.handler.DefaultArtifactHandler;
 import org.apache.maven.execution.DefaultMavenExecutionRequest;
@@ -32,6 +35,9 @@ import org.apache.maven.plugin.descriptor.PluginDescriptor;
 import org.apache.maven.project.MavenProject;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
 import org.eclipse.aether.DefaultRepositorySystemSession;
+import org.eclipse.aether.internal.impl.DefaultLocalPathComposer;
+import org.eclipse.aether.internal.impl.SimpleLocalRepositoryManagerFactory;
+import org.eclipse.aether.repository.LocalRepository;
 import io.synexia.maven.polyglot.ModuleStateDb;
 
 /**
@@ -48,6 +54,9 @@ public final class M3LifecycleAdmissionTestMain {
         Path temporary = Files.createTempDirectory("m3-lifecycle-admission-").toRealPath();
         try {
             acceptsOnlyQualifiedGoalMetadata();
+            checksOptionalEmptyGeneratedSourceInput(temporary);
+            countsGeneratedSourcesInWholeInputObservation(temporary);
+            isolatesMutableResolutionState(temporary);
             rejectsUntrackedResourceOverrides(temporary);
             rejectsUntrackedCompilerConfiguration(temporary);
             recognizesActualProcessorDiscoveryInputs(temporary);
@@ -71,18 +80,105 @@ public final class M3LifecycleAdmissionTestMain {
         }
     }
 
+    @SuppressWarnings("deprecation") // Assert isolation of the Maven 3 compatibility fields.
+    private static void isolatesMutableResolutionState(Path temporary) {
+        MavenProject live = new MavenProject();
+        var type = new DefaultArtifactHandler("jar");
+        Artifact first = new DefaultArtifact("fixture", "first", "1.0", "compile", "jar", null, type);
+        Artifact second = new DefaultArtifact("fixture", "second", "1.0", "test", "jar", null, type);
+        Artifact main = new DefaultArtifact("fixture", "module", "1.0", "compile", "jar", null, type);
+        first.setFile(temporary.resolve("first.jar").toFile());
+        second.setFile(temporary.resolve("second.jar").toFile());
+        main.setFile(temporary.resolve("module.jar").toFile());
+        Set<Artifact> direct = new LinkedHashSet<>(List.of(first, second));
+        live.setDependencyArtifacts(direct);
+        live.setResolvedArtifacts(direct);
+        live.setArtifactFilter(artifact -> true);
+        live.setArtifact(main);
+        MavenProject evidence = M3LifecycleExecutionStrategy.isolatedDependencyProject(live);
+        var detached = List.copyOf(evidence.getDependencyArtifacts());
+        check(detached.size() == 2 && "first".equals(detached.get(0).getArtifactId())
+                        && "second".equals(detached.get(1).getArtifactId()),
+                "detached Maven resolution preserves input order");
+        check(detached.get(0) != first && detached.get(1) != second && evidence.getArtifact() != main,
+                "detached Maven resolution shares no mutable roots or direct artifacts");
+        detached.get(0).setFile(temporary.resolve("different.jar").toFile());
+        detached.get(1).setResolvedVersion("2.0");
+        evidence.setResolvedArtifacts(Set.of());
+        evidence.setArtifactFilter(artifact -> false);
+        evidence.getArtifact().setFile(null);
+        check(live.getDependencyArtifacts() == direct && List.copyOf(live.getArtifacts()).equals(List.of(first, second)),
+                "isolated filter and resolution leave the live Maven classpath intact");
+        check(first.getFile().getName().equals("first.jar") && second.getVersion().equals("1.0")
+                        && main.getFile().getName().equals("module.jar"),
+                "isolated dependency and project artifact writes do not escape");
+    }
+
+    private static void checksOptionalEmptyGeneratedSourceInput(Path temporary) throws IOException {
+        Path input = temporary.resolve("optional-generated-producer-input");
+        var missing = M3LifecycleFingerprint.observeOptionalGeneratedSources(input);
+        var missingOutput = M3LifecycleFingerprint.observeOutputs(List.of(input));
+        Files.createDirectory(input);
+        var empty = M3LifecycleFingerprint.observeOptionalGeneratedSources(input);
+        check(missing.digest().equals(empty.digest()) && empty.filesHashed() == 0,
+                "missing and physically empty processor-free generated roots have the same input");
+        check(!missingOutput.digest().equals(M3LifecycleFingerprint.observeOutputs(List.of(input)).digest()),
+                "ordinary output verification still distinguishes missing and empty directories");
+        Path path = input.resolve("Generated.java");
+        Files.writeString(path, "class Generated { static int n = 1; }");
+        var one = M3LifecycleFingerprint.observeOptionalGeneratedSources(input);
+        var time = Files.getLastModifiedTime(path);
+        Files.writeString(path, "class Generated { static int n = 2; }");
+        Files.setLastModifiedTime(path, time);
+        var two = M3LifecycleFingerprint.observeOptionalGeneratedSources(input);
+        check(one.filesHashed() == 1 && !one.digest().equals(two.digest())
+                && !missing.digest().equals(one.digest()),
+                "nonempty generated input retains content proof, including same-time changes");
+    }
+
+    private static void countsGeneratedSourcesInWholeInputObservation(Path temporary) throws Exception {
+        Fixture fixture = fixture(temporary, "outer-generated-source-observation");
+        MojoExecution compiler = goal("maven-compiler-plugin", "3.16.0", "compile");
+        scalar(compiler, "proc", "none");
+        var descriptor = compiler.getMojoDescriptor().getPluginDescriptor();
+        var plugin = new DefaultArtifact("org.apache.maven.plugins", "maven-compiler-plugin", "3.16.0",
+                "runtime", "maven-plugin", null, new DefaultArtifactHandler("maven-plugin"));
+        // Snapshot observation needs a stable content input, not an executing plugin.
+        plugin.setFile(fixture.project().getFile());
+        descriptor.setPluginArtifact(plugin);
+        descriptor.setArtifacts(List.of());
+        var repository = (DefaultRepositorySystemSession) fixture.session().getRepositorySession();
+        repository.setLocalRepositoryManager(new SimpleLocalRepositoryManagerFactory(new DefaultLocalPathComposer())
+                .newInstance(repository, new LocalRepository(fixture.root().resolve("target/repository").toString())));
+        Path generated = fixture.root().resolve("target/generated-sources/annotations");
+        List<Path> inputs = List.of(generated);
+        var missing = M3LifecycleFingerprint.observeInputs(fixture.session(), compiler, List.of(), inputs);
+        Files.createDirectories(generated);
+        var empty = M3LifecycleFingerprint.observeInputs(fixture.session(), compiler, List.of(), inputs);
+        check(missing.equals(empty),
+                "outer evidence keeps missing and empty processor-free generated roots identical");
+        Path source = Files.writeString(generated.resolve("Generated.java"), "class Generated {}");
+        var one = M3LifecycleFingerprint.observeInputs(fixture.session(), compiler, List.of(), inputs);
+        check(one.filesHashed() == empty.filesHashed() + 1
+                        && one.payloadBytesRead() == empty.payloadBytesRead() + Files.size(source),
+                "outer evidence charges the generated file and payload once");
+        check(!one.digest().equals(empty.digest()), "outer evidence still invalidates on generated content");
+    }
+
     private static void acceptsOnlyQualifiedGoalMetadata() throws Exception {
         for (String name : List.of("resources", "testResources")) {
             check(M3LifecycleExecutionStrategy.known(goal("maven-resources-plugin", "3.3.1", name)),
                     "qualified resources goal is admitted");
+            check(M3LifecycleExecutionStrategy.known(goal("maven-resources-plugin", "3.5.0", name)),
+                    "qualified resources goal is admitted");
         }
-        for (String version : List.of("3.13.0", "3.14.1")) {
+        for (String version : List.of("3.13.0", "3.14.1", "3.16.0")) {
             for (String name : List.of("compile", "testCompile")) {
                 check(M3LifecycleExecutionStrategy.known(goal("maven-compiler-plugin", version, name)),
                         "qualified compiler version and goal are admitted");
             }
         }
-        for (String version : List.of("3.4.1", "3.4.2")) {
+        for (String version : List.of("3.4.1", "3.4.2", "3.5.1")) {
             check(M3LifecycleExecutionStrategy.known(goal("maven-jar-plugin", version, "jar")),
                     "qualified JAR version is admitted");
         }
