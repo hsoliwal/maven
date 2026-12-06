@@ -21,15 +21,31 @@ public final class LintAllMojo extends AbstractMojo {
     private File sourceRoot;
     @Parameter(property = "m3.smart.lintFailOnError", defaultValue = "false")
     private boolean failOnError;
+    @Parameter(property = "m3.smart.lintPackages")
+    private String packages;
+    @Parameter(property = "m3.smart.lintIncludes")
+    private String includes;
+    @Parameter(property = "m3.smart.lintExcludes")
+    private String excludes;
 
     @Override public void execute() throws MojoExecutionException {
         try {
-            Path root = sourceRoot == null ? baseDir.toPath().resolve("src") : sourceRoot.toPath();
-            AllSourceLint.Result result = AllSourceLint.scan(baseDir.toPath(), root);
+            Path root = sourceRoot == null ? baseDir.toPath() : sourceRoot.toPath();
+            AllSourceSelection selection = AllSourceSelection.of(packages, includes, excludes);
+            AllSourceLint.Result result = AllSourceLint.scan(baseDir.toPath(), root, selection);
             Path directory = SafeBuildOutput.directory(baseDir.toPath(), buildDir.toPath());
             Path report = SafeBuildOutput.write(directory, "lint-all.json", result.json());
-            getLog().info("M3 lint-all: " + result.scannedFiles() + " Java files, "
+            getLog().info("M3 lint-all: " + result.discoveredFiles() + " discovered, "
+                    + result.matchedPaths() + " path-matched, "
+                    + result.scannedFiles() + " package-selected Java files, "
                     + result.errors() + " syntax errors. Report: " + report);
+            if (result.scannedFiles() == 0) {
+                getLog().warn("M3 lint-all selected no Java files; inspect lintRoot/packages/includes/excludes");
+            }
+            if (result.unresolvedPackageFiles() > 0) {
+                getLog().warn("M3 lint-all: " + result.unresolvedPackageFiles()
+                        + " error-bearing sources without a parsed package were excluded by package filters");
+            }
             if (failOnError && result.errors() > 0) {
                 throw new MojoExecutionException("M3 lint-all found " + result.errors()
                         + " syntax errors (report preserved at " + report + ")");
