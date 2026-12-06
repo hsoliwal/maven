@@ -180,6 +180,11 @@ public class LayeredMavenOptions<O extends MavenOptions> extends LayeredOptions<
     }
 
     @Override
+    public Optional<Boolean> lintAll() {
+        return returnFirstPresentOrEmpty(MavenOptions::lintAll);
+    }
+
+    @Override
     public MavenOptions interpolate(UnaryOperator<String> callback) {
         ArrayList<MavenOptions> interpolatedOptions = new ArrayList<>(options.size());
         for (MavenOptions o : options) {

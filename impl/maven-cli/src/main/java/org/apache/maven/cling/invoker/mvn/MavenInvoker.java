@@ -384,6 +384,13 @@ public class MavenInvoker extends LookupInvoker<MavenContext> {
         request.setIgnoreTransitiveRepositories(
                 context.options().ignoreTransitiveRepositories().orElse(false));
 
+        if (context.options().lintAll().orElse(false)) {
+            List<String> applied = LintAll.apply(request.getUserProperties(), request.getSystemProperties());
+            context.logger.info("lint-all: collecting every diagnostic; reactor failure behaviour "
+                    + request.getReactorFailureBehavior()
+                    + (applied.isEmpty() ? "" : "; lenient defaults: " + String.join(", ", applied)));
+        }
+
         performProjectActivation(context, request.getProjectActivation());
         performProfileActivation(context, request.getProfileActivation());
 
@@ -439,6 +446,9 @@ public class MavenInvoker extends LookupInvoker<MavenContext> {
             return MavenExecutionRequest.REACTOR_FAIL_AT_END;
         } else if (context.options().failNever().isPresent()) {
             return MavenExecutionRequest.REACTOR_FAIL_NEVER;
+        } else if (context.options().lintAll().orElse(false)) {
+            // lint-all keeps building downstream modules so that one build reports every diagnostic
+            return MavenExecutionRequest.REACTOR_FAIL_NEVER;
         } else {
             return MavenExecutionRequest.REACTOR_FAIL_FAST;
         }
@@ -462,6 +472,10 @@ public class MavenInvoker extends LookupInvoker<MavenContext> {
                 context.failOnSeverity);
         if (context.eventSpyDispatcher != null) {
             listener = context.eventSpyDispatcher.chainListener(listener);
+        }
+        if (context.options().lintAll().orElse(false)) {
+            context.lintAllReport = new LintAllReport();
+            listener = context.lintAllReport.listener(listener);
         }
         return new LoggingExecutionListener(listener, determineBuildEventListener(context));
     }
@@ -637,9 +651,9 @@ public class MavenInvoker extends LookupInvoker<MavenContext> {
 
             if (context.options().failNever().orElse(false)) {
                 context.logger.info("Build failures were ignored.");
-                return 0;
+                return lintAllExitCode(context, request, result, 0);
             } else {
-                return 1;
+                return lintAllExitCode(context, request, result, 1);
             }
         } else {
             M3BuildSuggestions.afterBuild(
@@ -648,8 +662,25 @@ public class MavenInvoker extends LookupInvoker<MavenContext> {
                     request.isOffline(),
                     () -> suggestionSnapshot(result, List.of()),
                     context.logger::info);
-            return 0;
+            return lintAllExitCode(context, request, result, 0);
         }
+    }
+
+    /**
+     * Writes the {@code --lint-all} report, if lint-all mode is on, and returns the exit code: lint-all keeps the
+     * reactor building, but a build in which error diagnostics were recorded still exits with 1, unless the user
+     * explicitly asked for {@code --fail-never}. Without lint-all the given exit code is returned unchanged.
+     */
+    protected int lintAllExitCode(
+            MavenContext context, MavenExecutionRequest request, MavenExecutionResult result, int exitCode) {
+        if (context.lintAllReport == null) {
+            return exitCode;
+        }
+        boolean problems = context.lintAllReport.report(request, result, context.logger::info, context.logger::warn);
+        if (problems && exitCode == 0 && !context.options().failNever().orElse(false)) {
+            return 1;
+        }
+        return exitCode;
     }
 
     private static M3BuildSuggestions.BuildSnapshot suggestionSnapshot(

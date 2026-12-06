@@ -773,7 +773,7 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
         getLog().debug("Using compiler '" + compilerId + "'.");
 
         try {
-            compiler = compilerManager.getCompiler(compilerId);
+            compiler = LintAllCompiler.wrap(this, session, buildDirectory, compilerManager.getCompiler(compilerId));
         } catch (NoSuchCompilerException e) {
             throw new MojoExecutionException("No such compiler '" + e.getCompilerId() + "'.", e);
         }
@@ -1010,7 +1010,7 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
                                 outputChanged)
                         .filter(Objects::nonNull)
                         .findFirst()
-                        .orElse(null);
+                        .orElse(LintAllCompiler.recompileCause(compiler));
 
                 if (cause != null) {
                     getLog().info("Recompiling the module because of "
@@ -1340,7 +1340,7 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
             }
         }
 
-        if (failOnError && !compilerResult.isSuccess()) {
+        if (failOnError && !compilerResult.isSuccess() && !(compiler instanceof LintAllCompiler)) {
             for (CompilerMessage message : others) {
                 assert message.getKind() != CompilerMessage.Kind.ERROR
                         && message.getKind() != CompilerMessage.Kind.WARNING

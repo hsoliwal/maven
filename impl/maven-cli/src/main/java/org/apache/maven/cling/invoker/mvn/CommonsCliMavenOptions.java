@@ -253,6 +253,14 @@ public class CommonsCliMavenOptions extends CommonsCliOptions implements MavenOp
     }
 
     @Override
+    public Optional<Boolean> lintAll() {
+        if (commandLine.hasOption(CLIManager.LINT_ALL)) {
+            return Optional.of(Boolean.TRUE);
+        }
+        return Optional.empty();
+    }
+
+    @Override
     protected CommonsCliMavenOptions copy(
             String source, CommonsCliOptions.CLIManager cliManager, CommandLine commandLine) {
         return new CommonsCliMavenOptions(source, (CLIManager) cliManager, commandLine);
@@ -286,6 +294,7 @@ public class CommonsCliMavenOptions extends CommonsCliOptions implements MavenOp
         public static final String METADATA_UPDATE_POLICY = "metadata-update-policy";
         public static final String AT_FILE = "af";
         public static final String LIST_ALIASES = "list-aliases";
+        public static final String LINT_ALL = "lint-all";
 
         @Override
         protected void prepareOptions(org.apache.commons.cli.Options options) {
@@ -432,6 +441,8 @@ public class CommonsCliMavenOptions extends CommonsCliOptions implements MavenOp
                     .longOpt(LIST_ALIASES)
                     .desc("List effective build aliases defined in settings files and exit.")
                     .get());
+            options.addOption(
+                    Option.builder().longOpt(LINT_ALL).desc(LintAll.helpText()).get());
         }
     }
 }

@@ -69,7 +69,7 @@ import org.codehaus.plexus.languages.java.jpms.ResolvePathsResult;
         defaultPhase = LifecyclePhase.COMPILE,
         threadSafe = true,
         requiresDependencyResolution = ResolutionScope.COMPILE)
-public class CompilerMojo extends AbstractCompilerMojo {
+public class CompilerMojo extends AbstractCompilerMojo implements LintAllCompiler.Option {
     /**
      * The source directories containing the sources to be compiled.
      */
@@ -140,6 +140,25 @@ public class CompilerMojo extends AbstractCompilerMojo {
      */
     @Parameter(property = "maven.main.skip")
     private boolean skipMain;
+
+    /**
+     * Lint-all mode: compile errors do not fail the build, javac continues past errors
+     * ({@code --should-stop=ifError=FLOW}) with raised {@code -Xmaxerrs}/{@code -Xmaxwarns} unless configured,
+     * incremental builds recompile every source, and every diagnostic is written to
+     * {@code ${project.build.directory}/lint-all/javac-diagnostics.tsv}. Also enabled by the user property
+     * {@code maven.lintAll=true}, which {@code mvn --lint-all} sets. The properties {@code maven.lintAll.packages},
+     * {@code maven.lintAll.includes}, {@code maven.lintAll.excludes} and {@code maven.lintAll.codes} select what
+     * is recorded; {@code maven.lintAll.javacLint=all} adds {@code -Xlint:all}.
+     *
+     * @since 4.2.0
+     */
+    @Parameter(property = "maven.compiler.lintAll", defaultValue = "false")
+    private boolean lintAll;
+
+    @Override
+    public boolean isLintAll() {
+        return lintAll;
+    }
 
     @Parameter(defaultValue = "${project.compileClasspathElements}", readonly = true, required = true)
     private List<String> compilePath;
