@@ -107,7 +107,7 @@ public final class AllSourceLintTest {
                     "source-bound report must retain coverage identity");
             require(stressReport.json().equals(AllSourceLint.scan(project, stress).json()),
                     "source digest changed without a source edit");
-            Files.writeString(manyFile, many.toString().replace("bad139", "fixed139"));
+            Files.writeString(manyFile, many.toString().replace("bad139", "alt139"));
             require(!stressReport.sourceDigest().equals(AllSourceLint.scan(project, stress).sourceDigest()),
                     "a same-size file edit must invalidate the syntax source identity");
             expectInvalid(() -> AllSourceSelection.of("com..acme", null, null));
