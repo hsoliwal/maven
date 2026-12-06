@@ -82,6 +82,12 @@ public final class AllSourceLintTest {
             expectInvalid(() -> AllSourceTriage.Policy.of(null, "FATAL", 32));
             expectInvalid(() -> AllSourceTriage.Policy.of(null, null, 0));
             expectInvalid(() -> AllSourceTriage.Policy.of(null, null, 257));
+            Path safeOutput = SafeBuildOutput.directory(project, project.resolve("target"));
+            SafeBuildOutput.write(safeOutput, "lint-all.json", everyFile.json());
+            SafeBuildOutput.write(safeOutput, "lint-all-triage.json", fullView.json());
+            require(Files.readString(safeOutput.resolve("lint-all.json")).equals(everyFile.json())
+                    && Files.readString(safeOutput.resolve("lint-all-triage.json")).equals(fullView.json()),
+                    "whole-source reports must survive approved atomic safe writer");
             expectInvalid(() -> AllSourceSelection.of("com..acme", null, null));
             expectInvalid(() -> AllSourceSelection.of(null, "../secrets/*", null));
             expectInvalid(() -> AllSourceSelection.of(null, "regex:.*", null));
