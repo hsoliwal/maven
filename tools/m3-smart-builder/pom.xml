@@ -47,6 +47,10 @@ limitations under the License.
           <systemProperties><systemProperty><key>m3.smart.testRoot</key><value>${project.build.directory}</value></systemProperty></systemProperties>
         </configuration>
       </execution>
+      <execution><id>lint-all-tests</id><phase>verify</phase><goals><goal>java</goal></goals>
+        <configuration><mainClass>io.synexia.maven.smart.AllSourceLintTest</mainClass>
+          <classpathScope>test</classpathScope></configuration>
+      </execution>
       <execution><id>build-hook-tests</id><phase>verify</phase><goals><goal>java</goal></goals>
         <configuration><mainClass>io.synexia.maven.smart.BuildHookTest</mainClass><classpathScope>test</classpathScope></configuration>
       </execution>
