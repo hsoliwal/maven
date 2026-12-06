@@ -103,6 +103,51 @@ jobs:
           assert sorted(i for b in triage['batches'] for i in b['diagnosticIndices']) == list(range(len(full['diagnostics'])))
           print('M3_REAL_GOAL_PACKAGE_PATTERN_TRIAGE=PASS')
           PY
+      - name: Full observation plus focused repair view retains outside and unknown
+        shell: bash
+        env:
+          M3_LINT_HOST_ROOT: ${{ runner.temp }}/m3-lint-host
+        run: |
+          set -euo pipefail
+          fixture="$M3_LINT_HOST_ROOT/fixture"
+          printf 'package org.other; class Good { int z = ; }\n' \
+            > "$fixture/src/main/java/org/other/Good.java"
+          printf 'package ; class Unknown { int z = ; }\n' \
+            > "$fixture/src/main/java/org/other/Unknown.java"
+          mvn -B -ntp -f "$fixture/pom.xml" \
+            "-Dmaven.repo.local=$M3_LINT_HOST_ROOT/local-repo" \
+            io.synexia:m3-smart-maven-plugin:0.1.0-SNAPSHOT:lint-all \
+            '-Dm3.smart.lintRoot=src' \
+            '-Dm3.smart.lintFocusPackages=com.acme.*' \
+            '-Dm3.smart.lintFocusIncludes=main/java/**/*.java' \
+            '-Dm3.smart.lintCodePatterns=compiler.err.*' \
+            '-Dm3.smart.lintSeverities=ERROR' \
+            '-Dm3.smart.lintBatchSize=2' \
+            '-Dm3.smart.lintFailOnError=false' \
+            2>&1 | tee "$M3_LINT_HOST_ROOT/GOAL_FOCUSED_FULL_SCAN.log"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          folder = Path(os.environ['M3_LINT_HOST_ROOT']) / 'fixture/target/m3-smart'
+          source = (folder / 'lint-all.json').read_bytes()
+          full = json.loads(source)
+          focus = json.loads((folder / 'lint-all-triage.json').read_bytes())
+          assert full['scannedFiles'] == 4 and len(full['sourceFiles']) == 4
+          assert focus['sourceReportSha256'] == hashlib.sha256(source).hexdigest()
+          selected = focus['selectedDiagnostics']
+          outside = focus['outsideDiagnosticIndices']
+          unknown = focus['unknownDiagnosticIndices']
+          assert selected >= 2 and len(outside) >= 1 and len(unknown) >= 2
+          refs = [i for batch in focus['batches'] for i in batch['diagnosticIndices']]
+          assert len(refs) == selected
+          assert len(refs) + len(outside) + len(unknown) == len(full['diagnostics'])
+          assert sorted(refs + outside + unknown) == list(range(len(full['diagnostics'])))
+          assert all(not full['diagnostics'][i]['packageIdentityKnown'] for i in unknown)
+          assert all(full['diagnostics'][i]['packageIdentityKnown'] for i in outside)
+          print('M3_REAL_MAVEN_FULL_OBSERVATION_FOCUS_CONSERVATION=PASS')
+          PY
       - name: Failing Maven goal must retain full diagnostics
         shell: bash
         env:
