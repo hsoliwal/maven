@@ -61,6 +61,27 @@ public final class AllSourceLintTest {
                     "double-star glob must match root files");
             require(AllSourceSelection.of("(default)", null, null).includesPackage(""),
                     "default package selector was rejected");
+            var fullView = AllSourceTriage.plan(everyFile,
+                    AllSourceTriage.Policy.of("compiler.err.*", "ERROR", 1));
+            require(fullView.selectedDiagnostics() >= 3,
+                    "one-pass triage must include the three independent syntax failures");
+            require(fullView.batches().stream().allMatch(b -> b.diagnosticIndices().size() == 1),
+                    "batch size must cap each repair batch");
+            require(fullView.json().equals(AllSourceTriage.plan(everyFile,
+                    AllSourceTriage.Policy.of("compiler.err.*", "ERROR", 1)).json()),
+                    "triage batches must be deterministic");
+            require(fullView.json().contains("\"sourceReportSha256\"")
+                    && fullView.json().contains("\"groupIsRootCauseProof\":false"),
+                    "triage cannot invent root-cause proof");
+            var warningView = AllSourceTriage.plan(everyFile,
+                    AllSourceTriage.Policy.of(null, "WARNING", 8));
+            require(warningView.selectedDiagnostics() == 0
+                    && warningView.totalDiagnostics() == everyFile.diagnostics().size(),
+                    "view filters cannot discard original findings");
+            expectInvalid(() -> AllSourceTriage.Policy.of("regex:.*", "ERROR", 32));
+            expectInvalid(() -> AllSourceTriage.Policy.of(null, "FATAL", 32));
+            expectInvalid(() -> AllSourceTriage.Policy.of(null, null, 0));
+            expectInvalid(() -> AllSourceTriage.Policy.of(null, null, 257));
             expectInvalid(() -> AllSourceSelection.of("com..acme", null, null));
             expectInvalid(() -> AllSourceSelection.of(null, "../secrets/*", null));
             expectInvalid(() -> AllSourceSelection.of(null, "regex:.*", null));
