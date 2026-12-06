@@ -31,6 +31,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.HexFormat;
+import java.security.MessageDigest;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -106,6 +108,8 @@ public final class AllSourceLint {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) throw new IOException("JDK compiler is required for lint-all");
         List<Problem> problems = new ArrayList<>();
+        List<FileFact> sourceFacts = new ArrayList<>();
+        MessageDigest sourceDigest = Hashes.digest();
         int matchedPaths = 0, scanned = 0, unknownPackages = 0;
         try (var manager = compiler.getStandardFileManager(null, Locale.ROOT, StandardCharsets.UTF_8)) {
             for (Path file : sources) {
@@ -115,10 +119,14 @@ public final class AllSourceLint {
                 if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
                         || Files.size(file) > MAX_FILE_BYTES) throw new IOException("source changed during scan");
                 // Each source file has its own parse task: a broken file cannot stop later files.
+                String sourceHashBefore = Hashes.sha256(file);
+                long sourceBytes = Files.size(file);
                 DiagnosticCollector<JavaFileObject> collector = new DiagnosticCollector<>();
                 var units = manager.getJavaFileObjectsFromPaths(List.of(file));
                 JavacTask task = (JavacTask) compiler.getTask(null, manager, collector,
-                        List.of("-proc:none", "-Xlint:all"), null, units);
+                        List.of("-proc:none", "-Xlint:all", "-Xmaxerrs",
+                                Integer.toString(MAX_DIAGNOSTICS), "-Xmaxwarns",
+                                Integer.toString(MAX_DIAGNOSTICS)), null, units);
                 String packageName = "";
                 try {
                     for (CompilationUnitTree unit : task.parse()) {
@@ -126,6 +134,10 @@ public final class AllSourceLint {
                     }
                 } catch (RuntimeException failure) {
                     throw new IOException("javac parser failed on " + path, failure);
+                }
+                String sourceHashAfter = Hashes.sha256(file);
+                if (!sourceHashBefore.equals(sourceHashAfter) || Files.size(file) != sourceBytes) {
+                    throw new IOException("source bytes changed during source-wide lint: " + path);
                 }
                 if (!selection.includesPackage(packageName)) {
                     if (packageName.isEmpty() && selection.restrictsPackages()
@@ -135,6 +147,11 @@ public final class AllSourceLint {
                     continue;
                 }
                 scanned++;
+                sourceFacts.add(new FileFact(path, packageName, sourceBytes, sourceHashAfter));
+                sourceDigest.update(path.getBytes(StandardCharsets.UTF_8));
+                sourceDigest.update((byte) 0);
+                sourceDigest.update(sourceHashAfter.getBytes(StandardCharsets.US_ASCII));
+                sourceDigest.update((byte) '\n');
                 for (Diagnostic<? extends JavaFileObject> diagnostic : collector.getDiagnostics()) {
                     if (diagnostic.getKind() != Diagnostic.Kind.ERROR
                             && diagnostic.getKind() != Diagnostic.Kind.WARNING
@@ -150,7 +167,15 @@ public final class AllSourceLint {
         problems.sort(Comparator.comparing(Problem::path).thenComparingLong(Problem::line)
                 .thenComparingLong(Problem::column).thenComparing(Problem::code));
         return new Result(sources.size(), matchedPaths, scanned, unknownPackages,
-                selection, List.copyOf(problems));
+                selection, HexFormat.of().formatHex(sourceDigest.digest()),
+                List.copyOf(sourceFacts), List.copyOf(problems));
+    }
+
+    public record FileFact(String path, String packageName, long bytes, String sha256) {
+        String json() {
+            return "{\"path\":" + TinyJson.quote(path) + ",\"package\":" + TinyJson.quote(packageName)
+                    + ",\"bytes\":" + bytes + ",\"sha256\":" + TinyJson.quote(sha256) + "}";
+        }
     }
 
     public record Problem(String path, String packageName, long line, long column,
@@ -165,7 +190,13 @@ public final class AllSourceLint {
     }
 
     public record Result(int discoveredFiles, int matchedPaths, int scannedFiles,
-                         int unresolvedPackageFiles, AllSourceSelection selection, List<Problem> diagnostics) {
+                         int unresolvedPackageFiles, AllSourceSelection selection,
+                         String sourceDigest, List<FileFact> sourceFiles, List<Problem> diagnostics) {
+        public Result {
+            sourceFiles = List.copyOf(sourceFiles);
+            diagnostics = List.copyOf(diagnostics);
+            if (sourceFiles.size() != scannedFiles) throw new IllegalArgumentException("invalid source coverage");
+        }
         public long errors() {
             return diagnostics.stream().filter(d -> "ERROR".equals(d.severity())).count();
         }
@@ -196,10 +227,16 @@ public final class AllSourceLint {
                     .append(",\"discoveredFiles\":").append(discoveredFiles)
                     .append(",\"matchedPaths\":").append(matchedPaths)
                     .append(",\"scannedFiles\":").append(scannedFiles)
+                    .append(",\"sourceDigestSha256\":").append(TinyJson.quote(sourceDigest))
                     .append(",\"unresolvedPackageFiles\":").append(unresolvedPackageFiles)
                     .append(",\"errors\":").append(errors())
                     .append(",\"diagnosticCodeGroups\":").append(groupedCodesJson())
-                    .append(",\"diagnostics\":[");
+                    .append(",\"sourceFiles\":[");
+            for (int i = 0; i < sourceFiles.size(); i++) {
+                if (i > 0) out.append(',');
+                out.append(sourceFiles.get(i).json());
+            }
+            out.append("],\"diagnostics\":[");
             for (int i = 0; i < diagnostics.size(); i++) {
                 if (i > 0) out.append(',');
                 out.append(diagnostics.get(i).json());
