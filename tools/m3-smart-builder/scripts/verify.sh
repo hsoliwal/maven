@@ -26,6 +26,9 @@ javac -encoding UTF-8 -Xlint:all -Werror -d target/jdk-only \
   src/main/java/io/synexia/maven/smart/AtomPatternEvidence.java \
   src/main/java/io/synexia/maven/smart/CanonicalPreparationEvidence.java \
   src/main/java/io/synexia/maven/smart/SafeBuildOutput.java \
+  src/main/java/io/synexia/maven/smart/AllSourceSelection.java \
+  src/main/java/io/synexia/maven/smart/AllSourceLint.java \
+  src/main/java/io/synexia/maven/smart/AllSourceTriage.java \
   src/main/java/io/synexia/maven/smart/DiagnoseEngine.java \
   src/main/java/io/synexia/maven/smart/BuildHookMain.java \
   src/main/java/io/synexia/maven/smart/CpuSummarizer.java \
@@ -43,6 +46,7 @@ javac -encoding UTF-8 -Xlint:all -Werror -d target/jdk-only \
   src/main/java/io/synexia/maven/smart/CodeAgentMain.java \
   src/main/java/io/synexia/maven/smart/CodeAgentVerifyMain.java \
   src/test/java/io/synexia/maven/smart/SmartBuilderTest.java \
+  src/test/java/io/synexia/maven/smart/AllSourceLintTest.java \
   src/test/java/io/synexia/maven/smart/BuildHookTest.java \
   src/test/java/io/synexia/maven/smart/AtomPatternEvidenceTest.java \
   src/test/java/io/synexia/maven/smart/CanonicalPreparationEvidenceTestMain.java \
@@ -75,6 +79,7 @@ javac -encoding UTF-8 -Xlint:all -Werror -cp "target/jdk-only${sep}target/canon-
   src/main/java/io/synexia/maven/smart/PlanMojo.java \
   src/main/java/io/synexia/maven/smart/ProvisionMojo.java \
   src/main/java/io/synexia/maven/smart/DiagnoseMojo.java \
+  src/main/java/io/synexia/maven/smart/LintAllMojo.java \
   src/main/java/io/synexia/maven/smart/BuildHookMojo.java \
   src/main/java/io/synexia/maven/smart/CodeAgentMojo.java \
   src/main/java/io/synexia/maven/smart/CodeAgentVerifyMojo.java \
@@ -88,6 +93,7 @@ javac -encoding UTF-8 -Xlint:all -Werror -d target/mcp-fixture \
 jar --create --file target/mcp-fixture.jar -C target/mcp-fixture .
 # Compiler and all test fixtures are complete before executing tests.
 java -cp target/jdk-only io.synexia.maven.smart.SmartBuilderTest
+java -cp target/jdk-only io.synexia.maven.smart.AllSourceLintTest
 java -cp target/jdk-only io.synexia.maven.smart.BuildHookTest
 java -cp target/jdk-only io.synexia.maven.smart.AtomPatternEvidenceTest
 java -cp target/canon-only io.synexia.maven.smart.canon.CanonGateTest
