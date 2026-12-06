@@ -1,0 +1,13 @@
+metric	value	qualifier
+pr	366	HOLD draft
+pre_ledger_head	90a2a4e06e8341c14a74540b81b98f7ba10d0f27	will change with documentation deposit
+source_plane	Java syntax	completeSemanticAnalysis=false
+max_javac_diagnostics	100000	parser flag and cumulative fail-closed bound
+input_identity	SHA256	path and source bytes
+donor_assertions	32	independent Java21
+donor_javac_cap_default	100	witness
+donor_javac_cap_expanded	130	witness
+independent_option_probe	140	isolated JDK21
+local_maven	unavailable	plugin NOT_RUN
+build_skip	NEVER	no goal-skip admission
+pr_merge	HOLD	unmerged
