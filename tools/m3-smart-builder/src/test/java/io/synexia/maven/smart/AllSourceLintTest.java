@@ -5,31 +5,62 @@ package io.synexia.maven.smart;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 
-/** Executable fixture verifying error aggregation across unrelated broken files. */
+/** Fixtures for multi-file, package, wildcard and diagnostic-code grouping contracts. */
 public final class AllSourceLintTest {
     public static void main(String[] args) throws Exception {
         Path project = Files.createTempDirectory("m3-lint-all-");
         try {
-            Path source = Files.createDirectories(project.resolve("src"));
-            Files.writeString(source.resolve("A.java"), "class A { void m( { }");
-            Files.writeString(source.resolve("B.java"), "class B { int x = ; }");
-            Files.writeString(source.resolve("Good.java"), "class Good {}");
-            var result = AllSourceLint.scan(project, source);
-            if (result.scannedFiles() != 3 || result.errors() < 2)
-                throw new AssertionError("Expected diagnostics from both broken Java files");
-            String json = result.json();
-            if (!json.contains("A.java") || !json.contains("B.java")
-                    || !json.contains("\"completeSemanticAnalysis\":false"))
-                throw new AssertionError("Missing stable, honest multi-file diagnostics");
-            if (!json.equals(AllSourceLint.scan(project, source).json()))
-                throw new AssertionError("Non-deterministic diagnostics");
+            Path a = Files.createDirectories(project.resolve("module-a/src/main/java/com/acme"));
+            Path b = Files.createDirectories(project.resolve("module-b/src/test/java/com/acme/internal"));
+            Path c = Files.createDirectories(project.resolve("module-c/src/main/java/org/other"));
+            Files.writeString(a.resolve("A.java"), "package com.acme; class A { int x = ; }");
+            Files.writeString(a.resolve("Good.java"), "package com.acme; class Good {}");
+            Files.writeString(b.resolve("BTest.java"), "package com.acme.internal; class BTest { int y = ; }");
+            Files.writeString(c.resolve("C.java"), "package org.other; class C { int z = ; }");
+            Path excluded = Files.createDirectories(project.resolve("module-c/target/generated"));
+            Files.writeString(excluded.resolve("Skipped.java"), "class Skipped { int nope = ; }");
+            var everyFile = AllSourceLint.scan(project, project);
+            require(everyFile.discoveredFiles() == 4 && everyFile.scannedFiles() == 4 && everyFile.errors() >= 3,
+                    "whole-reactor default must include every Java file outside build outputs");
+            require(everyFile.json().equals(AllSourceLint.scan(project, project).json()), "non-deterministic report");
+            require(everyFile.json().contains("\"diagnosticCodeGroups\""), "missing code grouping");
+            var packages = AllSourceLint.scan(project, project, AllSourceSelection.of("com.acme.*", null, null));
+            require(packages.scannedFiles() == 3 && packages.matchedPaths() == 4,
+                    "package subtree selection must cover both modules, not org.other");
+            require(packages.diagnostics().stream().noneMatch(d -> d.path().contains("module-c")),
+                    "package selection leaked unrelated diagnostics");
+            var patterns = AllSourceLint.scan(project, project,
+                    AllSourceSelection.of(null, "**/src/main/java/**/*.java", "**/Good.java"));
+            require(patterns.scannedFiles() == 2 && patterns.matchedPaths() == 2,
+                    "include/exclude glob selection must support nested paths");
+            require(patterns.diagnostics().stream().noneMatch(d -> d.path().contains("BTest")),
+                    "source glob leaked test-source diagnostics");
+            var combined = AllSourceLint.scan(project, project,
+                    AllSourceSelection.of("com.acme", "**/src/main/java/**/*.java", "**/Good.java"));
+            require(combined.scannedFiles() == 1 && combined.errors() > 0,
+                    "package and file selectors must intersect");
+            require(combined.diagnostics().stream().allMatch(d -> d.path().endsWith("A.java")),
+                    "selector intersection leaked unrelated file");
+            require(AllSourceSelection.of(null, "**/*.java", null).includesPath("Root.java"),
+                    "double-star glob must match root files");
+            require(AllSourceSelection.of("(default)", null, null).includesPackage(""),
+                    "default package selector was rejected");
+            expectInvalid(() -> AllSourceSelection.of("com..acme", null, null));
+            expectInvalid(() -> AllSourceSelection.of(null, "../secrets/*", null));
+            expectInvalid(() -> AllSourceSelection.of(null, "regex:.*", null));
         } finally {
-            try (var paths = Files.walk(project)) {
-                for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) {
-                    Files.deleteIfExists(path);
-                }
+            try (var walk = Files.walk(project)) {
+                for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
             }
         }
+    }
+    private static void require(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+    private static void expectInvalid(Runnable action) {
+        try { action.run(); throw new AssertionError("expected invalid selector"); }
+        catch (IllegalArgumentException expected) { /* rejected before scanning source */ }
     }
 }
