@@ -135,19 +135,19 @@ public final class AllSourceLint {
                 } catch (RuntimeException failure) {
                     throw new IOException("javac parser failed on " + path, failure);
                 }
+                boolean packageIdentityKnown = validPackageName(packageName);
                 String sourceHashAfter = Hashes.sha256(file);
                 if (!sourceHashBefore.equals(sourceHashAfter) || Files.size(file) != sourceBytes) {
                     throw new IOException("source bytes changed during source-wide lint: " + path);
                 }
                 if (!selection.includesPackage(packageName)) {
-                    if (packageName.isEmpty() && selection.restrictsPackages()
-                            && collector.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) {
+                    if (!packageIdentityKnown && selection.restrictsPackages()) {
                         unknownPackages++;
                     }
                     continue;
                 }
                 scanned++;
-                sourceFacts.add(new FileFact(path, packageName, sourceBytes, sourceHashAfter));
+                sourceFacts.add(new FileFact(path, packageName, packageIdentityKnown, sourceBytes, sourceHashAfter));
                 sourceDigest.update(path.getBytes(StandardCharsets.UTF_8));
                 sourceDigest.update((byte) 0);
                 sourceDigest.update(sourceHashAfter.getBytes(StandardCharsets.US_ASCII));
@@ -158,7 +158,7 @@ public final class AllSourceLint {
                             && diagnostic.getKind() != Diagnostic.Kind.MANDATORY_WARNING) continue;
                     if (problems.size() >= MAX_DIAGNOSTICS) throw new IOException("diagnostic limit exceeded");
                     String code = diagnostic.getCode() == null ? "unknown" : diagnostic.getCode();
-                    problems.add(new Problem(path, packageName, diagnostic.getLineNumber(),
+                    problems.add(new Problem(path, packageName, packageIdentityKnown, diagnostic.getLineNumber(),
                             diagnostic.getColumnNumber(), diagnostic.getKind().name(),
                             code, diagnostic.getMessage(Locale.ROOT)));
                 }
@@ -171,17 +171,34 @@ public final class AllSourceLint {
                 List.copyOf(sourceFacts), List.copyOf(problems));
     }
 
-    public record FileFact(String path, String packageName, long bytes, String sha256) {
+    /** True for an absent (default) package or a syntactically valid Java qualified name. */
+    private static boolean validPackageName(String name) {
+        if (name.isEmpty()) return true;
+        for (String segment : name.split("\\.", -1)) {
+            if (segment.isEmpty() || !Character.isJavaIdentifierStart(segment.codePointAt(0))) return false;
+            for (int i = Character.charCount(segment.codePointAt(0)); i < segment.length();) {
+                int cp = segment.codePointAt(i);
+                if (!Character.isJavaIdentifierPart(cp)) return false;
+                i += Character.charCount(cp);
+            }
+        }
+        return true;
+    }
+
+    public record FileFact(String path, String packageName, boolean packageIdentityKnown,
+                           long bytes, String sha256) {
         String json() {
             return "{\"path\":" + TinyJson.quote(path) + ",\"package\":" + TinyJson.quote(packageName)
+                    + ",\"packageIdentityKnown\":" + packageIdentityKnown
                     + ",\"bytes\":" + bytes + ",\"sha256\":" + TinyJson.quote(sha256) + "}";
         }
     }
 
-    public record Problem(String path, String packageName, long line, long column,
-                          String severity, String code, String message) {
+    public record Problem(String path, String packageName, boolean packageIdentityKnown,
+                          long line, long column, String severity, String code, String message) {
         String json() {
             return "{\"path\":" + TinyJson.quote(path) + ",\"package\":" + TinyJson.quote(packageName)
+                    + ",\"packageIdentityKnown\":" + packageIdentityKnown
                     + ",\"line\":" + line + ",\"column\":" + column
                     + ",\"severity\":" + TinyJson.quote(severity)
                     + ",\"code\":" + TinyJson.quote(code)
