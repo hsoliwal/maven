@@ -47,6 +47,7 @@ javac -encoding UTF-8 -Xlint:all -Werror -d target/jdk-only \
   src/main/java/io/synexia/maven/smart/CodeAgentVerifyMain.java \
   src/test/java/io/synexia/maven/smart/SmartBuilderTest.java \
   src/test/java/io/synexia/maven/smart/AllSourceLintTest.java \
+  src/test/java/io/synexia/maven/smart/GlobEquivalenceTest.java \
   src/test/java/io/synexia/maven/smart/BuildHookTest.java \
   src/test/java/io/synexia/maven/smart/AtomPatternEvidenceTest.java \
   src/test/java/io/synexia/maven/smart/CanonicalPreparationEvidenceTestMain.java \
@@ -85,7 +86,8 @@ javac -encoding UTF-8 -Xlint:all -Werror -cp "target/jdk-only${sep}target/canon-
   src/main/java/io/synexia/maven/smart/CodeAgentVerifyMojo.java \
   src/main/java/io/synexia/maven/smart/MachineFingerprintMojo.java \
   src/main/java/io/synexia/maven/smart/CanonMojo.java \
-  src/test/java/io/synexia/maven/smart/SmartBuilderAdapterTest.java
+  src/test/java/io/synexia/maven/smart/SmartBuilderAdapterTest.java \
+  src/test/java/io/synexia/maven/smart/LintAllMojoContractTest.java
 mkdir -p target/mcp-fixture
 javac -encoding UTF-8 -Xlint:all -Werror -d target/mcp-fixture \
   src/test/fixture/module-info.java \
@@ -94,6 +96,7 @@ jar --create --file target/mcp-fixture.jar -C target/mcp-fixture .
 # Compiler and all test fixtures are complete before executing tests.
 java -cp target/jdk-only io.synexia.maven.smart.SmartBuilderTest
 java -cp target/jdk-only io.synexia.maven.smart.AllSourceLintTest
+java -cp target/jdk-only io.synexia.maven.smart.GlobEquivalenceTest
 java -cp target/jdk-only io.synexia.maven.smart.BuildHookTest
 java -cp target/jdk-only io.synexia.maven.smart.AtomPatternEvidenceTest
 java -cp target/canon-only io.synexia.maven.smart.canon.CanonGateTest
@@ -116,6 +119,7 @@ done
 java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED -javaagent:target/syntax-agent.jar \
   -cp target/syntax-only io.synexia.maven.smart.ast.SyntaxTreeAtomicFailureContract
 java -Dm3.smart.testRoot="$(pwd)/target" -Dm3.smart.fixtureJar="$(pwd)/target/mcp-fixture.jar" -cp "target/jdk-only${sep}target/adapter-only" io.synexia.maven.smart.SmartBuilderAdapterTest
+java -cp "target/jdk-only${sep}target/adapter-only" io.synexia.maven.smart.LintAllMojoContractTest
 # Runtime verification uses the separate synthetic MCP subprocess; it is not a trained model.
 java -Dm3.smart.fixtureJar="$(pwd)/target/mcp-fixture.jar" -cp target/jdk-only io.synexia.maven.smart.SmartBuilderTest
 java -Dm3.smart.fixtureJar="$(pwd)/target/mcp-fixture.jar" -cp target/jdk-only io.synexia.maven.smart.BuildHookTest
