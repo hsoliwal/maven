@@ -213,6 +213,11 @@ public final class SmartBuilderTest {
         SafeBuildOutput.write(output, "plan.json", "one");
         SafeBuildOutput.write(output, "plan.json", "two");
         require(Files.readString(output.resolve("plan.json")).equals("two"), "fixed receipt replacement");
+        SafeBuildOutput.write(output, "lint-all.json", "{\"diagnostics\":[]}\n");
+        SafeBuildOutput.write(output, "lint-all-triage.json", "{\"batches\":[]}\n");
+        require(Files.isRegularFile(output.resolve("lint-all.json"))
+                && Files.isRegularFile(output.resolve("lint-all-triage.json")),
+                "whole-source and batch diagnostics use approved fixed filenames");
         expectIOException("output outside checkout", () -> SafeBuildOutput.directory(project, root.resolve("outside")));
         expectIOException("arbitrary output path", () -> SafeBuildOutput.write(output, "../../../bad", "bad"));
         try {
