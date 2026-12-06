@@ -1,0 +1,17 @@
+gate	status	evidence
+SOURCE_GITHUB_IDENTITY	PASS	postimage Git blobs verified against Drive upload and local hashes
+M3SCALE_CANON	PASS	M3Scale.txt SHA-256 5ec31d51207bda02d2f1f9a7fcd940f2ae5e1bfc9f0ef9358139fe62b47f393b
+JAVA21_LINT	PASS	javac --release 21 -Xlint:all -Werror actual fork source
+SOURCE_REGRESSION	PASS	AllSourceLintTest parse errors >100, SHA invalidation, malformed vs unnamed
+GLOB_DIFFERENTIAL	PASS	GlobEquivalenceTest 12000 deterministic old vs new cases
+MOJO_STUB_COMPILE	PASS	exact original Maven API stubs and LintAllMojo
+MOJO_CONTRACT	PASS	relative root, full observations, focused view conservation, fail retention
+SOURCE_DONOR	CITED	Apache-2.0 Synexia ScopedRepairView, PR20550, bounded DP method
+MAVEN_VERIFY	NOT_RUN	real Maven binary unavailable in local container
+MAVEN_PLUGIN_DESCRIPTOR	NOT_RUN	original Maven plugin packaging not executed locally
+GITHUB_ACTIONS_REAL_HOST	QUEUED	exact-head hosted Maven workflow not yet proven
+OPENREWRITE_QUALIFICATION	NOT_RUN	opt-in property recipe not executed in real Maven
+SEMANTIC_COMPILER	NOT_IMPLEMENTED	only javac parse syntax diagnostics
+ORIGINAL_ANALYZER_EXECUTION	NOT_RUN	Maven analyzer adapter retained, original scans not executed
+JNI_ABI	NOT_RUN	no JNI/native or JDK parity test
+PROMOTION	HOLD	draft PR, never auto merge or rebase develop

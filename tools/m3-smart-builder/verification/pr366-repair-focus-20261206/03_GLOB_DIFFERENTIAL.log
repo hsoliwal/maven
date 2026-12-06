@@ -1,0 +1,3 @@
+COMMAND: java -cp target/exact-jdk io.synexia.maven.smart.GlobEquivalenceTest
+M3_GLOB_DIFFERENTIAL_PASS=12000
+M3_GLOB_EQUIVALENCE=PASS

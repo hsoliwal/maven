@@ -1,0 +1,5 @@
+donor	license	use	provenance	proof_limit
+hsoliwal/com.synexia ScopedRepairView PR20550	Apache-2.0	two-row glob matching idea	consulted Drive 20261206 source ZIP; attribution in code Javadoc	12k differential matches original on bounded fixture corpus; not semantic equivalence
+OpenJDK21 javax.tools and com.sun.source	GPL-2.0-with-Classpath-Exception JDK API	compiler and parser APIs	Java21 runtime, no JDK code vendored	only syntax phase
+Maven plugin API and existing Smart Builder	Apache-2.0	existing goal/extension	original Maven repo unchanged default lifecycle	Maven runtime host queued
+M3 original analyzer report adapter	Apache-2.0 plus original provider notices	future reuse, no duplicate parsers	tools/m3-analyzer-report-adapter	original analyzers not executed

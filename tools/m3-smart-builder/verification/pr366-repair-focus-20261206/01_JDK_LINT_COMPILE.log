@@ -1,0 +1,2 @@
+COMMAND: javac --release 21 -Xlint:all -Werror (actual Maven fork source)
+JDK21_LINT_COMPILE=PASS

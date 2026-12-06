@@ -1,0 +1,14 @@
+metric	value	limitation
+pr	366	DRAFT/HOLD
+source_test_java_major	21	source compile, NOT real Maven runtime
+source_test_tinyjson	real Maven fork source	not test helper stub
+glob_comparisons	12000	deterministic corpus
+repair_disposition	SELECTED/OUTSIDE/UNKNOWN	full report retained
+malformed_package	UNKNOWN	javac synthetic <error> identifier
+unnamed_package	known default	distinct from unknown
+relative_root	FIXED	Maven project basedir not CWD
+matching_complexity	O(pattern*path)	2-row DP, bounded input
+max_javac_errors	100000	explicit fail-closed cap, no semantic guarantee
+maven_packaging	NOT_RUN	no Maven binary locally
+github_ci	QUEUED	not proven
+merge	HOLD	not completed
