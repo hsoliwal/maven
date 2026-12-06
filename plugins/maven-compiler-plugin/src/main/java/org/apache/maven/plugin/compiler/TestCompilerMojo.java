@@ -65,13 +65,32 @@ import org.codehaus.plexus.languages.java.jpms.ResolvePathsResult;
         defaultPhase = LifecyclePhase.TEST_COMPILE,
         threadSafe = true,
         requiresDependencyResolution = ResolutionScope.TEST)
-public class TestCompilerMojo extends AbstractCompilerMojo {
+public class TestCompilerMojo extends AbstractCompilerMojo implements LintAllCompiler.Option {
     /**
      * Set this to 'true' to bypass compilation of test sources.
      * Its use is NOT RECOMMENDED, but quite convenient on occasion.
      */
     @Parameter(property = "maven.test.skip")
     private boolean skip;
+
+    /**
+     * Lint-all mode: compile errors do not fail the build, javac continues past errors
+     * ({@code --should-stop=ifError=FLOW}) with raised {@code -Xmaxerrs}/{@code -Xmaxwarns} unless configured,
+     * incremental builds recompile every source, and every diagnostic is written to
+     * {@code ${project.build.directory}/lint-all/javac-diagnostics.tsv}. Also enabled by the user property
+     * {@code maven.lintAll=true}, which {@code mvn --lint-all} sets. The properties {@code maven.lintAll.packages},
+     * {@code maven.lintAll.includes}, {@code maven.lintAll.excludes} and {@code maven.lintAll.codes} select what
+     * is recorded; {@code maven.lintAll.javacLint=all} adds {@code -Xlint:all}.
+     *
+     * @since 4.2.0
+     */
+    @Parameter(property = "maven.compiler.lintAll", defaultValue = "false")
+    private boolean lintAll;
+
+    @Override
+    public boolean isLintAll() {
+        return lintAll;
+    }
 
     /**
      * The source directories containing the test-source to be compiled.
