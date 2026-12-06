@@ -1,9 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
-# Opt-in M3 recipe descriptor; no default lifecycle mutation.
+# Explicit OpenRewrite configuration recipe; it never attaches or runs a Maven goal.
+---
 type: specs.openrewrite.org/v1beta/recipe
 name: io.synexia.maven.smart.EnableWholeSourceDiagnostics
-displayName: Enable M3 whole-source diagnostic collection
+displayName: Configure opt-in M3 whole-source diagnostic selection
 description: >-
-  Select the M3 lint-all goal for an explicit diagnostic pass. This recipe
-  intentionally does not change ordinary Maven lifecycle behavior.
-recipeList: []
+  Add safe default selector properties for the explicitly invoked m3:lint-all
+  goal, preserving current POM values. It does not bind lint-all to the
+  ordinary Maven lifecycle, invoke a model, or mutate application source.
+recipeList:
+  - org.openrewrite.maven.AddProperty:
+      key: m3.smart.lintPackages
+      value: "*"
+      preserveExistingValue: true
+  - org.openrewrite.maven.AddProperty:
+      key: m3.smart.lintIncludes
+      value: "**/*.java"
+      preserveExistingValue: true
+  - org.openrewrite.maven.AddProperty:
+      key: m3.smart.lintFailOnError
+      value: "false"
+      preserveExistingValue: true
