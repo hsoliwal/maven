@@ -534,6 +534,33 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         String goal = execution.getGoal();
         Path build = Paths.get(project.getBuild().getDirectory());
         List<GateReports.Finding> findings = new ArrayList<>();
+        try {
+            readReport(state, session, project, execution, failure, build, findings);
+        } catch (IOException e) {
+            // e.g. a truncated checkstyle-result.xml: one module-level row instead of losing the mojo's failure
+            findings.add(new GateReports.Finding(
+                    GateReports.tool(artifactId, goal),
+                    "report-unreadable",
+                    null,
+                    0,
+                    0,
+                    DiagnosticRecord.ERROR,
+                    e.getMessage()));
+        }
+        return addFindings(state, project, phase(execution), findings);
+    }
+
+    private static void readReport(
+            State state,
+            MavenSession session,
+            MavenProject project,
+            MojoExecution execution,
+            Exception failure,
+            Path build,
+            List<GateReports.Finding> findings)
+            throws IOException {
+        String artifactId = execution.getArtifactId();
+        String goal = execution.getGoal();
         if ("maven-checkstyle-plugin".equals(artifactId)
                 && Set.of("check", "checkstyle").contains(goal)) {
             Path xml = reportFile(session, execution, "outputFile", build.resolve("checkstyle-result.xml"));
@@ -556,7 +583,6 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         } else if ("spotless-maven-plugin".equals(artifactId) && failure != null && !deferred(failure)) {
             findings.addAll(GateReports.spotless(cause(failure).getMessage()));
         }
-        return addFindings(state, project, phase(execution), findings);
     }
 
     /** Adds findings as records, once each; {@return the number of error records added} */

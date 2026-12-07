@@ -22,6 +22,9 @@ package org.apache.maven.lifecycle.internal.allerrors;
 // SPDX-License-Identifier: Apache-2.0
 
 import java.io.IOException;
+import java.io.StringWriter;
+import java.io.UncheckedIOException;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -168,9 +171,12 @@ final class DiagnosticsReport {
             PatternRules rules)
             throws IOException {
         Files.createDirectories(directory);
-        Files.writeString(directory.resolve(TSV), tsv(selectors, records), StandardCharsets.UTF_8);
-        Files.writeString(
-                directory.resolve(JSON), json(summary, selectors, modules, records, rules), StandardCharsets.UTF_8);
+        try (Writer out = Files.newBufferedWriter(directory.resolve(TSV), StandardCharsets.UTF_8)) {
+            writeTsv(out, selectors, records);
+        }
+        try (Writer out = Files.newBufferedWriter(directory.resolve(JSON), StandardCharsets.UTF_8)) {
+            writeJson(out, summary, selectors, modules, records, rules);
+        }
         Files.writeString(directory.resolve(BY_PACKAGE), byPackage(records), StandardCharsets.UTF_8);
         Files.writeString(directory.resolve(BY_KEY), byKey(records), StandardCharsets.UTF_8);
         Files.writeString(directory.resolve(BY_TOOL), byTool(records), StandardCharsets.UTF_8);
@@ -187,10 +193,18 @@ final class DiagnosticsReport {
     }
 
     static String tsv(Map<String, String> selectors, List<DiagnosticRecord> records) {
-        StringBuilder out = new StringBuilder(selectorLine(selectors))
-                .append('\n')
-                .append(HEADER)
-                .append('\n');
+        StringWriter out = new StringWriter();
+        try {
+            writeTsv(out, selectors, records);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return out.toString();
+    }
+
+    /** Streams the TSV report, one record per line. */
+    static void writeTsv(Writer out, Map<String, String> selectors, List<DiagnosticRecord> records) throws IOException {
+        out.append(selectorLine(selectors)).append('\n').append(HEADER).append('\n');
         for (DiagnosticRecord r : records) {
             out.append(String.join(
                             "\t",
@@ -208,7 +222,6 @@ final class DiagnosticsReport {
                             patterns(r)))
                     .append('\n');
         }
-        return out.toString();
     }
 
     /** Counts per package, module, key and severity. */
@@ -336,7 +349,25 @@ final class DiagnosticsReport {
             List<ModuleStatus> modules,
             List<DiagnosticRecord> records,
             PatternRules rules) {
-        StringBuilder out = new StringBuilder(256 + records.size() * 256);
+        StringWriter out = new StringWriter();
+        try {
+            writeJson(out, summary, selectors, modules, records, rules);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return out.toString();
+    }
+
+    /** Streams the JSON report: millions of records exceed what one String (or its UTF-8 bytes) can hold. */
+    static void writeJson(
+            Writer writer,
+            Summary summary,
+            Map<String, String> selectors,
+            List<ModuleStatus> modules,
+            List<DiagnosticRecord> records,
+            PatternRules rules)
+            throws IOException {
+        StringBuilder out = new StringBuilder(4096);
         out.append("{\n  \"schema\": ").append(string(SCHEMA)).append(",\n  \"selectors\": {");
         int s = 0;
         for (Map.Entry<String, String> selector : selectors.entrySet()) {
@@ -396,8 +427,10 @@ final class DiagnosticsReport {
                     .append('}');
         }
         out.append(modules.isEmpty() ? "],\n" : "\n  ],\n").append("  \"diagnostics\": [");
+        writer.append(out);
         for (int i = 0; i < records.size(); i++) {
             DiagnosticRecord r = records.get(i);
+            out.setLength(0);
             out.append(i == 0 ? "\n    " : ",\n    ")
                     .append("{\"module\": ")
                     .append(string(r.module()))
@@ -424,8 +457,9 @@ final class DiagnosticsReport {
                     .append(", \"patterns\": [")
                     .append(r.patterns().stream().map(DiagnosticsReport::string).collect(Collectors.joining(", ")))
                     .append("]}");
+            writer.append(out);
         }
-        return out.append(records.isEmpty() ? "]\n}\n" : "\n  ]\n}\n").toString();
+        writer.write(records.isEmpty() ? "]\n}\n" : "\n  ]\n}\n");
     }
 
     private static String patterns(DiagnosticRecord r) {

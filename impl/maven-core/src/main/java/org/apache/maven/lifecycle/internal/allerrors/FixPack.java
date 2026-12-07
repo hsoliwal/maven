@@ -22,6 +22,7 @@ package org.apache.maven.lifecycle.internal.allerrors;
 // SPDX-License-Identifier: Apache-2.0
 
 import java.io.IOException;
+import java.io.Writer;
 import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -318,19 +319,35 @@ final class FixPack {
             }
         }
         long roots = selected.stream().filter(e -> !e.record().cascade()).count();
-        StringBuilder jsonl = new StringBuilder()
+        StringBuilder index = new StringBuilder();
+        // streamed: a census-size fix-pack exceeds what one String (or its UTF-8 bytes) can hold
+        try (Writer jsonl = Files.newBufferedWriter(directory.resolve(JSONL), StandardCharsets.UTF_8)) {
+            jsonl.append(header(chunks.size(), files, roots, selected.size() - roots, settings));
+            for (int c = 0; c < chunks.size(); c++) {
+                writeChunk(chunkDirectory, jsonl, index, c, chunks);
+            }
+        }
+        Files.writeString(
+                directory.resolve(MARKDOWN),
+                indexMarkdown(chunks.size(), files, roots, selected.size() - roots, chunkBytes, index, items),
+                StandardCharsets.UTF_8);
+        return new Summary(chunks.size(), files, (int) roots, (int) (selected.size() - roots), directory);
+    }
+
+    private static String header(int chunks, int files, long roots, long cascades, Settings settings) {
+        return new StringBuilder()
                 .append("{\"type\": \"fixpack\", \"schema\": ")
                 .append(DiagnosticsReport.string(SCHEMA))
                 .append(", \"chunks\": ")
-                .append(chunks.size())
+                .append(chunks)
                 .append(", \"files\": ")
                 .append(files)
                 .append(", \"roots\": ")
                 .append(roots)
                 .append(", \"cascades\": ")
-                .append(selected.size() - roots)
+                .append(cascades)
                 .append(", \"chunkBytes\": ")
-                .append(chunkBytes)
+                .append(settings.chunkBytes())
                 .append(", \"context\": ")
                 .append(settings.context())
                 .append(", \"severities\": [")
@@ -338,66 +355,64 @@ final class FixPack {
                         .sorted()
                         .map(DiagnosticsReport::string)
                         .collect(Collectors.joining(", ")))
+                .append("]}\n")
+                .toString();
+    }
+
+    /** Writes chunk {@code c}: its JSONL and markdown files, its lines in FIXPACK.jsonl and its index row. */
+    private static void writeChunk(
+            Path chunkDirectory, Writer jsonl, StringBuilder index, int c, List<List<Group>> chunks)
+            throws IOException {
+        List<Group> chunk = chunks.get(c);
+        String body = chunk.stream().map(g -> g.line() + '\n').collect(Collectors.joining());
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        String name = String.format("FIXPACK-%04d", c + 1);
+        Files.write(chunkDirectory.resolve(name + ".jsonl"), bytes);
+        String sha256 = sha256(bytes);
+        Set<String> touched = new LinkedHashSet<>();
+        chunk.forEach(g -> touched.add(g.file()));
+        long chunkRoots = chunk.stream()
+                .flatMap(g -> g.items().stream())
+                .filter(Item::root)
+                .count();
+        long chunkRecords = chunk.stream().mapToLong(g -> g.items().size()).sum();
+        StringBuilder line = new StringBuilder(256)
+                .append("{\"type\": \"chunk\", \"chunk\": ")
+                .append(c + 1)
+                .append(", \"name\": ")
+                .append(DiagnosticsReport.string(name))
+                .append(", \"bytes\": ")
+                .append(bytes.length)
+                .append(", \"sha256\": ")
+                .append(DiagnosticsReport.string(sha256))
+                .append(", \"roots\": ")
+                .append(chunkRoots)
+                .append(", \"cascades\": ")
+                .append(chunkRecords - chunkRoots)
+                .append(", \"files\": [")
+                .append(touched.stream().map(DiagnosticsReport::string).collect(Collectors.joining(", ")))
                 .append("]}\n");
-        StringBuilder index = new StringBuilder();
-        for (int c = 0; c < chunks.size(); c++) {
-            List<Group> chunk = chunks.get(c);
-            String body = chunk.stream().map(g -> g.line() + '\n').collect(Collectors.joining());
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-            String name = String.format("FIXPACK-%04d", c + 1);
-            Files.write(chunkDirectory.resolve(name + ".jsonl"), bytes);
-            String sha256 = sha256(bytes);
-            Set<String> touched = new LinkedHashSet<>();
-            chunk.forEach(g -> touched.add(g.file()));
-            long chunkRoots = chunk.stream()
-                    .flatMap(g -> g.items().stream())
-                    .filter(Item::root)
-                    .count();
-            long chunkRecords = chunk.stream().mapToLong(g -> g.items().size()).sum();
-            jsonl.append("{\"type\": \"chunk\", \"chunk\": ")
-                    .append(c + 1)
-                    .append(", \"name\": ")
-                    .append(DiagnosticsReport.string(name))
-                    .append(", \"bytes\": ")
-                    .append(bytes.length)
-                    .append(", \"sha256\": ")
-                    .append(DiagnosticsReport.string(sha256))
-                    .append(", \"roots\": ")
-                    .append(chunkRoots)
-                    .append(", \"cascades\": ")
-                    .append(chunkRecords - chunkRoots)
-                    .append(", \"files\": [")
-                    .append(touched.stream().map(DiagnosticsReport::string).collect(Collectors.joining(", ")))
-                    .append("]}\n")
-                    .append(body);
-            Files.writeString(
-                    chunkDirectory.resolve(name + ".md"),
-                    chunkMarkdown(c + 1, chunks.size(), chunk, sha256),
-                    StandardCharsets.UTF_8);
-            index.append("| ")
-                    .append(c + 1)
-                    .append(" | ")
-                    .append(touched.size())
-                    .append(" | ")
-                    .append(chunkRoots)
-                    .append(" | ")
-                    .append(chunkRecords - chunkRoots)
-                    .append(" | ")
-                    .append(bytes.length)
-                    .append(" | `")
-                    .append(sha256)
-                    .append("` | ")
-                    .append(touched.stream().limit(3).map(f -> '`' + f + '`').collect(Collectors.joining(", ")))
-                    .append(touched.size() > 3 ? ", ..." : "")
-                    .append(" |\n");
-        }
-        Files.createDirectories(directory);
-        Files.writeString(directory.resolve(JSONL), jsonl.toString(), StandardCharsets.UTF_8);
+        jsonl.append(line).append(body);
         Files.writeString(
-                directory.resolve(MARKDOWN),
-                indexMarkdown(chunks.size(), files, roots, selected.size() - roots, chunkBytes, index, items),
+                chunkDirectory.resolve(name + ".md"),
+                chunkMarkdown(c + 1, chunks.size(), chunk, sha256),
                 StandardCharsets.UTF_8);
-        return new Summary(chunks.size(), files, (int) roots, (int) (selected.size() - roots), directory);
+        index.append("| ")
+                .append(c + 1)
+                .append(" | ")
+                .append(touched.size())
+                .append(" | ")
+                .append(chunkRoots)
+                .append(" | ")
+                .append(chunkRecords - chunkRoots)
+                .append(" | ")
+                .append(bytes.length)
+                .append(" | `")
+                .append(sha256)
+                .append("` | ")
+                .append(touched.stream().limit(3).map(f -> '`' + f + '`').collect(Collectors.joining(", ")))
+                .append(touched.size() > 3 ? ", ..." : "")
+                .append(" |\n");
     }
 
     private static String indexMarkdown(
