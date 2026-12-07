@@ -46,11 +46,15 @@ jobs:
             "$RUNNER_TEMP/m3-report-conservation/replayed.java"
           cmp -s "$root/resources/org/apache/maven/recipes/lintall/expected.java.txt" \
             "$RUNNER_TEMP/m3-report-conservation/replayed.java"
+          python3 "$root/scripts/lint_all_report_path_source_sealed_20261207.py" \
+            "$RUNNER_TEMP/m3-report-conservation/replayed.java" \
+            "$RUNNER_TEMP/m3-report-conservation/replayed-relative-path.java"
           cmp -s "impl/maven-cli/src/main/java/org/apache/maven/cling/invoker/mvn/LintAllReport.java" \
-            "$RUNNER_TEMP/m3-report-conservation/replayed.java"
+            "$RUNNER_TEMP/m3-report-conservation/replayed-relative-path.java"
           sha256sum "$root/resources/org/apache/maven/recipes/lintall/original.java.txt" \
             "$root/resources/org/apache/maven/recipes/lintall/expected.java.txt" \
             "$RUNNER_TEMP/m3-report-conservation/replayed.java" \
+            "$RUNNER_TEMP/m3-report-conservation/replayed-relative-path.java" \
             | tee "$RUNNER_TEMP/m3-report-conservation/SOURCE_SHA256.txt"
           echo "SOURCE_PREIMAGE_EXACT_POSTIMAGE_MATCH=PASS"
       - name: Execute the actual OpenRewrite Maven recipe test on exact source
@@ -76,4 +80,5 @@ jobs:
           path: |
             ${{ runner.temp }}/m3-report-conservation/*.log
             ${{ runner.temp }}/m3-report-conservation/*.txt
+            ${{ runner.temp }}/m3-report-conservation/replayed-relative-path.java
             ${{ runner.temp }}/m3-report-conservation/replayed.java

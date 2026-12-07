@@ -120,9 +120,8 @@ public final class LintAllReport {
                 : request.getTopDirectory() != null ? request.getTopDirectory() : Paths.get("");
         List<String> filters = LintAll.activeFilters(request.getUserProperties(), request.getSystemProperties());
         Report report = analyse(inputs, root, filters);
-        Path directory = top != null && top.getBuild() != null && top.getBuild().getDirectory() != null
-                ? Paths.get(top.getBuild().getDirectory()).resolve(DIRECTORY)
-                : null;
+        Path buildDirectory = buildDirectory(top);
+        Path directory = buildDirectory != null ? buildDirectory.resolve(DIRECTORY) : null;
         if (directory != null) {
             try {
                 Files.createDirectories(directory);
@@ -159,14 +158,26 @@ public final class LintAllReport {
                     upstream.add(id(p));
                 }
             }
-            String directory = project.getBuild() != null ? project.getBuild().getDirectory() : null;
             inputs.add(new ModuleInput(
                     id(project),
-                    directory != null ? Paths.get(directory) : null,
+                    buildDirectory(project),
                     upstream,
                     build(result.getBuildSummary(project))));
         }
         return inputs;
+    }
+
+    /** Resolve relative build directories against the owning Maven project, never the process directory. */
+    private static Path buildDirectory(MavenProject project) {
+        if (project == null || project.getBuild() == null || project.getBuild().getDirectory() == null) {
+            return null;
+        }
+        Path directory = Paths.get(project.getBuild().getDirectory());
+        if (directory.isAbsolute()) {
+            return directory;
+        }
+        Path base = project.getBaseDirectory();
+        return base != null ? base.resolve(directory) : null;
     }
 
     private static String id(MavenProject project) {
