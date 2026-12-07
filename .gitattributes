@@ -14,3 +14,9 @@ tools/m3-polyglot-maven-plugin/src/test/resources/m3-cdt-compiler-facts-v1.fixtu
 tools/m3-polyglot-maven-plugin/src/test/resources/m3-eclipse-build-handoff-v1.fixture text eol=lf
 tools/m3-polyglot-maven-plugin/src/test/resources/m3-jdt-compiler-facts-v1.fixture text eol=lf
 tools/m3-polyglot-maven-plugin/src/test/resources/m3-tycho-final-p2-facts-v1.fixture text eol=lf
+
+# Preserve exact CRLF bytes of original JAR integration-test fixtures.
+plugins/maven-jar-plugin/src/it/MJAR-183/src/main/java/A.java -text diff=java
+plugins/maven-jar-plugin/src/it/MJAR-198/src/main/java/A.java -text diff=java
+plugins/maven-jar-plugin/src/it/MJAR-199-change-classifier/src/test/java/A.java -text diff=java
+plugins/maven-jar-plugin/src/it/MJAR-199/src/test/java/A.java -text diff=java

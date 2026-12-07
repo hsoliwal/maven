@@ -6,6 +6,7 @@ name: M3 lint-all exact-head Maven host acceptance
   pull_request:
     paths:
       - '.github/workflows/m3-lint-all-real-host-20261206.yml'
+      - '.gitattributes'
       - 'tools/m3-smart-builder/**'
   workflow_dispatch:
 
