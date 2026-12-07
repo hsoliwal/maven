@@ -47,6 +47,7 @@ public final class NormalizeCli {
         if (original.equals(normalized) || original.equals(digestFile) || normalized.equals(digestFile)) {
             throw new IOException("original and generated report paths must be distinct");
         }
+        rejectSymlinkedAncestors(root, original.getParent(), "symlinked input ancestor refused");
         byte[] xml = Files.readAllBytes(original);
         AnalyzerXmlNormalizer.Result report = AnalyzerXmlNormalizer.normalize(format, status, root, xml);
         validateOutput(root, normalized);
@@ -69,9 +70,14 @@ public final class NormalizeCli {
                 || Files.isSymbolicLink(output) || Files.isDirectory(output, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("output parent must already exist and must not be a symlink");
         }
+        rejectSymlinkedAncestors(root, parent, "symlinked output ancestor refused");
+    }
+
+    /** Refuse directory aliases between the approved root and the file's parent. */
+    private static void rejectSymlinkedAncestors(Path root, Path parent, String reason) throws IOException {
         for (Path at = parent; at != null && at.startsWith(root); at = at.getParent()) {
             if (Files.isSymbolicLink(at)) {
-                throw new IOException("symlinked output ancestor refused");
+                throw new IOException(reason);
             }
         }
     }
