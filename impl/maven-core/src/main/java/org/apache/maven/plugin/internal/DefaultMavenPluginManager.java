@@ -79,6 +79,7 @@ import org.apache.maven.internal.impl.InternalMavenSession;
 import org.apache.maven.internal.impl.MessageBuilderBindingStyler;
 import org.apache.maven.internal.impl.SisuDiBridgeModule;
 import org.apache.maven.internal.xml.XmlPlexusConfiguration;
+import org.apache.maven.lifecycle.internal.allerrors.AllErrorsCollector;
 import org.apache.maven.logging.ProjectBuildLogAppender;
 import org.apache.maven.logging.impl.DefaultLogger;
 import org.apache.maven.model.Plugin;
@@ -635,7 +636,10 @@ public class DefaultMavenPluginManager implements MavenPluginManager {
             injector.bindInstance(Session.class, sessionV4);
             injector.bindInstance(Project.class, project);
             injector.bindInstance(org.apache.maven.api.MojoExecution.class, execution);
-            injector.bindInstance(org.apache.maven.api.plugin.Log.class, log);
+            // all-errors mode: a compiler mojo's log is also read for diagnostics (unchanged otherwise)
+            injector.bindInstance(
+                    org.apache.maven.api.plugin.Log.class,
+                    AllErrorsCollector.v4Log(session, session.getCurrentProject(), mojoExecution, log));
             injector.bindInstance(org.apache.maven.api.logging.Logger.class, log);
 
             Map<Class<? extends Service>, Supplier<? extends Service>> services = sessionV4.getAllServices();

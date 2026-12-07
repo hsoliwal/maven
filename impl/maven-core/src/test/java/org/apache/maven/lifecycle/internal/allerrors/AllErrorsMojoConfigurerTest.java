@@ -59,7 +59,9 @@ class AllErrorsMojoConfigurerTest {
     @Test
     void defersFailureAndLiftsJavacLimits() {
         XmlNode out = AllErrorsMojoConfigurer.rewrite(
-                finalized(), new AllErrorsMojoConfigurer.Options(true, false, "FLOW"), COMPILER_PARAMETERS::contains);
+                finalized(),
+                new AllErrorsMojoConfigurer.Options(true, false, "FLOW", false),
+                COMPILER_PARAMETERS::contains);
 
         assertEquals("false", out.child("failOnError").value());
         assertEquals(
@@ -75,7 +77,7 @@ class AllErrorsMojoConfigurerTest {
                 "compilerArgs", List.of(XmlNode.newInstance("arg", "-Xmaxerrs"), XmlNode.newInstance("arg", "10")));
         XmlNode out = AllErrorsMojoConfigurer.rewrite(
                 finalized(existing),
-                new AllErrorsMojoConfigurer.Options(true, true, null),
+                new AllErrorsMojoConfigurer.Options(true, true, null, true),
                 COMPILER_PARAMETERS::contains);
 
         List<String> args = args(out);
@@ -92,9 +94,48 @@ class AllErrorsMojoConfigurerTest {
     }
 
     @Test
+    void doclintStaysOutOfTheCompilationUnlessInline() {
+        XmlNode pass = AllErrorsMojoConfigurer.rewrite(
+                finalized(),
+                new AllErrorsMojoConfigurer.Options(true, true, "FLOW", false),
+                COMPILER_PARAMETERS::contains);
+        assertTrue(args(pass).contains("-Xlint:all"));
+        assertFalse(args(pass).contains("-Xdoclint:all"), "a DocLint error would suppress every class file");
+    }
+
+    @Test
+    void rewritingTwiceAddsTheArgumentsOnce() {
+        AllErrorsMojoConfigurer.Options options = new AllErrorsMojoConfigurer.Options(true, true, "FLOW", false);
+        XmlNode once = AllErrorsMojoConfigurer.rewrite(finalized(), options, COMPILER_PARAMETERS::contains);
+        XmlNode twice = AllErrorsMojoConfigurer.rewrite(once, options, COMPILER_PARAMETERS::contains);
+        assertEquals(args(once), args(twice));
+    }
+
+    @Test
+    void lintAllWidensConfiguredLintersOnlyByDeclaredParameters() {
+        XmlNode pmd = XmlNode.newInstance(
+                "configuration",
+                List.of(XmlNode.newInstance("minimumPriority", "2"), XmlNode.newInstance("skip", "false")));
+        XmlNode out = AllErrorsMojoConfigurer.set(
+                pmd,
+                AllErrorsMojoConfigurer.LINTER_PARAMETERS.get("maven-pmd-plugin:pmd"),
+                Set.of("minimumPriority", "skip")::contains);
+        assertEquals("5", out.child("minimumPriority").value());
+        assertNull(out.child("includeTests"), "not declared: not written");
+        assertEquals("false", out.child("skip").value(), "skip is respected");
+        XmlNode checkstyle = AllErrorsMojoConfigurer.set(
+                XmlNode.newInstance("configuration"),
+                AllErrorsMojoConfigurer.LINTER_PARAMETERS.get("maven-checkstyle-plugin:check"),
+                name -> true);
+        assertEquals("true", checkstyle.child("includeTestSourceDirectory").value());
+    }
+
+    @Test
     void otherCompilersGetNoJavacOptions() {
         XmlNode eclipse = AllErrorsMojoConfigurer.rewrite(
-                finalized(), new AllErrorsMojoConfigurer.Options(false, true, "FLOW"), COMPILER_PARAMETERS::contains);
+                finalized(),
+                new AllErrorsMojoConfigurer.Options(false, true, "FLOW", false),
+                COMPILER_PARAMETERS::contains);
         assertNull(eclipse.child("compilerArgs"));
         assertEquals("false", eclipse.child("failOnError").value(), "failure is still deferred");
     }
@@ -103,7 +144,7 @@ class AllErrorsMojoConfigurerTest {
     void onlyDeclaredParametersAreWritten() {
         XmlNode out = AllErrorsMojoConfigurer.rewrite(
                 XmlNode.newInstance("configuration"),
-                new AllErrorsMojoConfigurer.Options(true, true, "FLOW"),
+                new AllErrorsMojoConfigurer.Options(true, true, "FLOW", false),
                 name -> false);
         assertTrue(out.children().isEmpty());
     }
@@ -133,6 +174,7 @@ class AllErrorsMojoConfigurerTest {
         DefaultMavenExecutionRequest request = new DefaultMavenExecutionRequest();
         MavenSession off = new MavenSession(null, null, request, new DefaultMavenExecutionResult());
         assertFalse(AllErrorsMode.isEnabled(off));
+        assertEquals("off", AllErrorsMode.doclint(off), "without lint-all DocLint is off");
 
         Properties user = new Properties();
         user.setProperty(AllErrorsMode.LINT, "true");
@@ -147,5 +189,11 @@ class AllErrorsMojoConfigurerTest {
         assertEquals(List.of("a.b.**", "c.*"), AllErrorsMode.list(on, AllErrorsMode.PACKAGES));
         assertEquals(2, AllErrorsMode.number(on, AllErrorsMode.PATTERN_CONTEXT, 2), "not a number: fallback");
         assertFalse(AllErrorsMode.isEnabled(null));
+        assertEquals("pass", AllErrorsMode.doclint(on));
+        assertFalse(AllErrorsMode.isFixPack(on));
+        user.setProperty(AllErrorsMode.FIX_PACK, "");
+        user.setProperty(AllErrorsMode.DOCLINT, "inline");
+        assertTrue(AllErrorsMode.isFixPack(on));
+        assertEquals("inline", AllErrorsMode.doclint(on));
     }
 }

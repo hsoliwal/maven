@@ -86,4 +86,39 @@ class CompilerMessageParserTest {
         assertTrue(CompilerMessageParser.parse("   ", DiagnosticRecord.ERROR).isEmpty());
         assertTrue(CompilerMessageParser.parse(null, DiagnosticRecord.ERROR).isEmpty());
     }
+
+    @Test
+    void maven4CompilerFormatWithStylesIsRead() {
+        CompilerMessageParser.Parsed p = CompilerMessageParser.parse(
+                        "cannot find symbol\n  symbol:   class Missing\n  location: class com.acme.B\n"
+                                + "    at m3\\src\\main\\java\\com\\acme\\B.java\u001B[1;31m[3,5]\u001B[m",
+                        DiagnosticRecord.ERROR)
+                .orElseThrow();
+        assertEquals("m3/src/main/java/com/acme/B.java", p.file());
+        assertEquals(3, p.line());
+        assertEquals(5, p.column());
+        assertEquals(DiagnosticRecord.ERROR, p.severity());
+        assertEquals("cannot find symbol\n  symbol:   class Missing\n  location: class com.acme.B", p.message());
+
+        CompilerMessageParser.Parsed w = CompilerMessageParser.parse(
+                        "[rawtypes] found raw type: java.util.List\n    at a/A.java[7]", DiagnosticRecord.WARNING)
+                .orElseThrow();
+        assertEquals("a/A.java", w.file());
+        assertEquals(7, w.line());
+        assertEquals(0, w.column());
+    }
+
+    @Test
+    void doclintKeysComeFromTheJdkDoclintTemplates() {
+        assertEquals(
+                "dc.tag.not.closed",
+                JavacKeyResolver.doclint()
+                        .resolve(DiagnosticRecord.ERROR, "element not closed: b")
+                        .orElse(null));
+        assertEquals(
+                "dc.ref.not.found",
+                JavacKeyResolver.doclint()
+                        .resolve(DiagnosticRecord.ERROR, "reference not found")
+                        .orElse(null));
+    }
 }

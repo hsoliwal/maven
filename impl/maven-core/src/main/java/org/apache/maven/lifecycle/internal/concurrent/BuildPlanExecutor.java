@@ -79,6 +79,10 @@ import org.apache.maven.lifecycle.internal.ReactorBuildStatus;
 import org.apache.maven.lifecycle.internal.ReactorContext;
 import org.apache.maven.lifecycle.internal.Task;
 import org.apache.maven.lifecycle.internal.TaskSegment;
+import org.apache.maven.lifecycle.internal.allerrors.AllErrorsCollector;
+import org.apache.maven.lifecycle.internal.allerrors.AllErrorsDeferredException;
+import org.apache.maven.lifecycle.internal.allerrors.AllErrorsMode;
+import org.apache.maven.lifecycle.internal.allerrors.AllErrorsMojoConfigurer;
 import org.apache.maven.model.InputLocation;
 import org.apache.maven.model.Plugin;
 import org.apache.maven.model.PluginExecution;
@@ -320,6 +324,7 @@ public class BuildPlanExecutor {
             executions.forEach(mojoExecution -> {
                 mojoExecutionConfigurator(mojoExecution).configure(project, mojoExecution, true);
                 finalizeMojoConfiguration(mojoExecution);
+                AllErrorsMojoConfigurer.configure(session, project, mojoExecution);
             });
             mojoExecutor.execute(session, executions);
         }
@@ -720,6 +725,18 @@ public class BuildPlanExecutor {
                             .map(setup -> setup.status.get() == EXECUTED)
                             .orElse(false);
 
+                    // all-errors mode: failures deferred during the project's steps fail it now
+                    if (projectStarted) {
+                        try {
+                            AllErrorsCollector.realizeAtEnd(session, step.project);
+                        } catch (AllErrorsDeferredException e) {
+                            if (failures == null) {
+                                failures = new ArrayList<>();
+                            }
+                            failures.add(e);
+                        }
+                    }
+
                     if (failures != null) {
                         // Handle the stored exception
                         Throwable failure;
@@ -756,6 +773,8 @@ public class BuildPlanExecutor {
                             executions.forEach(mojoExecution -> {
                                 mojoExecutionConfigurator(mojoExecution).configure(step.project, mojoExecution, true);
                                 finalizeMojoConfiguration(mojoExecution);
+                                // all-errors mode only: compiler keeps going, lint-all widens linters (no-op else)
+                                AllErrorsMojoConfigurer.configure(session, step.project, mojoExecution);
                             });
                             mojoExecutor.execute(session, executions);
                         } finally {
@@ -1324,6 +1343,9 @@ public class BuildPlanExecutor {
                 // fail fast on RuntimeExceptions, Errors and "other" Throwables
                 // assume these are system errors and further build is meaningless
                 buildContext.getReactorBuildStatus().halt();
+            } else if (AllErrorsMode.isEnabled(session)) {
+                // all-errors mode: the failure is recorded; dependent projects still build against whatever
+                // output this project produced, and their errors are classified CASCADE in the report
             } else if (MavenExecutionRequest.REACTOR_FAIL_NEVER.equals(session.getReactorFailureBehavior())) {
                 // continue the build
             } else if (MavenExecutionRequest.REACTOR_FAIL_AT_END.equals(session.getReactorFailureBehavior())) {

@@ -49,6 +49,7 @@ import org.apache.maven.execution.MavenSession;
 import org.apache.maven.internal.MultilineMessageHelper;
 import org.apache.maven.lifecycle.LifecycleExecutionException;
 import org.apache.maven.lifecycle.MissingProjectException;
+import org.apache.maven.lifecycle.internal.allerrors.AllErrorsCollector;
 import org.apache.maven.lifecycle.internal.filter.FilterPredicate;
 import org.apache.maven.lifecycle.internal.filter.MojoExecutionFilter;
 import org.apache.maven.plugin.BuildPluginManager;
@@ -397,6 +398,10 @@ public class MojoExecutor {
         } catch (LifecycleExecutionException e) {
             eventCatapult.fire(ExecutionEvent.Type.MojoFailed, session, mojoExecution, e);
 
+            if (AllErrorsCollector.deferFailure(session, mojoExecution, e)) {
+                // all-errors mode: the failure is recorded; the module continues and fails at its end
+                return;
+            }
             throw e;
         }
     }

@@ -30,7 +30,9 @@ import java.util.regex.Pattern;
  * {@code file:[line,column] message}, {@code file:[line] message}, {@code file: message} or the bare message. With
  * {@code -XDrawDiagnostics} the message starts with javac's key, e.g.
  * {@code compiler.err.cant.resolve.location: kindname.class, Missing, , , (...)}; the key becomes the code and the
- * rest the message. Text that has neither a source position nor a javac key is not a diagnostic.
+ * rest the message. The Maven-4-API compiler plugin logs {@code message} followed by a line
+ * {@code at path[line,column]} (path relative to the root directory, possibly with ANSI styles); that form is read
+ * too. Text that has neither a source position nor a javac key is not a diagnostic.
  */
 final class CompilerMessageParser {
     private static final Pattern POSITIONED = Pattern.compile("^(.+?):\\[(\\d+)(?:,(\\d+))?] (.*)$", Pattern.DOTALL);
@@ -38,6 +40,9 @@ final class CompilerMessageParser {
     private static final Pattern RAW =
             Pattern.compile("^(compiler\\.(err|warn|note|misc)\\.[A-Za-z0-9_.\\-]+)(?::\\s?(.*))?$", Pattern.DOTALL);
     private static final Pattern WINDOWS_URI_PATH = Pattern.compile("^/[A-Za-z]:/.*");
+    private static final Pattern ANSI = Pattern.compile("\\x1B\\[[0-9;]*m");
+    private static final Pattern V4 =
+            Pattern.compile("^(.*?)\\R[ \\t]+at (.+?)(?:\\[(\\d*)(?:,(\\d+))?])?\\s*$", Pattern.DOTALL);
 
     /**
      * One parsed compiler message.
@@ -64,13 +69,19 @@ final class CompilerMessageParser {
         if (text == null || text.isBlank()) {
             return Optional.empty();
         }
-        String body = text.strip();
+        String body = ANSI.matcher(text).replaceAll("").strip();
         String file = null;
         int line = 0;
         int column = 0;
+        Matcher v4 = V4.matcher(body);
         Matcher positioned = POSITIONED.matcher(body);
         Matcher fileOnly = FILE_ONLY.matcher(body);
-        if (positioned.matches()) {
+        if (v4.matches()) {
+            file = v4.group(2).strip();
+            line = v4.group(3) != null && !v4.group(3).isEmpty() ? Integer.parseInt(v4.group(3)) : 0;
+            column = v4.group(4) != null ? Integer.parseInt(v4.group(4)) : 0;
+            body = v4.group(1).strip();
+        } else if (positioned.matches()) {
             file = positioned.group(1);
             line = Integer.parseInt(positioned.group(2));
             column = positioned.group(3) != null ? Integer.parseInt(positioned.group(3)) : 0;

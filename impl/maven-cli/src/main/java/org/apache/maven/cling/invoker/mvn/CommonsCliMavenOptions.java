@@ -153,6 +153,15 @@ public class CommonsCliMavenOptions extends CommonsCliOptions implements MavenOp
     }
 
     @Override
+    public Optional<String> fixPack() {
+        if (!commandLine.hasOption(CLIManager.FIX_PACK)) {
+            return Optional.empty();
+        }
+        String directory = commandLine.getOptionValue(CLIManager.FIX_PACK);
+        return Optional.of(directory != null ? directory : "");
+    }
+
+    @Override
     public Optional<Boolean> resume() {
         if (commandLine.hasOption(CLIManager.RESUME)) {
             return Optional.of(Boolean.TRUE);
@@ -298,6 +307,7 @@ public class CommonsCliMavenOptions extends CommonsCliOptions implements MavenOp
         public static final String LIST_ALIASES = "list-aliases";
         public static final String ALL_ERRORS = "all-errors";
         public static final String LINT_ALL = "lint-all";
+        public static final String FIX_PACK = "fix-pack";
 
         @Override
         protected void prepareOptions(org.apache.commons.cli.Options options) {
@@ -456,8 +466,26 @@ public class CommonsCliMavenOptions extends CommonsCliOptions implements MavenOp
                     .get());
             options.addOption(Option.builder()
                     .longOpt(LINT_ALL)
-                    .desc("Like --all-errors, and enable every javac lint (-Xlint:all -Xdoclint:all)")
+                    .desc(
+                            "Like --all-errors, and lint every source: javac -Xlint:all, a DocLint pass (-Xdoclint:all), the configured linters over test sources and every priority")
                     .get());
+            options.addOption(Option.builder()
+                    .longOpt(FIX_PACK)
+                    .hasArg()
+                    .optionalArg(true)
+                    .argName("dir")
+                    .desc(
+                            "Like --all-errors, and write an LLM fix-pack (FIXPACK.jsonl/.md, size-bounded chunks, root errors first) to --fix-pack=<dir> (default target/all-errors/fixpack)")
+                    .get());
+        }
+
+        @Override
+        public CommandLine parse(String[] args) throws ParseException {
+            // a bare --fix-pack has no value: the next argument (e.g. a goal) is not taken as its directory
+            String bare = "--" + FIX_PACK;
+            return super.parse(Arrays.stream(args)
+                    .map(arg -> bare.equals(arg) ? bare + '=' : arg)
+                    .toArray(String[]::new));
         }
     }
 }

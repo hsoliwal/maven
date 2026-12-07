@@ -435,18 +435,20 @@ public class MavenInvoker extends LookupInvoker<MavenContext> {
     }
 
     /**
-     * {@code --all-errors} and {@code --lint-all}: user properties read by Maven core, and fail-at-end unless
-     * fail-never was requested.
+     * {@code --all-errors}, {@code --lint-all} and {@code --fix-pack[=dir]}: user properties read by Maven core, and
+     * fail-at-end unless fail-never was requested.
      */
     protected void populateAllErrors(MavenContext context, MavenExecutionRequest request) {
         boolean lint = context.options().lintAll().orElse(false);
-        if (!lint && !context.options().allErrors().orElse(false)) {
+        Optional<String> fixPack = context.options().fixPack();
+        if (!lint && fixPack.isEmpty() && !context.options().allErrors().orElse(false)) {
             return;
         }
         request.getUserProperties().setProperty(AllErrorsMode.ENABLED, "true");
         if (lint) {
             request.getUserProperties().setProperty(AllErrorsMode.LINT, "true");
         }
+        fixPack.ifPresent(directory -> request.getUserProperties().setProperty(AllErrorsMode.FIX_PACK, directory));
         if (!MavenExecutionRequest.REACTOR_FAIL_NEVER.equals(request.getReactorFailureBehavior())) {
             request.setReactorFailureBehavior(MavenExecutionRequest.REACTOR_FAIL_AT_END);
         }

@@ -43,6 +43,7 @@ import java.util.stream.Collectors;
  *   <li>{@code DIAGNOSTICS.json}: selectors, summary, modules, diagnostics;</li>
  *   <li>{@code BY_PACKAGE.tsv}: counts per package, module, key and severity;</li>
  *   <li>{@code BY_KEY.tsv}: counts per key and severity, with the number of packages and modules;</li>
+ *   <li>{@code BY_TOOL.tsv}: counts per tool and severity, with the number of modules, files and keys;</li>
  *   <li>{@code BY_PATTERN.tsv}: with a pattern rule table only, counts per rule (every rule, also unmatched).</li>
  * </ul>
  */
@@ -51,6 +52,7 @@ final class DiagnosticsReport {
     static final String JSON = "DIAGNOSTICS.json";
     static final String BY_PACKAGE = "BY_PACKAGE.tsv";
     static final String BY_KEY = "BY_KEY.tsv";
+    static final String BY_TOOL = "BY_TOOL.tsv";
     static final String BY_PATTERN = "BY_PATTERN.tsv";
     static final String SCHEMA = "maven-all-errors/2";
     static final String HEADER =
@@ -171,6 +173,7 @@ final class DiagnosticsReport {
                 directory.resolve(JSON), json(summary, selectors, modules, records, rules), StandardCharsets.UTF_8);
         Files.writeString(directory.resolve(BY_PACKAGE), byPackage(records), StandardCharsets.UTF_8);
         Files.writeString(directory.resolve(BY_KEY), byKey(records), StandardCharsets.UTF_8);
+        Files.writeString(directory.resolve(BY_TOOL), byTool(records), StandardCharsets.UTF_8);
         if (rules != null && !rules.isEmpty()) {
             Files.writeString(directory.resolve(BY_PATTERN), byPattern(records, rules), StandardCharsets.UTF_8);
         }
@@ -261,6 +264,30 @@ final class DiagnosticsReport {
                     .append(distinct(group, DiagnosticRecord::module))
                     .append('\n');
         }
+        return out.toString();
+    }
+
+    /** Counts per tool and severity, in tool order. */
+    static String byTool(List<DiagnosticRecord> records) {
+        Map<List<String>, List<DiagnosticRecord>> groups =
+                new TreeMap<>(Comparator.comparing((List<String> k) -> k.get(0)).thenComparing(k -> k.get(1)));
+        records.forEach(r -> groups.computeIfAbsent(List.of(r.tool(), r.severity()), k -> new ArrayList<>())
+                .add(r));
+        StringBuilder out = new StringBuilder("tool\tseverity\tcount\tcascade\tmodules\tfiles\tkeys\n");
+        groups.forEach((k, group) -> out.append(cell(k.get(0)))
+                .append('\t')
+                .append(k.get(1))
+                .append('\t')
+                .append(group.size())
+                .append('\t')
+                .append(group.stream().filter(DiagnosticRecord::cascade).count())
+                .append('\t')
+                .append(distinct(group, DiagnosticRecord::module))
+                .append('\t')
+                .append(distinct(group, DiagnosticRecord::file))
+                .append('\t')
+                .append(distinct(group, DiagnosticRecord::code))
+                .append('\n'));
         return out.toString();
     }
 

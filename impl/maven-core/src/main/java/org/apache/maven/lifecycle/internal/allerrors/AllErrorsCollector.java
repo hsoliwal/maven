@@ -31,6 +31,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -42,6 +43,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.apache.maven.api.Session;
@@ -96,6 +98,9 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
             "install",
             "deploy");
 
+    /** Phases that publish the module: every deferred failure is realised before a mojo bound to one of them. */
+    static final Set<String> PUBLISH_PHASES = Set.of("install", "deploy");
+
     private static final Map<String, String> TEST_TOOLS = Map.of(
             "org.apache.maven.plugins:maven-surefire-plugin:test", "surefire",
             "org.apache.maven.plugins:maven-failsafe-plugin:integration-test", "failsafe");
@@ -115,8 +120,17 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         final Set<String> failed = ConcurrentHashMap.newKeySet();
         final Set<String> skipped = ConcurrentHashMap.newKeySet();
         final Map<String, Long> testStarts = new ConcurrentHashMap<>();
+        final Map<String, Set<String>> pendingGates = new ConcurrentHashMap<>();
+        final Set<String> broken = ConcurrentHashMap.newKeySet();
+        final Set<String> reportsRead = ConcurrentHashMap.newKeySet();
+        final Set<String> gateRows = ConcurrentHashMap.newKeySet();
+        final boolean concurrent;
+        final List<Pattern> gates;
 
         State(MavenSession session) {
+            this.concurrent = session.getRequest() != null
+                    && "concurrent".equals(session.getRequest().getBuilderId());
+            this.gates = gates(AllErrorsMode.property(session, AllErrorsMode.GATES));
             MavenProject top = session.getTopLevelProject();
             Path base = top != null && top.getBasedir() != null
                     ? top.getBasedir().toPath()
@@ -139,15 +153,47 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                     .collect(Collectors.toUnmodifiableSet());
         }
 
-        void add(DiagnosticRecord record, boolean compile) {
+        /** Adds a record that does not by itself fail its module (lint rows, test reports, recorded failures). */
+        void add(DiagnosticRecord record) {
+            records.add(record);
+        }
+
+        /**
+         * Adds a compiler record: an error is a pending COMPILE failure of the module, and in {@code compile} it
+         * also means the module's main output is broken (a cascade suspect for its dependants).
+         */
+        void addCompiler(DiagnosticRecord record) {
             records.add(record);
             if (record.isError()) {
                 pending.computeIfAbsent(record.projectKey(), k -> new AtomicInteger())
                         .incrementAndGet();
-                if (compile) {
+                if ("compile".equals(record.phase())) {
                     mainCompileFailed.add(record.projectKey());
+                    broken.add(record.projectKey());
                 }
             }
+        }
+
+        boolean gate(String artifactId, String goal) {
+            String id = artifactId + ':' + goal;
+            return gates == null || gates.stream().anyMatch(p -> p.matcher(id).matches());
+        }
+
+        /** {@code null} = every mojo; an empty list = none. */
+        private static List<Pattern> gates(String value) {
+            if (value == null || value.isBlank() || value.trim().equals("*")) {
+                return null;
+            }
+            if (value.trim().equalsIgnoreCase("none")) {
+                return List.of();
+            }
+            return Arrays.stream(value.split(","))
+                    .map(String::trim)
+                    .filter(v -> !v.isEmpty())
+                    .map(v -> Pattern.compile(Arrays.stream(v.split("\\*", -1))
+                            .map(Pattern::quote)
+                            .collect(Collectors.joining(".*"))))
+                    .toList();
         }
 
         int pending(String projectKey) {
@@ -186,8 +232,8 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         MavenProject project = event.getProject();
         MojoExecution execution = event.getExecution();
         String phase = phase(execution);
-        if (phase != null && REALISING_PHASES.contains(phase)) {
-            realize(state, project, describe(execution));
+        if (phase != null) {
+            realize(state, project, describe(execution), phase);
         }
         Mojo mojo = event.getMojo();
         if (AllErrorsMojoConfigurer.isCompiler(execution) && mojo != null) {
@@ -204,7 +250,25 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
 
     @Override
     public void afterMojoExecutionSuccess(MojoExecutionEvent event) {
-        // reports are read on the MojoSucceeded/MojoFailed execution events, which also cover mojo failures
+        // reports are read on the MojoSucceeded/MojoFailed execution events, which also cover mojo failures;
+        // with lint-all, DocLint runs here as its own javac pass over what the compiler execution compiled
+        MavenSession session = event.getSession();
+        State state = state(session);
+        MojoExecution execution = event.getExecution();
+        MavenProject project = event.getProject();
+        if (state == null
+                || project == null
+                || execution == null
+                || !AllErrorsMojoConfigurer.isCompiler(execution)
+                || !"pass".equals(AllErrorsMode.doclint(session))) {
+            return;
+        }
+        try {
+            addFindings(state, project, phase(execution), DoclintPass.run(session, project, execution));
+        } catch (IOException | RuntimeException | LinkageError e) {
+            LOGGER.warn("all-errors: DocLint pass of {} failed: {}", state.module(project), e.toString());
+            LOGGER.debug("all-errors: DocLint pass failure", e);
+        }
     }
 
     @Override
@@ -213,27 +277,121 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
     }
 
     /**
-     * Realises the deferred failure of a module at its end, if any of its errors has not been realised yet.
+     * Realises the deferred failures of a module at its end, if any has not been realised yet.
      *
      * @param session the session
      * @param project the module
-     * @throws AllErrorsDeferredException if the module has deferred errors
+     * @throws AllErrorsDeferredException if the module has deferred errors or deferred mojo failures
      */
     public void realize(MavenSession session, MavenProject project) throws AllErrorsDeferredException {
+        realizeAtEnd(session, project);
+    }
+
+    /**
+     * Realises the deferred failures of a module at its end (static form for builders without the collector).
+     *
+     * @param session the session
+     * @param project the module
+     * @throws AllErrorsDeferredException if the module has deferred errors or deferred mojo failures
+     */
+    public static void realizeAtEnd(MavenSession session, MavenProject project) throws AllErrorsDeferredException {
         State state = state(session);
         if (state != null && project != null) {
-            realize(state, project, "the end of the module");
+            realize(state, project, "the end of the module", null);
         }
     }
 
-    private static void realize(State state, MavenProject project, String where) throws AllErrorsDeferredException {
+    /**
+     * Realises deferred failures before a mojo of {@code phase} ({@code null} = the module's end): COMPILE failures
+     * before the first mojo after {@code test-compile} (with {@code -b concurrent}: like the others), every other
+     * deferred mojo failure before {@code install}/{@code deploy}.
+     */
+    private static void realize(State state, MavenProject project, String where, String phase)
+            throws AllErrorsDeferredException {
         String key = key(project);
+        boolean end = phase == null;
+        boolean publish = end || PUBLISH_PHASES.contains(phase);
+        boolean beforeTests = publish || (!state.concurrent && REALISING_PHASES.contains(phase));
         int errors = state.pending(key);
-        if (errors > 0 && state.realized.add(key)) {
-            throw new AllErrorsDeferredException("all-errors: " + errors + " error(s) in " + state.module(project)
-                    + " were deferred and are reported before " + where + "; see "
+        Set<String> gates = state.pendingGates.getOrDefault(key, Set.of());
+        boolean compile = errors > 0 && beforeTests;
+        if ((compile || (!gates.isEmpty() && publish)) && state.realized.add(key)) {
+            StringBuilder what = new StringBuilder();
+            if (errors > 0) {
+                what.append(errors).append(" compiler error(s)");
+            }
+            if (!gates.isEmpty()) {
+                what.append(what.isEmpty() ? "" : " and ")
+                        .append("deferred failure(s) of ")
+                        .append(String.join(", ", new java.util.TreeSet<>(gates)));
+            }
+            throw new AllErrorsDeferredException("all-errors: " + what + " in " + state.module(project)
+                    + " are reported before " + where + "; see "
                     + state.reportDirectory.resolve(DiagnosticsReport.TSV));
         }
+    }
+
+    /**
+     * Decides whether a failed mojo execution is deferred instead of failing its module now: in all-errors mode for
+     * every execution {@link AllErrorsMode#GATES} selects, outside {@code install}/{@code deploy}. The failure was
+     * recorded on {@code MojoFailed}; a deferred one fails the module when it is realised.
+     *
+     * @param session the session
+     * @param execution the failed execution
+     * @param failure the failure
+     * @return whether the caller continues with the module's next mojo
+     */
+    public static boolean deferFailure(MavenSession session, MojoExecution execution, Throwable failure) {
+        State state = state(session);
+        MavenProject project = session != null ? session.getCurrentProject() : null;
+        if (state == null || project == null || execution == null || failure == null || deferred(failure)) {
+            return false;
+        }
+        String phase = phase(execution);
+        if ((phase != null && PUBLISH_PHASES.contains(phase))
+                || !state.gate(execution.getArtifactId(), execution.getGoal())
+                || cause(failure) instanceof Error) {
+            return false;
+        }
+        String key = key(project);
+        if (AllErrorsMojoConfigurer.isCompiler(execution)) {
+            state.pending.computeIfAbsent(key, k -> new AtomicInteger()).incrementAndGet();
+            state.broken.add(key);
+        } else {
+            state.pendingGates
+                    .computeIfAbsent(key, k -> ConcurrentHashMap.newKeySet())
+                    .add(GateReports.tool(execution.getArtifactId(), execution.getGoal()));
+        }
+        LOGGER.warn(
+                "all-errors: failure of {} in {} deferred; the module continues and fails at its end",
+                describe(execution),
+                state.module(project));
+        return true;
+    }
+
+    /**
+     * Wraps the Maven-4-API mojo log of a compiler execution in all-errors mode, so that its diagnostics are
+     * collected like those of a Maven-3-API compiler mojo; otherwise returns the log unchanged.
+     *
+     * @param session the session
+     * @param project the module
+     * @param execution the execution
+     * @param log the log the mojo would get
+     * @return the log to give the mojo
+     */
+    public static org.apache.maven.api.plugin.Log v4Log(
+            MavenSession session, MavenProject project, MojoExecution execution, org.apache.maven.api.plugin.Log log) {
+        State state = state(session);
+        if (state == null
+                || project == null
+                || execution == null
+                || log == null
+                || log instanceof V4CapturingLog
+                || !AllErrorsMojoConfigurer.isCompiler(execution)) {
+            return log;
+        }
+        String phase = phase(execution);
+        return new V4CapturingLog(log, (severity, text) -> onCompilerMessage(state, project, phase, severity, text));
     }
 
     @Override
@@ -272,22 +430,47 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
     private static void onCompilerMessage(
             State state, MavenProject project, String phase, String severity, String text) {
         CompilerMessageParser.parse(text, severity)
-                .ifPresent(parsed -> state.add(
-                        new DiagnosticRecord(
-                                key(project),
-                                state.module(project),
-                                phase,
-                                "javac",
-                                state.relative(parsed.file()),
-                                parsed.line(),
-                                parsed.column(),
-                                parsed.severity(),
-                                parsed.code(),
-                                parsed.message(),
-                                false,
-                                null,
-                                null),
-                        "compile".equals(phase)));
+                .ifPresent(parsed -> state.addCompiler(new DiagnosticRecord(
+                        key(project),
+                        state.module(project),
+                        phase,
+                        "javac",
+                        state.relative(absolute(project, parsed.file(), true)),
+                        parsed.line(),
+                        parsed.column(),
+                        parsed.severity(),
+                        parsed.code(),
+                        parsed.message(),
+                        false,
+                        null,
+                        null)));
+    }
+
+    /**
+     * {@return a reported path made absolute: relative paths are resolved against the root directory (the
+     * Maven-4-API compiler prints them so) or the module directory (linters)}
+     */
+    private static String absolute(MavenProject project, String file, boolean fromRoot) {
+        if (file == null) {
+            return null;
+        }
+        try {
+            Path path = Paths.get(file);
+            if (path.isAbsolute() || project.getBasedir() == null) {
+                return file;
+            }
+            Path base = project.getBasedir().toPath();
+            if (fromRoot) {
+                try {
+                    base = project.getRootDirectory();
+                } catch (RuntimeException e) {
+                    // no root directory: the module directory
+                }
+            }
+            return base.resolve(path).toString();
+        } catch (InvalidPathException e) {
+            return file;
+        }
     }
 
     private static void onMojoFinished(
@@ -299,33 +482,149 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         String key = key(project);
         String tool = testTool(execution);
         int testRecords = tool != null ? readTestReports(state, session, project, execution, tool) : 0;
-        if (failure == null || deferred(failure) || (tool != null && testRecords > 0)) {
-            if (failure != null && testRecords > 0) {
+        int gateErrors = readGateReports(state, session, project, execution, failure);
+        if (failure == null || deferred(failure) || (tool != null && testRecords > 0) || gateErrors > 0) {
+            if (failure != null && !deferred(failure) && (testRecords > 0 || gateErrors > 0)) {
                 state.toolRecorded.add(key);
             }
             return;
         }
         Throwable cause = cause(failure);
-        String name = AllErrorsMojoConfigurer.isCompiler(execution)
-                ? "javac"
-                : execution.getArtifactId() + ':' + execution.getGoal();
-        state.add(
-                new DiagnosticRecord(
-                        key,
-                        state.module(project),
-                        phase(execution),
-                        name,
-                        null,
-                        0,
-                        0,
-                        DiagnosticRecord.ERROR,
-                        cause.getClass().getName(),
-                        causeChain(cause),
-                        false,
-                        null,
-                        null),
-                false);
+        boolean compiler = AllErrorsMojoConfigurer.isCompiler(execution);
+        String name = compiler ? "javac" : GateReports.tool(execution.getArtifactId(), execution.getGoal());
+        List<String> rules = "enforcer".equals(name) ? GateReports.enforcerRules(cause.getMessage()) : List.of();
+        for (String rule : rules.isEmpty() ? List.of(cause.getClass().getName()) : rules) {
+            state.add(new DiagnosticRecord(
+                    key,
+                    state.module(project),
+                    phase(execution),
+                    name,
+                    null,
+                    0,
+                    0,
+                    DiagnosticRecord.ERROR,
+                    rule,
+                    causeChain(cause),
+                    false,
+                    null,
+                    null));
+        }
+        if (compiler || (!GateReports.LINT_TOOLS.contains(name) && upToCompile(phase(execution)))) {
+            state.broken.add(key);
+        }
         state.toolRecorded.add(key);
+    }
+
+    /** {@return whether a phase is at or before {@code compile}; a goal run outside the lifecycle counts too} */
+    private static boolean upToCompile(String phase) {
+        int index = DiagnosticsReport.PHASES.indexOf(phase);
+        return index < 0 || index <= DiagnosticsReport.PHASES.indexOf("compile");
+    }
+
+    /**
+     * Reads the structured report of a gate or lint mojo that just finished, once per report file and run, and adds
+     * one record per finding.
+     *
+     * @return the number of error records added
+     */
+    private static int readGateReports(
+            State state, MavenSession session, MavenProject project, MojoExecution execution, Exception failure)
+            throws IOException {
+        String artifactId = execution.getArtifactId();
+        String goal = execution.getGoal();
+        Path build = Paths.get(project.getBuild().getDirectory());
+        List<GateReports.Finding> findings = new ArrayList<>();
+        if ("maven-checkstyle-plugin".equals(artifactId)
+                && Set.of("check", "checkstyle").contains(goal)) {
+            Path xml = reportFile(session, execution, "outputFile", build.resolve("checkstyle-result.xml"));
+            if (firstRead(state, xml)) {
+                findings.addAll(GateReports.checkstyle(xml));
+            }
+        } else if ("maven-pmd-plugin".equals(artifactId)) {
+            Path target = reportFile(session, execution, "targetDirectory", build);
+            boolean cpd = goal.startsWith("cpd");
+            boolean check = goal.endsWith("check");
+            if (check || !hasGoal(project, artifactId, cpd ? "cpd-check" : "check")) {
+                Path xml = target.resolve(cpd ? "cpd.xml" : "pmd.xml");
+                if (firstRead(state, xml)) {
+                    findings.addAll(
+                            cpd
+                                    ? GateReports.cpd(xml, check ? DiagnosticRecord.ERROR : DiagnosticRecord.WARNING)
+                                    : GateReports.pmd(xml, check ? failurePriority(session, execution) : 0));
+                }
+            }
+        } else if ("spotless-maven-plugin".equals(artifactId) && failure != null && !deferred(failure)) {
+            findings.addAll(GateReports.spotless(cause(failure).getMessage()));
+        }
+        return addFindings(state, project, phase(execution), findings);
+    }
+
+    /** Adds findings as records, once each; {@return the number of error records added} */
+    private static int addFindings(
+            State state, MavenProject project, String phase, List<GateReports.Finding> findings) {
+        int errors = 0;
+        String key = key(project);
+        for (GateReports.Finding finding : findings) {
+            String file = state.relative(absolute(project, finding.file(), false));
+            DiagnosticRecord record = new DiagnosticRecord(
+                    key,
+                    state.module(project),
+                    phase,
+                    finding.tool(),
+                    file,
+                    finding.line(),
+                    finding.column(),
+                    finding.severity(),
+                    finding.rule(),
+                    finding.message(),
+                    false,
+                    null,
+                    null);
+            String identity = String.join(
+                    "\u0000",
+                    key,
+                    record.tool(),
+                    record.file(),
+                    Integer.toString(record.line()),
+                    Integer.toString(record.column()),
+                    record.code(),
+                    record.message());
+            if (state.gateRows.add(identity)) {
+                state.add(record);
+                errors += record.isError() ? 1 : 0;
+            }
+        }
+        return errors;
+    }
+
+    private static boolean firstRead(State state, Path xml) throws IOException {
+        if (!Files.isRegularFile(xml)) {
+            return false;
+        }
+        return state.reportsRead.add(xml.toAbsolutePath().normalize() + "@"
+                + Files.getLastModifiedTime(xml).toMillis());
+    }
+
+    private static Path reportFile(MavenSession session, MojoExecution execution, String parameter, Path fallback) {
+        String value = DoclintPass.parameter(session, execution, parameter);
+        return value != null ? Paths.get(value) : fallback;
+    }
+
+    private static int failurePriority(MavenSession session, MojoExecution execution) {
+        String value = DoclintPass.parameter(session, execution, "failurePriority");
+        try {
+            return value != null ? Integer.parseInt(value.trim()) : 5;
+        } catch (NumberFormatException e) {
+            return 5;
+        }
+    }
+
+    /** {@return whether the module's effective build binds the plugin's goal in some execution} */
+    private static boolean hasGoal(MavenProject project, String artifactId, String goal) {
+        return project.getBuildPlugins().stream()
+                .filter(plugin -> artifactId.equals(plugin.getArtifactId()))
+                .flatMap(plugin -> plugin.getExecutions().stream())
+                .anyMatch(execution -> execution.getGoals().contains(goal));
     }
 
     private static void onProjectFailed(State state, MavenProject project, Exception failure) {
@@ -338,22 +637,21 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
             return;
         }
         Throwable cause = cause(failure);
-        state.add(
-                new DiagnosticRecord(
-                        key,
-                        state.module(project),
-                        null,
-                        "maven",
-                        null,
-                        0,
-                        0,
-                        DiagnosticRecord.ERROR,
-                        cause.getClass().getName(),
-                        causeChain(cause),
-                        false,
-                        null,
-                        null),
-                false);
+        state.broken.add(key);
+        state.add(new DiagnosticRecord(
+                key,
+                state.module(project),
+                null,
+                "maven",
+                null,
+                0,
+                0,
+                DiagnosticRecord.ERROR,
+                cause.getClass().getName(),
+                causeChain(cause),
+                false,
+                null,
+                null));
     }
 
     private static int readTestReports(
@@ -367,22 +665,20 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                     + '#'
                     + failure.testName()
                     + (failure.message() != null ? ": " + firstLine(failure.message()) : "");
-            state.add(
-                    new DiagnosticRecord(
-                            key(project),
-                            state.module(project),
-                            phase(execution),
-                            tool,
-                            state.relative(testSource(project, failure.className())),
-                            failure.line(),
-                            0,
-                            DiagnosticRecord.ERROR,
-                            failure.type() != null ? failure.type() : tool + '.' + failure.kind(),
-                            message,
-                            false,
-                            null,
-                            null),
-                    false);
+            state.add(new DiagnosticRecord(
+                    key(project),
+                    state.module(project),
+                    phase(execution),
+                    tool,
+                    state.relative(testSource(project, failure.className())),
+                    failure.line(),
+                    0,
+                    DiagnosticRecord.ERROR,
+                    failure.type() != null ? failure.type() : tool + '.' + failure.kind(),
+                    message,
+                    false,
+                    null,
+                    null));
         }
         return failures.size();
     }
@@ -437,7 +733,11 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         }
         List<DiagnosticRecord> records = new ArrayList<>(state.records);
         Set<String> failed = new HashSet<>(state.failed);
-        records.stream().filter(DiagnosticRecord::isError).forEach(r -> failed.add(r.projectKey()));
+        records.stream()
+                .filter(r -> r.isError() && !GateReports.LINT_TOOLS.contains(r.tool()))
+                .forEach(r -> failed.add(r.projectKey()));
+        // cascade suspects: modules whose output is unusable (compile errors, failures up to compile), not lint
+        Set<String> broken = Set.copyOf(state.broken);
         ProjectDependencyGraph graph = session.getProjectDependencyGraph();
         Function<String, Set<String>> failedUpstreams = key -> {
             MavenProject project = byKey.get(key);
@@ -446,14 +746,14 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
             }
             return graph.getUpstreamProjects(project, true).stream()
                     .map(AllErrorsCollector::key)
-                    .filter(failed::contains)
+                    .filter(broken::contains)
                     .collect(Collectors.toCollection(java.util.LinkedHashSet::new));
         };
         CascadeClassifier classifier = new CascadeClassifier(
                 key -> sourceRoots(byKey.get(key)),
                 key -> byKey.containsKey(key) ? byKey.get(key).getArtifactId() : null);
-        List<DiagnosticRecord> classified =
-                classifier.classify(records, failedUpstreams, Set.copyOf(state.mainCompileFailed));
+        List<CascadeClassifier.Classified> classified =
+                classifier.classifyWithCauses(records, failedUpstreams, Set.copyOf(state.mainCompileFailed));
 
         ReportScope scope = ReportScope.of(session);
         PatternRules rules = rules(scope, state);
@@ -467,10 +767,11 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                         key(project), state.relative(project.getBasedir().toString()));
             }
         }
-        List<DiagnosticRecord> reported = new ArrayList<>();
+        List<FixPack.Entry> entries = new ArrayList<>();
         long errorsOutOfScope = 0;
         long warningsOutOfScope = 0;
-        for (DiagnosticRecord record : classified) {
+        for (CascadeClassifier.Classified item : classified) {
+            DiagnosticRecord record = item.record();
             String file = DiagnosticRecord.NONE.equals(record.file()) ? null : record.file();
             Path source = file != null ? state.root.resolve(file) : null;
             String code = DiagnosticRecord.NONE.equals(record.code()) ? null : record.code();
@@ -483,14 +784,17 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                     : List.of();
             DiagnosticRecord enriched = record.withFacts(code, packageName, patterns);
             if (scope.accepts(packageName, file, moduleFile(file, moduleDirectories.get(record.projectKey())), code)) {
-                reported.add(enriched);
+                entries.add(new FixPack.Entry(enriched, item.suspect(), item.token()));
             } else if (record.isError()) {
                 errorsOutOfScope++;
             } else if (DiagnosticRecord.WARNING.equals(record.severity())) {
                 warningsOutOfScope++;
             }
         }
-        reported.sort(DiagnosticsReport.order(reactorOrder));
+        java.util.Comparator<DiagnosticRecord> order = DiagnosticsReport.order(reactorOrder);
+        entries.sort((a, b) -> order.compare(a.record(), b.record()));
+        List<DiagnosticRecord> reported =
+                entries.stream().map(FixPack.Entry::record).toList();
 
         List<DiagnosticsReport.ModuleStatus> modules = new ArrayList<>();
         int cascaded = 0;
@@ -545,7 +849,8 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                 errorsOutOfScope,
                 warningsOutOfScope);
         DiagnosticsReport.write(state.reportDirectory, summary, scope.describe(), modules, reported, rules);
-        String line = summary.line(state.reportDirectory.resolve(DiagnosticsReport.TSV));
+        String line = summary.line(state.reportDirectory.resolve(DiagnosticsReport.TSV))
+                + fixPack(state, session, entries, moduleDirectories);
         if (errors + errorsOutOfScope > 0) {
             LOGGER.error(line);
             if (session.getResult() != null && !session.getResult().hasExceptions()) {
@@ -554,6 +859,34 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         } else {
             LOGGER.info(line);
         }
+    }
+
+    /** Writes the fix-pack when requested; {@return the summary line suffix, empty without a fix-pack} */
+    private static String fixPack(
+            State state, MavenSession session, List<FixPack.Entry> entries, Map<String, String> moduleDirectories)
+            throws IOException {
+        if (!AllErrorsMode.isFixPack(session)) {
+            return "";
+        }
+        String value = AllErrorsMode.property(session, AllErrorsMode.FIX_PACK);
+        Path directory = value == null || value.isBlank() || value.equals("true")
+                ? state.reportDirectory.resolve("fixpack")
+                : state.root.resolve(value.trim());
+        List<String> severities = AllErrorsMode.list(session, AllErrorsMode.FIX_PACK_SEVERITIES);
+        if (severities.isEmpty()) {
+            severities = AllErrorsMode.isLint(session)
+                    ? List.of(DiagnosticRecord.ERROR, DiagnosticRecord.WARNING)
+                    : List.of(DiagnosticRecord.ERROR);
+        }
+        FixPack.Settings settings = new FixPack.Settings(
+                Set.copyOf(severities),
+                Math.max(
+                        1024,
+                        AllErrorsMode.number(session, AllErrorsMode.FIX_PACK_CHUNK_BYTES, FixPack.DEFAULT_CHUNK_BYTES)),
+                AllErrorsMode.number(session, AllErrorsMode.FIX_PACK_CONTEXT, FixPack.DEFAULT_CONTEXT));
+        FixPack.Summary pack = FixPack.write(directory, state.root, entries, moduleDirectories, settings);
+        return " | fix-pack: chunks=" + pack.chunks() + " files=" + pack.files() + " roots=" + pack.roots()
+                + " cascades=" + pack.cascades() + " dir=" + pack.directory();
     }
 
     /** {@return the file relative to its module directory, or {@code null} if it is not under it} */

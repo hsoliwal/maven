@@ -5,28 +5,62 @@ SPDX-License-Identifier: Apache-2.0
 
 # All errors in one run
 
-`--all-errors` makes one build report every compiler diagnostic and test failure of the whole reactor, so that
-many defects can be fixed per iteration instead of one module at a time. It is opt-in; without it the build is
-unchanged.
+`--all-errors` makes one build report every compiler diagnostic, every gate and lint finding and every test failure
+of the whole reactor, so that many defects can be fixed per iteration instead of one module at a time. It is opt-in;
+without it the build is unchanged.
 
 ```sh
 mvn --all-errors -T 1C test-compile
-mvn --lint-all test-compile                      # also -Xlint:all -Xdoclint:all
+mvn --lint-all verify                            # also -Xlint:all, a DocLint pass, linters over test sources
+mvn --lint-all --fix-pack verify                 # also target/all-errors/fixpack (LLM fix-pack)
+mvn --all-errors --fix-pack=fixes verify         # fix-pack into ./fixes
 mvn -Dmaven.allErrors=true verify                # same core behaviour without the CLI option
 ```
 
 | Behaviour | Stock Maven | `--all-errors` |
 |---|---|---|
-| Module downstream of a failed module | skipped (also with `-fae`) | built against whatever upstream output exists; its errors naming failed-upstream symbols are marked `cascade` |
+| Module downstream of a failed module | skipped (also with `-fae`) | built against whatever upstream output exists; its errors naming symbols of an upstream module with broken output are marked `cascade` |
 | javac error/warning limit | 100 each | unlimited (`-Xmaxerrs`/`-Xmaxwarns 2147483647`) |
 | javac after a syntax/attribution error | stops before flow analysis | `-XDshould-stop.ifError=FLOW`: flow errors (missing return, unreachable code) are reported too |
 | Compiler failure | aborts the module at `compile` | deferred: `test-compile` still runs; the module fails before its first mojo after `test-compile` or at its end |
-| Diagnostics | log lines | `target/all-errors/DIAGNOSTICS.tsv` and `.json` of the top-level project, plus `BY_PACKAGE.tsv` and `BY_KEY.tsv` |
+| Gate failure (checkstyle, pmd, spotless, license, enforcer, antrun, ..., also tests) | aborts the module, e.g. before `compile` | deferred: compilation, tests and later gates still run; the module fails before `install`/`deploy` or at its end |
+| Diagnostics | log lines | `target/all-errors/DIAGNOSTICS.tsv` and `.json` of the top-level project, plus `BY_PACKAGE.tsv`, `BY_KEY.tsv`, `BY_TOOL.tsv` |
 | Exit code | 1 on failure | 1 if any error (in or out of the report scope) |
 
 Each record has `module, package, phase, tool, file, line, column, severity, code, message, cascade, patterns`.
-`code` is javac's diagnostic key (for example `compiler.err.cant.resolve.location`), recovered from the running
-JDK's own message templates because maven-compiler-plugin 3.x does not pass `Diagnostic.getCode()` on.
+For javac, `code` is the diagnostic key (for example `compiler.err.cant.resolve.location`), recovered from the running
+JDK's own message templates because maven-compiler-plugin 3.x does not pass `Diagnostic.getCode()` on; for linters it
+is the rule.
+
+## Gates and linters
+
+Every mojo failure outside `install`/`deploy` is recorded and deferred (`maven.allErrors.gates`: comma-separated
+`artifactId:goal` globs, default `*`, `none` restores fail-at-once). Structured output is read where it exists:
+
+| tool | source | rows |
+|---|---|---|
+| `checkstyle` | `checkstyle-result.xml` (`outputFile`) of `check`/`checkstyle` | one per `<error>`, rule = check name, severity as reported |
+| `pmd` | `pmd.xml` of `check` (or `pmd` without a `check`) | one per violation; `error` if priority <= `failurePriority`, else `warning`; processing errors |
+| `cpd` | `cpd.xml` of `cpd-check` (or `cpd`) | one per duplicated location, naming the others |
+| `spotless` | the `check` failure message (spotless writes no report) | one per file and diff hunk |
+| `enforcer` | the failure message | one per failed rule |
+| `license`, `antrun`, any other | the failure | one module-level row, rule = exception class |
+
+`--lint-all` adds `-Xlint:all` to javac and runs DocLint (`-Xdoclint:all`) as a separate javac pass after each
+compiler execution (tool `doclint`, keys `dc.*`): inside the compilation a DocLint error makes javac write no class
+file, which would turn every dependant into cascades (`maven.allErrors.doclint=inline` puts it there anyway, `off`
+disables it). Configured linters also cover test sources and every priority (checkstyle
+`includeTestSourceDirectory`, pmd/cpd `includeTests`, pmd `minimumPriority=5`); an explicit `skip` is respected. Only
+linters that the requested phase reaches run; use `verify` for verify-bound gates.
+
+## Fix-pack
+
+`--fix-pack[=dir]` (implies `--all-errors`) writes `FIXPACK.jsonl`, `FIXPACK.md` and `chunks/FIXPACK-nnnn.jsonl|.md`:
+records grouped by file with +-3 source lines (`maven.allErrors.fixPack.context`), ROOT before CASCADE, roots ordered
+by the number of cascades they explain, files split into chunks of at most 60000 bytes
+(`maven.allErrors.fixPack.chunkBytes`), each with its sha256 and files touched. Severities: `error`, with
+`--lint-all` also `warning` (`maven.allErrors.fixPack.severities`). A bare `--fix-pack` takes no value; give a
+directory as `--fix-pack=dir`.
 
 ## Report scope
 
@@ -41,9 +75,13 @@ selector set is the first line of `DIAGNOSTICS.tsv`, and out-of-scope counts are
 | `maven.allErrors.patterns` | census rule table (`id, category, name, regex, canonical_candidate, caveat`); rows get the ids of rules matching their source line (`maven.allErrors.patternContext` = lines around it); adds `BY_PATTERN.tsv` |
 | `maven.allErrors.shouldStop` | javac `should-stop.ifError` policy, default `FLOW`; `none` keeps javac's default |
 
-## Limits
+## Builders and compilers
 
-The `singlethreaded` and `multithreaded` (`-T`) builders are covered; `-b concurrent` keeps stock fail-at-end.
-Compiler output is captured from Maven-3-API compiler mojos (maven-compiler-plugin 3.x); other compilers still
-fail their module normally and appear as `maven` records. Cascade marking compares message identifiers with the
-package and top-level type names of failed upstream modules; it can mark an unrelated type of the same simple name.
+`singlethreaded`, `multithreaded` (`-T`) and `concurrent` (`-b concurrent`) are covered. With `-b concurrent` a
+failed step would skip the dependants' steps, so compiler failures are realised like gate failures (before
+`install`/`deploy` or when the project tears down); tests of a module that did not compile then find no classes.
+Compiler output is captured from Maven-3-API compiler mojos (maven-compiler-plugin 3.x) and from the Maven-4-API
+maven-compiler-plugin (4.0.0-beta-x, its injected log). Other compilers still fail their module and appear as
+module-level rows. Cascade marking compares message identifiers with the package and top-level type names of
+upstream modules whose output is broken (compile errors, failures up to `compile`; lint failures do not count); it
+can mark an unrelated type of the same simple name.

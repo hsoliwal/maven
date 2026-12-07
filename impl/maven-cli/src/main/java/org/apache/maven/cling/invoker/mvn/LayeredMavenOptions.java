@@ -120,6 +120,11 @@ public class LayeredMavenOptions<O extends MavenOptions> extends LayeredOptions<
     }
 
     @Override
+    public Optional<String> fixPack() {
+        return returnFirstPresentOrEmpty(MavenOptions::fixPack);
+    }
+
+    @Override
     public Optional<Boolean> resume() {
         return returnFirstPresentOrEmpty(MavenOptions::resume);
     }

@@ -64,6 +64,27 @@ public final class AllErrorsMode {
     /** Lines of source before and after a diagnostic's line that pattern rules are matched against (default 0). */
     public static final String PATTERN_CONTEXT = "maven.allErrors.patternContext";
 
+    /**
+     * Mojo failures deferred to the end of the module: comma-separated {@code artifactId:goal} globs ({@code *} any
+     * text), {@code *} (default) for every mojo outside {@code install}/{@code deploy}, {@code none} for none.
+     */
+    public static final String GATES = "maven.allErrors.gates";
+
+    /** Where DocLint runs with lint-all: {@code pass} (default, a separate javac pass), {@code inline}, {@code off}. */
+    public static final String DOCLINT = "maven.allErrors.doclint";
+
+    /** Enables the fix-pack ({@code --fix-pack[=DIR]}); the value is the directory, blank for the default one. */
+    public static final String FIX_PACK = "maven.allErrors.fixPack";
+
+    /** Upper bound of one fix-pack chunk in bytes of JSONL (default 60000). */
+    public static final String FIX_PACK_CHUNK_BYTES = "maven.allErrors.fixPack.chunkBytes";
+
+    /** Source lines before and after each fix-pack record (default 3). */
+    public static final String FIX_PACK_CONTEXT = "maven.allErrors.fixPack.context";
+
+    /** Severities in the fix-pack, comma-separated (default {@code error}, with lint-all {@code error,warning}). */
+    public static final String FIX_PACK_SEVERITIES = "maven.allErrors.fixPack.severities";
+
     static final String DEFAULT_SHOULD_STOP = "FLOW";
 
     private AllErrorsMode() {}
@@ -84,6 +105,25 @@ public final class AllErrorsMode {
      */
     public static boolean isLint(MavenSession session) {
         return flag(session, LINT);
+    }
+
+    /**
+     * {@return whether the fix-pack is requested for the session}
+     *
+     * @param session the session, may be {@code null}
+     */
+    public static boolean isFixPack(MavenSession session) {
+        return isEnabled(session) && property(session, FIX_PACK) != null;
+    }
+
+    /** {@return the DocLint placement: {@code pass}, {@code inline} or {@code off}; {@code off} without lint-all} */
+    static String doclint(MavenSession session) {
+        if (!isLint(session)) {
+            return "off";
+        }
+        String value = property(session, DOCLINT);
+        String mode = value == null || value.isBlank() ? "pass" : value.trim().toLowerCase(Locale.ROOT);
+        return List.of("pass", "inline", "off").contains(mode) ? mode : "pass";
     }
 
     /** {@return the javac should-stop policy to pass, or {@code null} to pass none} */

@@ -24,8 +24,9 @@ package org.apache.maven.lifecycle.internal.allerrors;
 import org.apache.maven.plugin.MojoExecutionException;
 
 /**
- * A module failure that all-errors mode deferred (compiler errors with {@code failOnError=false}, test failures)
- * and realises before the module packages or at its end. The diagnostics themselves are in the report.
+ * A module failure that all-errors mode deferred (compiler errors with {@code failOnError=false}; failed gate, lint
+ * and test mojos) and realises before the first mojo after {@code test-compile} (compiler errors) or before
+ * {@code install}/{@code deploy}, else at the module's end. The diagnostics themselves are in the report.
  */
 public class AllErrorsDeferredException extends MojoExecutionException {
     private static final long serialVersionUID = 1L;

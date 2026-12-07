@@ -277,4 +277,17 @@ public interface MavenOptions extends Options {
     default Optional<Boolean> lintAll() {
         return Optional.empty();
     }
+
+    /**
+     * Indicates whether Maven should write an LLM fix-pack of the all-errors report (implies all-errors mode): the
+     * diagnostics grouped by file with source context, root errors first, in size-bounded chunks.
+     *
+     * @return an {@link Optional} containing the output directory, empty text for the default one, or empty if not
+     *         specified
+     * @since 4.2.0
+     */
+    @Nonnull
+    default Optional<String> fixPack() {
+        return Optional.empty();
+    }
 }

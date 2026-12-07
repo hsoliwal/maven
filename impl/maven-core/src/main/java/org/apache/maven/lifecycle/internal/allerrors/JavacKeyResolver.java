@@ -31,6 +31,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.ResourceBundle;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -48,28 +50,46 @@ import java.util.regex.Pattern;
  */
 final class JavacKeyResolver {
     private static final String BUNDLE = "com.sun.tools.javac.resources.compiler";
+    private static final String DOCLINT_BUNDLE = "jdk.javadoc.internal.doclint.resources.doclint";
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*}");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
     private static final Pattern LINT_PREFIX = Pattern.compile("^\\[[a-z][a-z0-9-]*] ");
     private static final int MIN_LITERAL = 4;
-    private static final JavacKeyResolver JDK = new JavacKeyResolver(jdkTemplates());
+    private static final JavacKeyResolver JDK = new JavacKeyResolver(jdkTemplates("jdk.compiler", BUNDLE));
+    private static final JavacKeyResolver DOCLINT = new JavacKeyResolver(
+            jdkTemplates("jdk.javadoc", DOCLINT_BUNDLE), key -> key.startsWith("dc."), severity -> "dc.");
 
     /** One key's template as a pattern; {@code literal} counts its literal characters. */
     record Template(String key, Pattern pattern, String anchor, int literal) {}
 
     private final List<Template> templates;
+    private final Function<String, String> prefixOf;
     private final Map<String, String> cache = new ConcurrentHashMap<>();
 
     /**
      * @param messages javac message keys and templates; one key may have several (one per language)
      */
     JavacKeyResolver(List<Map.Entry<String, String>> messages) {
+        this(
+                messages,
+                key -> key.startsWith("compiler.err.")
+                        || key.startsWith("compiler.warn.")
+                        || key.startsWith("compiler.note."),
+                JavacKeyResolver::javacPrefix);
+    }
+
+    /**
+     * @param messages message keys and templates
+     * @param keep which keys are candidates
+     * @param prefixOf the key prefix a message of a severity must have
+     */
+    JavacKeyResolver(
+            List<Map.Entry<String, String>> messages, Predicate<String> keep, Function<String, String> prefixOf) {
+        this.prefixOf = prefixOf;
         List<Template> list = new ArrayList<>();
         for (Map.Entry<String, String> message : messages) {
             String key = message.getKey();
-            if (key.startsWith("compiler.err.")
-                    || key.startsWith("compiler.warn.")
-                    || key.startsWith("compiler.note.")) {
+            if (keep.test(key)) {
                 Template template = template(key, message.getValue());
                 if (template.literal() >= MIN_LITERAL) {
                     list.add(template);
@@ -83,6 +103,19 @@ final class JavacKeyResolver {
     /** {@return the resolver over the running JDK's javac messages; empty when they cannot be read} */
     static JavacKeyResolver jdk() {
         return JDK;
+    }
+
+    /** {@return the resolver over the running JDK's DocLint messages (keys {@code dc.*})} */
+    static JavacKeyResolver doclint() {
+        return DOCLINT;
+    }
+
+    private static String javacPrefix(String severity) {
+        return switch (severity) {
+            case DiagnosticRecord.ERROR -> "compiler.err.";
+            case DiagnosticRecord.WARNING -> "compiler.warn.";
+            default -> "compiler.note.";
+        };
     }
 
     int size() {
@@ -100,12 +133,7 @@ final class JavacKeyResolver {
         if (message == null || message.isBlank() || templates.isEmpty()) {
             return Optional.empty();
         }
-        String prefix =
-                switch (severity) {
-                    case DiagnosticRecord.ERROR -> "compiler.err.";
-                    case DiagnosticRecord.WARNING -> "compiler.warn.";
-                    default -> "compiler.note.";
-                };
+        String prefix = prefixOf.apply(severity);
         String text = LINT_PREFIX.matcher(normalize(message)).replaceFirst("");
         String key = cache.computeIfAbsent(prefix + '\u0000' + text, k -> match(prefix, text));
         return key.isEmpty() ? Optional.empty() : Optional.of(key);
@@ -147,14 +175,15 @@ final class JavacKeyResolver {
         return WHITESPACE.matcher(text.strip()).replaceAll(" ");
     }
 
-    /** Reads the JDK's English and, if present, default-language javac messages. */
-    private static List<Map.Entry<String, String>> jdkTemplates() {
+    /** Reads the JDK's English and, if present, default-language messages of a bundle of a JDK module. */
+    private static List<Map.Entry<String, String>> jdkTemplates(String module, String bundleName) {
         List<Map.Entry<String, String>> messages = new ArrayList<>();
-        Optional<Module> compiler = ModuleLayer.boot().findModule("jdk.compiler");
+        Optional<Module> compiler = ModuleLayer.boot().findModule(module);
         if (compiler.isEmpty()) {
             return messages;
         }
-        for (String name : List.of(BUNDLE, BUNDLE + '_' + Locale.getDefault().getLanguage())) {
+        for (String name :
+                List.of(bundleName, bundleName + '_' + Locale.getDefault().getLanguage())) {
             ResourceBundle bundle = load(compiler.get(), name);
             if (bundle != null) {
                 for (String key : Collections.list(bundle.getKeys())) {

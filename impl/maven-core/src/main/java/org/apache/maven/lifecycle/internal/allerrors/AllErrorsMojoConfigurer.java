@@ -34,14 +34,15 @@ import java.util.regex.Pattern;
 import org.apache.maven.api.xml.XmlNode;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.MojoExecution;
-import org.apache.maven.plugin.descriptor.MojoDescriptor;
 import org.apache.maven.project.MavenProject;
 
 /**
  * Rewrites the effective configuration of {@code maven-compiler-plugin} {@code compile}/{@code testCompile} in
  * all-errors mode: compiler failure deferred ({@code failOnError=false}), javac error and warning limits lifted,
- * javac kept going after the first failing stage ({@code -XDshould-stop.ifError}) and, with lint-all, every lint. Only parameters the plugin declares are touched; added
- * {@code compilerArgs} come last so they win over earlier values of the same javac option.
+ * javac kept going after the first failing stage ({@code -XDshould-stop.ifError}) and, with lint-all, every lint.
+ * Only parameters the plugin declares are touched; added {@code compilerArgs} come last so they win over earlier
+ * values of the same javac option, and are added once. With lint-all the configured linters also cover test sources
+ * and every priority ({@link #LINTER_PARAMETERS}).
  */
 public final class AllErrorsMojoConfigurer {
     static final String COMPILER_PLUGIN = "org.apache.maven.plugins:maven-compiler-plugin";
@@ -49,14 +50,24 @@ public final class AllErrorsMojoConfigurer {
     static final String UNLIMITED = Integer.toString(Integer.MAX_VALUE);
     private static final Pattern EXPRESSION = Pattern.compile("^\\$\\{([^}]+)}$");
 
+    /** Lint-all: parameter values per {@code artifactId:goal} of the configured linters. */
+    static final Map<String, Map<String, String>> LINTER_PARAMETERS = Map.of(
+            "maven-checkstyle-plugin:check", Map.of("includeTestSourceDirectory", "true"),
+            "maven-checkstyle-plugin:checkstyle", Map.of("includeTestSourceDirectory", "true"),
+            "maven-pmd-plugin:pmd", Map.of("includeTests", "true", "minimumPriority", "5"),
+            "maven-pmd-plugin:check", Map.of("includeTests", "true", "minimumPriority", "5"),
+            "maven-pmd-plugin:cpd", Map.of("includeTests", "true"),
+            "maven-pmd-plugin:cpd-check", Map.of("includeTests", "true"));
+
     /**
      * Options of one rewrite.
      *
      * @param javac whether the compiler is javac ({@code compilerId} resolves to {@code javac})
      * @param lint whether lint-all is on
      * @param shouldStop javac {@code should-stop.ifError} policy, or {@code null}
+     * @param doclintInline whether {@code -Xdoclint:all} goes into the compilation itself (else a separate pass)
      */
-    record Options(boolean javac, boolean lint, String shouldStop) {}
+    record Options(boolean javac, boolean lint, String shouldStop, boolean doclintInline) {}
 
     private AllErrorsMojoConfigurer() {}
 
@@ -77,18 +88,58 @@ public final class AllErrorsMojoConfigurer {
         if (!AllErrorsMode.isEnabled(session)
                 || execution == null
                 || execution.getMojoDescriptor() == null
-                || execution.getConfiguration() == null
-                || !isCompiler(execution)) {
+                || execution.getConfiguration() == null) {
             return;
         }
         XmlNode configuration = execution.getConfiguration().getDom();
+        Map<String, ?> declared = execution.getMojoDescriptor().getParameterMap();
+        if (!isCompiler(execution)) {
+            Map<String, String> linter = LINTER_PARAMETERS.get(execution.getArtifactId() + ':' + execution.getGoal());
+            if (linter != null && AllErrorsMode.isLint(session)) {
+                execution.setConfiguration(set(configuration, linter, declared::containsKey));
+            }
+            return;
+        }
         Properties projectProperties = project != null ? project.getProperties() : null;
         String compilerId = resolve(configuration.child("compilerId"), session, projectProperties, "javac");
         Options options = new Options(
-                "javac".equals(compilerId), AllErrorsMode.isLint(session), AllErrorsMode.shouldStop(session));
-        MojoDescriptor descriptor = execution.getMojoDescriptor();
-        Map<String, ?> declared = descriptor.getParameterMap();
+                "javac".equals(compilerId),
+                AllErrorsMode.isLint(session),
+                AllErrorsMode.shouldStop(session),
+                "inline".equals(AllErrorsMode.doclint(session)));
         execution.setConfiguration(rewrite(configuration, options, declared::containsKey));
+    }
+
+    /**
+     * Pure rewrite: sets each declared parameter to its value, replacing a configured one.
+     *
+     * @param configuration the configuration element
+     * @param values parameter values
+     * @param declared whether the mojo declares a parameter
+     * @return the rewritten configuration
+     */
+    static XmlNode set(XmlNode configuration, Map<String, String> values, Predicate<String> declared) {
+        Map<String, XmlNode> replacements = new java.util.TreeMap<>();
+        values.forEach((name, value) -> {
+            if (declared.test(name)) {
+                replacements.put(name, XmlNode.newInstance(name, value));
+            }
+        });
+        if (replacements.isEmpty()) {
+            return configuration;
+        }
+        List<XmlNode> children = new ArrayList<>();
+        for (XmlNode child : configuration.children()) {
+            XmlNode replacement = replacements.remove(child.name());
+            children.add(replacement != null ? replacement : child);
+        }
+        children.addAll(replacements.values());
+        return XmlNode.newInstance(
+                configuration.name(),
+                configuration.value(),
+                configuration.attributes(),
+                children,
+                configuration.inputLocation());
     }
 
     /**
@@ -144,13 +195,21 @@ public final class AllErrorsMojoConfigurer {
         }
         if (options.lint()) {
             arguments.add("-Xlint:all");
-            arguments.add("-Xdoclint:all");
+            if (options.doclintInline()) {
+                arguments.add("-Xdoclint:all");
+            }
         }
         return arguments;
     }
 
     private static XmlNode appendArguments(XmlNode compilerArgs, List<String> arguments) {
         List<XmlNode> children = new ArrayList<>(compilerArgs.children());
+        List<String> present = children.stream().map(XmlNode::value).toList();
+        if (present.size() >= arguments.size()
+                && present.subList(present.size() - arguments.size(), present.size())
+                        .equals(arguments)) {
+            return compilerArgs; // already rewritten (configuration finalized twice)
+        }
         arguments.forEach(argument -> children.add(XmlNode.newInstance("arg", argument)));
         return XmlNode.newInstance(
                 compilerArgs.name(), null, compilerArgs.attributes(), children, compilerArgs.inputLocation());

@@ -135,42 +135,76 @@ final class CascadeClassifier {
             List<DiagnosticRecord> records,
             Function<String, Set<String>> failedUpstreams,
             Set<String> mainCompileFailed) {
-        List<DiagnosticRecord> result = new ArrayList<>(records.size());
+        return classifyWithCauses(records, failedUpstreams, mainCompileFailed).stream()
+                .map(Classified::record)
+                .toList();
+    }
+
+    /**
+     * A classified record with the cause of its CASCADE mark.
+     *
+     * @param record the record, cascade flag set
+     * @param suspect the project key of the failed module whose symbol it names, or {@code null}
+     * @param token the named symbol (or artifactId), or {@code null}
+     */
+    record Classified(DiagnosticRecord record, String suspect, String token) {}
+
+    /**
+     * Classifies records and keeps the cause of each CASCADE mark.
+     *
+     * @param records the records
+     * @param failedUpstreams the failed upstream project keys of a project key
+     * @param mainCompileFailed project keys whose {@code compile} phase had errors
+     * @return the classified records, in input order
+     */
+    List<Classified> classifyWithCauses(
+            List<DiagnosticRecord> records,
+            Function<String, Set<String>> failedUpstreams,
+            Set<String> mainCompileFailed) {
+        List<Classified> result = new ArrayList<>(records.size());
         for (DiagnosticRecord record : records) {
             Set<String> suspects = new LinkedHashSet<>(failedUpstreams.apply(record.projectKey()));
             boolean self = TEST_PHASES.contains(record.phase()) && mainCompileFailed.contains(record.projectKey());
             if (self) {
                 suspects.add(record.projectKey());
             }
-            result.add(record.withCascade(!suspects.isEmpty() && cascade(record, suspects, self)));
+            List<String> cause = suspects.isEmpty() ? List.of() : cascade(record, suspects, self);
+            result.add(
+                    cause.isEmpty()
+                            ? new Classified(record.withCascade(false), null, null)
+                            : new Classified(record.withCascade(true), cause.get(0), cause.get(1)));
         }
         return result;
     }
 
-    private boolean cascade(DiagnosticRecord record, Set<String> suspects, boolean self) {
+    /** {@return the suspect key and the named symbol when the record is CASCADE, else an empty list} */
+    private List<String> cascade(DiagnosticRecord record, Set<String> suspects, boolean self) {
         if (record.tool().equals("maven")) {
-            return suspects.stream()
-                    .map(artifactIds)
-                    .anyMatch(artifactId -> artifactId != null
-                            && Pattern.compile("(?<![\\w.-])" + Pattern.quote(artifactId) + "(?![\\w-])")
-                                    .matcher(record.message())
-                                    .find());
+            for (String suspect : suspects) {
+                String artifactId = artifactIds.apply(suspect);
+                if (artifactId != null
+                        && Pattern.compile("(?<![\\w.-])" + Pattern.quote(artifactId) + "(?![\\w-])")
+                                .matcher(record.message())
+                                .find()) {
+                    return List.of(suspect, artifactId);
+                }
+            }
+            return List.of();
         }
         SymbolIndex own = self ? SymbolIndex.EMPTY : index(record.projectKey());
-        List<SymbolIndex> suspectIndexes = suspects.stream().map(this::index).toList();
         Matcher token = TOKEN.matcher(record.message());
         while (token.find()) {
             String name = token.group();
             if (name.startsWith("compiler.") || name.startsWith("kindname.")) {
                 continue;
             }
-            for (SymbolIndex suspect : suspectIndexes) {
-                if (suspect.names(name, own)) {
-                    return true;
+            for (String suspect : suspects) {
+                if (index(suspect).names(name, own)) {
+                    return List.of(suspect, name);
                 }
             }
         }
-        return false;
+        return List.of();
     }
 
     SymbolIndex index(String projectKey) {
