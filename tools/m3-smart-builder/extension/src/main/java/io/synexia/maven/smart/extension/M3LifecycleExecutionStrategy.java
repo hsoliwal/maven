@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 import javax.inject.Inject;
@@ -21,6 +22,7 @@ import javax.inject.Named;
 import javax.inject.Provider;
 import javax.inject.Singleton;
 import org.apache.maven.artifact.Artifact;
+import org.apache.maven.artifact.ArtifactUtils;
 import org.apache.maven.artifact.resolver.filter.CumulativeScopeArtifactFilter;
 import org.apache.maven.execution.ExecutionEvent;
 import org.apache.maven.execution.MavenSession;
@@ -46,14 +48,14 @@ import io.synexia.maven.polyglot.ModuleStateDb;
  * goals and cache misses. Each goal owns a separate receipt in the module DB.
  * Per-goal leases also support Maven 4's fragmented phase execution strategy.
  *
- * <p><strong>Limitation:</strong> {@code known(MojoExecution)} admits only the reviewed
- * versions maven-resources-plugin 3.3.1, maven-compiler-plugin 3.13.0 and 3.14.1, and
- * maven-jar-plugin 3.4.1 and 3.4.2. These are older than the versions this fork's Maven
- * core binds to the default lifecycle (resources 3.5.0, compiler 3.16.0 and jar 3.5.1, or
- * the inline plugin copies with {@code -Pplugins}). On those default bindings nothing is
- * reused: the first unlisted goal disables reuse for the rest of the project's invocation,
- * and every goal runs through the original runner. Reuse applies only when a project pins
- * one of the listed versions. See the module README.
+ * <p>{@code known(MojoExecution)} admits exact versions rather than version ranges.
+ * The fork-default resource and JAR versions must use content-based resource
+ * detection and main artifact attachment respectively. The new compiler version
+ * must use processor-free standard executions, without multi-release output.
+ * Goal preflight still validates inputs and outputs before any reuse.
+ * Unsupported versions, including unqualified inline plugin copies, and
+ * unsupported configurations use the original Maven runner.
+ * See the module README.
  */
 @Named
 @Singleton
@@ -111,25 +113,7 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
             try {
                 paths = paths(session, goal, root);
                 attachments = List.copyOf(project.getAttachedArtifacts());
-                var context = executors.get().newDependencyContext(session, List.of(goal));
-                Set<Artifact> reactor = new HashSet<>();
-                for (MavenProject member : session.getProjects()) {
-                    if (member.getArtifact() != null) reactor.add(member.getArtifact());
-                }
-                dependencies.resolveProjectDependencies(project, context.getScopesToCollectForCurrentProject(),
-                        context.getScopesToResolveForCurrentProject(), session, false, reactor);
-                Set<String> scopes = new HashSet<>(context.getScopesToCollectForCurrentProject());
-                scopes.addAll(context.getScopesToResolveForCurrentProject());
-                // The original MojoExecutor installs this filter only inside runner.run.
-                // Install the same filter before reading the resolved artifacts for reuse.
-                project.setArtifactFilter(scopes.isEmpty() ? null : new CumulativeScopeArtifactFilter(scopes));
-                resolved = new ArrayList<>();
-                // Maven's classpath order is observable when JARs contain the same class.
-                for (Artifact artifact : project.getArtifacts()) {
-                    if (artifact.getFile() == null) throw new IOException("unresolved dependency " + artifact.getId());
-                    Path file = artifact.getFile().toPath().toRealPath();
-                    resolved.add(file);
-                }
+                resolved = resolveEvidence(project, session, goal);
                 plugins.getPluginRealm(session, goal.getMojoDescriptor().getPluginDescriptor());
                 rejectProcessors(session, goal, resolved);
             } catch (Exception unsupported) {
@@ -199,6 +183,46 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
     }
 
 
+    private List<Path> resolveEvidence(MavenProject project, MavenSession session, MojoExecution goal)
+            throws IOException, LifecycleExecutionException {
+        var context = executors.get().newDependencyContext(session, List.of(goal));
+        var collecting = context.getScopesToCollectForCurrentProject();
+        var resolving = context.getScopesToResolveForCurrentProject();
+        Set<String> scopes = new HashSet<>(collecting);
+        scopes.addAll(resolving);
+        // In particular, resources have no dependency scopes. Resolving an
+        // empty scope into the live project erases the shared Maven resolution.
+        if (scopes.isEmpty()) return List.of();
+
+        MavenProject evidenceProject = isolatedDependencyProject(project);
+        Set<Artifact> reactor = new HashSet<>();
+        for (MavenProject member : session.getProjects()) {
+            if (member.getArtifact() != null) reactor.add(ArtifactUtils.copyArtifact(member.getArtifact()));
+        }
+        dependencies.resolveProjectDependencies(evidenceProject, collecting, resolving, session, false, reactor);
+        evidenceProject.setArtifactFilter(new CumulativeScopeArtifactFilter(scopes));
+        List<Path> paths = new ArrayList<>();
+        // Preserve the ordering used by the original Maven artifacts projection.
+        for (Artifact artifact : evidenceProject.getArtifacts()) {
+            if (artifact.getFile() == null) throw new IOException("unresolved dependency " + artifact.getId());
+            paths.add(artifact.getFile().toPath().toRealPath());
+        }
+        return List.copyOf(paths);
+    }
+
+    @SuppressWarnings("deprecation") // Maven 3 LifecycleDependencyResolver still mutates these legacy artifacts.
+    static MavenProject isolatedDependencyProject(MavenProject project) {
+        MavenProject evidenceProject = project.clone();
+        evidenceProject.setArtifact(ArtifactUtils.copyArtifactSafe(project.getArtifact()));
+        Set<Artifact> direct = project.getDependencyArtifacts();
+        if (direct != null) {
+            // MavenProject.clone() copies the set wrapper, not its mutable
+            // Artifact elements. The resolver can fill files, versions and trails.
+            evidenceProject.setDependencyArtifacts(ArtifactUtils.copyArtifacts(direct, new LinkedHashSet<>()));
+        }
+        return evidenceProject;
+    }
+
     /**
      * A pre-execution output hash can authorize a hit only when the existing
      * input receipt is already content-verified. On cold builds, invalidated
@@ -230,11 +254,11 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
                 || goal.getMojoDescriptor().isAggregator() || goal.getMojoDescriptor().isForking()
                 || !goal.getForkedExecutions().isEmpty()) return false;
         return switch (goal.getArtifactId()) {
-            case "maven-resources-plugin" -> Set.of("3.3.1").contains(goal.getVersion())
+            case "maven-resources-plugin" -> Set.of("3.3.1", "3.5.0").contains(goal.getVersion())
                     && Set.of("resources", "testResources").contains(goal.getGoal());
-            case "maven-compiler-plugin" -> Set.of("3.13.0", "3.14.1").contains(goal.getVersion())
+            case "maven-compiler-plugin" -> Set.of("3.13.0", "3.14.1", "3.16.0").contains(goal.getVersion())
                     && Set.of("compile", "testCompile").contains(goal.getGoal());
-            case "maven-jar-plugin" -> Set.of("3.4.1", "3.4.2").contains(goal.getVersion())
+            case "maven-jar-plugin" -> Set.of("3.4.1", "3.4.2", "3.5.1").contains(goal.getVersion())
                     && "jar".equals(goal.getGoal());
             default -> false;
         };
@@ -269,6 +293,10 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
         Path artifact = null;
         boolean testGoal = goal.getGoal().startsWith("test");
         if (goal.getArtifactId().equals("maven-resources-plugin")) {
+            if ("3.5.0".equals(goal.getVersion())
+                    && !"content".equals(value(evaluator, goal, "changeDetection", "content"))) {
+                throw new IOException("custom resource change detection");
+            }
             for (String name : List.of("resources", "filters")) {
                 Xpp3Dom configured = child(goal, name);
                 if (configured != null && configured.getChildCount() != 0) {
@@ -279,6 +307,27 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
             if (!output.equals(testGoal ? test : main)) throw new IOException("custom resources output");
             outputs.add(output);
         } else if (goal.getArtifactId().equals("maven-compiler-plugin")) {
+            if ("3.16.0".equals(goal.getVersion())) {
+                // The newer dependency and multi-execution state is not a general
+                // output witness. Limit reuse to the standard processor-free pair.
+                for (var plugin : project.getBuildPlugins()) {
+                    if (!"org.apache.maven.plugins".equals(plugin.getGroupId())
+                            || !"maven-compiler-plugin".equals(plugin.getArtifactId())) continue;
+                    for (var execution : plugin.getExecutions()) {
+                        if (execution.getGoals().stream().anyMatch(g -> "compile".equals(g) || "testCompile".equals(g))
+                                && !("default-compile".equals(execution.getId()) && execution.getGoals().equals(List.of("compile")))
+                                && !("default-testCompile".equals(execution.getId()) && execution.getGoals().equals(List.of("testCompile")))) {
+                            throw new IOException("custom compiler execution");
+                        }
+                    }
+                }
+                String standardId = testGoal ? "default-testCompile" : "default-compile";
+                if (!standardId.equals(goal.getExecutionId())
+                        || !explicitlyDisablesProcessing(session, goal, evaluator)
+                        || Boolean.parseBoolean(value(evaluator, goal, "multiReleaseOutput", "false"))) {
+                    throw new IOException("unqualified compiler 3.16.0 execution");
+                }
+            }
             for (String name : List.of("executable", "jdkToolchain", "annotationProcessorPaths",
                     "annotationProcessors", "compilerArgs", "compilerArguments", "compilerArgument",
                     "testCompilerArgument", "testCompilerArguments", "testCompilerArgs", "compileSourceRoots")) {
@@ -305,6 +354,11 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
             outputs.add(build.resolve("maven-status/maven-compiler-plugin/" + goal.getGoal() + "/" + goal.getExecutionId()));
             if (testGoal) inputs.add(main);
         } else {
+            if ("3.5.1".equals(goal.getVersion())
+                    && !"true".equalsIgnoreCase(value(evaluator, goal, "attach",
+                            property(session, "maven.jar.attach", "true")))) {
+                throw new IOException("non-attached jar");
+            }
             if (!value(evaluator, goal, "classifier", "").isEmpty()) throw new IOException("attached jar classifier");
             Path output = configuredPath(evaluator, goal, root, "outputDirectory", build);
             String name = value(evaluator, goal, "finalName", project.getBuild().getFinalName());
@@ -444,6 +498,11 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
         return session.getUserProperties().getProperty(name,
                 session.getSystemProperties().getProperty(name,
                         session.getCurrentProject().getProperties().getProperty(name, fallback)));
+    }
+
+    static boolean explicitlyDisablesProcessing(MavenSession session, MojoExecution goal,
+            PluginParameterExpressionEvaluator evaluator) throws Exception {
+        return "none".equals(value(evaluator, goal, "proc", property(session, "maven.compiler.proc", "")));
     }
 
     private static Xpp3Dom child(MojoExecution goal, String name) {
