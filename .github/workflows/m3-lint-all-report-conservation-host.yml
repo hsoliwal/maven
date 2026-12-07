@@ -58,8 +58,11 @@ jobs:
           python3 "$root/scripts/lint_all_receipt_boundary_source_sealed_20261207.py" \
             "$RUNNER_TEMP/m3-report-conservation/replayed-scope-conservation.java" \
             "$RUNNER_TEMP/m3-report-conservation/replayed-receipt-boundary.java"
+          python3 "$root/scripts/lint_all_publication_source_sealed_20261207.py" \
+            "$RUNNER_TEMP/m3-report-conservation/replayed-receipt-boundary.java" \
+            "$RUNNER_TEMP/m3-report-conservation/replayed-publication.java"
           cmp -s "impl/maven-cli/src/main/java/org/apache/maven/cling/invoker/mvn/LintAllReport.java" \
-            "$RUNNER_TEMP/m3-report-conservation/replayed-receipt-boundary.java"
+            "$RUNNER_TEMP/m3-report-conservation/replayed-publication.java"
           sha256sum "$root/resources/org/apache/maven/recipes/lintall/original.java.txt" \
             "$root/resources/org/apache/maven/recipes/lintall/expected.java.txt" \
             "$RUNNER_TEMP/m3-report-conservation/replayed.java" \
@@ -67,6 +70,7 @@ jobs:
             "$RUNNER_TEMP/m3-report-conservation/replayed-test-header.java" \
             "$RUNNER_TEMP/m3-report-conservation/replayed-scope-conservation.java" \
             "$RUNNER_TEMP/m3-report-conservation/replayed-receipt-boundary.java" \
+            "$RUNNER_TEMP/m3-report-conservation/replayed-publication.java" \
             | tee "$RUNNER_TEMP/m3-report-conservation/SOURCE_SHA256.txt"
           echo "SOURCE_PREIMAGE_EXACT_POSTIMAGE_MATCH=PASS"
       - name: Execute the actual OpenRewrite Maven recipe test on exact source
@@ -96,4 +100,5 @@ jobs:
             ${{ runner.temp }}/m3-report-conservation/replayed-test-header.java
             ${{ runner.temp }}/m3-report-conservation/replayed-scope-conservation.java
             ${{ runner.temp }}/m3-report-conservation/replayed-receipt-boundary.java
+            ${{ runner.temp }}/m3-report-conservation/replayed-publication.java
             ${{ runner.temp }}/m3-report-conservation/replayed.java
