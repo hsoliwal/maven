@@ -27,6 +27,7 @@ public final class AnalyzerXmlNormalizerContractTestMain {
             cpd(root);
             sarif(root);
             codeqlSarif(root);
+            sarifArtifactIdentity(root);
             semgrep(root);
             refusal(root);
             cli(root);
@@ -624,6 +625,46 @@ public final class AnalyzerXmlNormalizerContractTestMain {
                     "descriptor overflow must fail at its own budget guard");
         }
         System.out.println("M3_ANALYZER_CODEQL_SARIF_CONTRACT_PASS");
+    }
+
+    /** Preserve equivalent redundant references; refuse contradictory original artifact identities. */
+    private static void sarifArtifactIdentity(Path root) throws IOException {
+        String direct = "{\"uri\":\"src/A.java\",\"index\":0}";
+        String indexed = "[{\"location\":{\"uri\":\"src/A.java\",\"index\":0}}]";
+        String good = artifactIdentity(direct, indexed, "");
+        String result = sarifText(root, good);
+        check(result.contains("CodeQL.identity\tINFO\tsrc/A.java\t1\t1\t"), "redundant artifact identity");
+        check(result.equals(sarifText(root, artifactIdentity("{\"index\":0}", indexed, ""))),
+                "indexed-only artifact identity remains valid");
+        check(result.equals(sarifText(root, artifactIdentity("{\"uri\":\"src/A.java\"}", "[]", ""))),
+                "URI-only artifact identity remains valid");
+        String equivalent = artifactIdentity("{\"uri\":\"src/Space%20Name.java\",\"index\":0}",
+                "[{\"location\":{\"uri\":\"Space%20Name.java\",\"uriBaseId\":\"SOURCE\",\"index\":0}}]",
+                ",\"originalUriBaseIds\":{\"SOURCE\":{\"uri\":\"src/\"}}");
+        check(sarifText(root, equivalent).contains("\tsrc/Space Name.java\t1\t1\t"),
+                "compare resolved source identities rather than raw URI strings");
+        String[] invalid = {
+            artifactIdentity(direct, indexed.replace("src/A.java", "src/B.java"), ""),
+            artifactIdentity(direct.replace("\"index\":0", "\"index\":1"), indexed, ""),
+            artifactIdentity(direct, "[]", ""),
+            artifactIdentity(direct, "[{\"description\":{\"text\":\"unlocated\"}}]", ""),
+            artifactIdentity(direct, indexed.replace("src/A.java", "https://example.invalid/A.java"), ""),
+            artifactIdentity(direct, indexed.replace("src/A.java", "../outside.java"), ""),
+            artifactIdentity(direct, indexed.replace("\"index\":0", "\"uriBaseId\":\"UNKNOWN\",\"index\":0"), ""),
+            artifactIdentity(direct, indexed.replace("\"index\":0", "\"index\":1"), "")
+        };
+        for (String input : invalid) {
+            refusal(root, AnalyzerXmlNormalizer.Format.SARIF, AnalyzerXmlNormalizer.Status.PARTIAL, input);
+        }
+        System.out.println("M3_ANALYZER_SARIF_ARTIFACT_IDENTITY_CONTRACT_PASS");
+    }
+
+    private static String artifactIdentity(String location, String artifacts, String extra) {
+        return "{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"CodeQL\"}},"
+                + "\"artifacts\":" + artifacts + extra + ",\"results\":[{\"ruleId\":\"identity\","
+                + "\"level\":\"note\",\"message\":{\"text\":\"Original identity\"},\"locations\":[{"
+                + "\"physicalLocation\":{\"artifactLocation\":" + location
+                + ",\"region\":{\"startLine\":1,\"startColumn\":1}}}]}]}]}";
     }
 
     private static String sarifText(Path root, String json) throws IOException {

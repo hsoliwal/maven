@@ -111,19 +111,8 @@ final class SarifJsonReader {
             int column = 0;
             ArtifactPath location = candidate.location;
             if (location != null) {
-                if (location.uri == null && location.index >= 0) {
-                    if (location.index >= data.artifacts.size()) {
-                        throw new IOException("SARIF artifact index is outside the original run");
-                    }
-                    ArtifactPath indexed = data.artifacts.get(location.index);
-                    if (indexed.uri == null) {
-                        throw new IOException("SARIF indexed artifact has no supported source URI");
-                    }
-                    location = new ArtifactPath(indexed.uri, indexed.baseId, -1,
-                            location.line, location.column);
-                }
-                if (location.uri != null) {
-                    source = resolve(root, data, location.uri, location.baseId);
+                source = sourcePath(root, data, location);
+                if (!source.isEmpty()) {
                     line = location.line;
                     column = location.column;
                 }
@@ -146,6 +135,25 @@ final class SarifJsonReader {
             add(out, new Finding("SARIF.ToolExecutionError", Severity.ERROR, "", 0, 0,
                     "Original SARIF reports an unsuccessful tool invocation"));
         }
+    }
+
+    /** SARIF 2.1.0 sections 3.4.2 and 3.4.5: redundant references must agree. */
+    private static String sourcePath(Path root, Run data, ArtifactPath location) throws IOException {
+        if (location.index < 0) {
+            return location.uri == null ? "" : resolve(root, data, location.uri, location.baseId);
+        }
+        if (location.index >= data.artifacts.size()) {
+            throw new IOException("SARIF artifact index is outside the original run");
+        }
+        ArtifactPath indexed = data.artifacts.get(location.index);
+        if (indexed.uri == null) {
+            throw new IOException("SARIF indexed artifact has no supported source URI");
+        }
+        String source = resolve(root, data, indexed.uri, indexed.baseId);
+        if (location.uri != null && !source.equals(resolve(root, data, location.uri, location.baseId))) {
+            throw new IOException("conflicting SARIF source URI and artifact index");
+        }
+        return source;
     }
 
     private static void tool(JsonParser parser, Run data) throws IOException {
@@ -432,6 +440,9 @@ final class SarifJsonReader {
                 } else {
                     parser.skipChildren();
                 }
+            }
+            if (found != null && found.index >= 0 && found.index != data.artifacts.size()) {
+                throw new IOException("SARIF artifact location index disagrees with its table position");
             }
             data.artifacts.add(found == null ? new ArtifactPath(null, null, -1, 0, 0) : found);
         }
