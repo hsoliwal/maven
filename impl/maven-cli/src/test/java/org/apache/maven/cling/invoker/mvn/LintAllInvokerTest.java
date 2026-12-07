@@ -188,7 +188,7 @@ class LintAllInvokerTest extends MavenInvokerTestSupport {
         seed(
                 root,
                 "b",
-                "main\t1\t1\t3\t3\tjavax.tools",
+                "main\t1\t1\t2\t2\tjavax.tools\ntest\t1\t1\t1\t1\tjavax.tools",
                 List.of(
                         "main\tERROR\tcompiler.err.cant.resolve.location\tb/src/main/java/b/B.java\t7\t9\tcannot find symbol\tsymbol: class A",
                         "main\tERROR\tcompiler.err.cant.resolve.location\tb/src/main/java/b/B.java\t8\t9\tcannot find symbol\tsymbol: class A",
@@ -233,7 +233,13 @@ class LintAllInvokerTest extends MavenInvokerTestSupport {
     private static void seed(Path root, String module, String summary, List<String> rows) throws Exception {
         Path directory = Files.createDirectories(root.resolve(module).resolve("target/lint-all"));
         String id = G + ":" + module + "\t";
-        Files.writeString(directory.resolve(SUMMARY), SUMMARY_HEADER + (summary == null ? "" : id + summary + "\n"));
+        StringBuilder summaries = new StringBuilder(SUMMARY_HEADER);
+        if (summary != null) {
+            for (String row : summary.split("\n")) {
+                summaries.append(id).append(row).append('\n');
+            }
+        }
+        Files.writeString(directory.resolve(SUMMARY), summaries.toString());
         StringBuilder sb = new StringBuilder(DIAGNOSTICS_HEADER);
         for (String row : rows) {
             sb.append(id).append(row).append('\n');

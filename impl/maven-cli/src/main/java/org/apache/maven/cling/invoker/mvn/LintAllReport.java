@@ -325,12 +325,12 @@ public final class LintAllReport {
         } else if (module.compilations == 0 && module.rows.isEmpty()) {
             // the compiler ran in lint-all mode but compiled nothing: up to date, or no sources
             return "NOT_COMPILED";
-        } else if (module.sources > 0 && module.matched == 0) {
-            return "SKIPPED_NO_MATCH";
         } else if (module.errors > 0) {
             return "ERRORS";
         } else if (module.warnings > 0) {
             return "WARNINGS";
+        } else if (module.sources > 0 && module.matched == 0) {
+            return "SKIPPED_NO_MATCH";
         } else if (module.sources == 0 && module.rows.isEmpty()) {
             return "NO_SOURCES";
         }
@@ -359,6 +359,8 @@ public final class LintAllReport {
             Map<String, Integer> sh = checkedHeader(summaries, SUMMARY_COLUMNS);
             Map<String, Integer> dh = checkedHeader(findings, DIAGNOSTIC_COLUMNS);
             int sources = 0, matched = 0, seen = 0, recorded = 0;
+            // One summary per execution: preserve the producer's separate main/test lanes.
+            int[] remainingByScope = new int[2];
             for (String[] row : summaries.subList(1, summaries.size())) {
                 checkedRow(row, sh, module.input.id());
                 int s = number(cell(row, sh, "sources"));
@@ -373,6 +375,8 @@ public final class LintAllReport {
                 matched = Math.addExact(matched, m);
                 seen = Math.addExact(seen, d);
                 recorded = Math.addExact(recorded, r);
+                int scope = "test".equals(cell(row, sh, "scope")) ? 1 : 0;
+                remainingByScope[scope] = Math.addExact(remainingByScope[scope], r);
             }
             if (recorded != findings.size() - 1) {
                 throw new IllegalArgumentException("record count mismatch");
@@ -380,6 +384,11 @@ public final class LintAllReport {
             List<Row> accepted = new ArrayList<>();
             for (String[] row : findings.subList(1, findings.size())) {
                 checkedRow(row, dh, module.input.id());
+                int scope = "test".equals(cell(row, dh, "scope")) ? 1 : 0;
+                if (remainingByScope[scope] == 0) {
+                    throw new IllegalArgumentException("scope record count mismatch");
+                }
+                remainingByScope[scope]--;
                 String kind = cell(row, dh, "kind");
                 if (!KINDS.contains(kind)) {
                     throw new IllegalArgumentException("unknown severity");
@@ -504,8 +513,12 @@ public final class LintAllReport {
     }
 
     private static boolean testReports(Path directory, List<String> outputs) {
-        if (!Files.isDirectory(directory)) {
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) {
             return false;
+        }
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            outputs.add(directory.getFileName() + "=unreadable");
+            return true;
         }
         long[] totals = new long[4];
         int files = 0;
@@ -545,10 +558,19 @@ public final class LintAllReport {
                         if (!"testsuite".equals(reader.getLocalName())) {
                             throw new IOException("unexpected test report root");
                         }
-                        for (int i = 0; i < TEST_COUNTERS.size(); i++) {
+                        long[] counts = new long[TEST_COUNTERS.size()];
+                        for (int i = 0; i < counts.length; i++) {
                             String counter = TEST_COUNTERS.get(i);
                             String value = reader.getAttributeValue(null, counter);
-                            totals[i] = Math.addExact(totals[i], testCounter(value, "skipped".equals(counter)));
+                            counts[i] = testCounter(value, "skipped".equals(counter));
+                        }
+                        // Subtraction avoids overflow even at the largest admitted counter.
+                        if (counts[1] > counts[0] || counts[2] > counts[0] - counts[1]
+                                || counts[3] > counts[0] - counts[1] - counts[2]) {
+                            throw new IOException("inconsistent test report counters");
+                        }
+                        for (int i = 0; i < counts.length; i++) {
+                            totals[i] = Math.addExact(totals[i], counts[i]);
                         }
                         return;
                     }
