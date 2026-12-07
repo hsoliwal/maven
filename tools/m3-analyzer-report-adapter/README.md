@@ -2,11 +2,12 @@
 SPDX-FileCopyrightText: 2026 Contributors to the Synexia Project
 SPDX-License-Identifier: Apache-2.0
 -->
-# M3 Original Checkstyle/PMD XML Report Adapter
+# M3 Original Analyzer Report Adapter
 
 This standalone Java 17 artifact is separate from the Maven root reactor and
 does not change Maven's lifecycle or bundle analyzer binaries. It consumes
-original Checkstyle or PMD XML **after** the original analyzer has executed,
+original Checkstyle, PMD, SpotBugs or CPD XML, SARIF, Semgrep JSON, ECJ logs,
+or javac output **after** the original analyzer or compiler has executed,
 and emits the exact M3-STATIC-ANALYSIS-V1 report consumed by Maven's native
 M3StaticAnalysisService and Gradle's opt-in quality bridge.
 
@@ -50,8 +51,9 @@ to be an existing output directory; it does not execute any Checkstyle or PMD
 goal. The actual source owner may explicitly set COMPLETE only after the
 original analyzer has reported successful and complete execution.
 
-Exactly six arguments: format (CHECKSTYLE or PMD), **producer-attested**
-status (COMPLETE, PARTIAL or FAILED), project root, original XML input,
+Exactly six arguments: format (CHECKSTYLE, PMD, SPOTBUGS, CPD, SARIF,
+SEMGREP, ECJ or JAVAC), **producer-attested** status (COMPLETE, PARTIAL
+or FAILED), project root, original report input,
 normalized output, SHA-256 sidecar output. Parent output directories must
 already exist. The converter never invokes Checkstyle/PMD, opens source files,
 downloads tools, publishes Maven session receipts or rewrites source.
@@ -79,19 +81,20 @@ reintroduced. Processing/configuration errors prohibit COMPLETE; with a
 PARTIAL or FAILED source status, bounded project-wide error findings record
 that the original analyzer failed. Original provider logs remain authoritative.
 
-This milestone does NOT convert SpotBugs XML, CPD XML, Semgrep JSON or SARIF.
-Their schema-specific adapters require separate tests and licensing review.
+The format-specific sections below document all eight implemented adapters.
+Their original providers, execution status and licensing remain independent.
 
 ## Defensive boundary
 
-* Original XML and output each <=16 MiB, <=65,536 normalized findings and
+* Original report and output each <=16 MiB, <=65,536 normalized findings and
   <=16,384 characters per row.
 * DTD, external entities, instructions, unexpected XML nesting/namespaces,
   invalid severity/priority/location, unsafe/outside-project source paths,
   malformed UTF-8 and duplicate rows fail closed.
-* CLI requires project-local regular non-symlink XML input; no source files
-  are opened. Outputs must remain under an approved project root, without
-  symlink ancestors. Outputs use atomic replacement and a SHA-256 sidecar.
+* CLI requires a project-local regular non-symlink report input; no source
+  files are opened. Input and output ancestors below the approved project
+  root must not be symlinks. Outputs use atomic replacement and a SHA-256
+  sidecar. These admission checks do not isolate concurrent filesystem changes.
 * The digest proves byte identity only. It cannot authenticate the tool that
   ran, project source completeness, or authorize cache hits or goal skipping.
 
@@ -226,22 +229,42 @@ copied. License and NOTICE provenance: NOTICE-JACKSON.md.
 
 The original SARIF version must be exactly 2.1.0. For each run, the
 original tool.driver.name is retained as a prefix of the rule identifier,
-with the original result.ruleId following it. The rule/message/severity
-come from original results. Display mappings: SARIF error -> ERROR,
-warning -> WARNING, note/none -> INFO; the SARIF default when level is
-omitted is warning. A result with kind pass/notApplicable is not emitted
-as an issue. Other supported findings remain observational.
+with the required original result.ruleId following it. Display mappings:
+SARIF error -> ERROR, warning -> WARNING, note/none -> INFO. An explicit
+result.level wins. For a fail result without level, the exact matching
+driver rule's defaultConfiguration.level is used, then warning if no
+default exists. The reader retains at most 65,536 driver rule descriptors
+and validates unique identifiers, levels and supported ruleId/ruleIndex
+and rule.id/index associations. This subset requires unique exact descriptor
+identifiers; hierarchical subrule associations and duplicate descriptor ids
+disambiguated by index are wider SARIF forms that this adapter refuses.
+Results may precede tool metadata.
+A result with kind pass/notApplicable is not emitted as an issue.
+Other non-fail kinds default to none (INFO); an explicit different level
+is invalid. Findings remain observational.
 
 The canonical finding uses the **first physical source location** with a
 resolvable artifactLocation.uri or artifactLocation.index. Supported
 location inputs include project-relative source URIs, approved file: URIs,
 run.artifacts indexes, and originalUriBaseIds chains (maximum eight levels).
-These are resolved lexically under the explicit project root; remote,
+These are resolved lexically under the explicit project root; URI authorities
+(including scheme-less network-path references), remote,
 outside-project, unsupported/cyclic source references and malformed
 positions are refused. Unlocated results remain project-wide (empty path,
 line and column zero), not guessed Java source paths. Other SARIF
 locations/code flows and source snippets remain in the original SARIF
 rather than being silently projected into duplicate M3 findings.
+
+For original CodeQL reports that omit the entire originalUriBaseIds
+property, the exact case-sensitive base id `%SRCROOT%` denotes the
+explicit caller-selected project root. This is an adapter convention,
+not a globally reserved SARIF identifier. The caller must select the
+producer's actual source root (for CodeQL, the database source root),
+and keep the input and output reports within it. The adapter does not
+infer that root from the report directory or open source files to prove
+the association. Explicit maps, including an empty map, never activate
+this fallback. Other unknown bases and dangling map references are
+refused, and the same URI/containment checks apply to the fallback.
 
 Original message.text is preferred; message.markdown is used only as
 fallback. Text line breaks are normalized without storing source
@@ -266,11 +289,20 @@ for compatibility, but also accepts m3.analysis.format=SARIF. The Gradle
 quality bridge's existing m3NormalizeAnalyzerXml task accepts SARIF and
 provides the additive format-neutral originalReport property alias.
 
-**Scope limits:** this is not a full SARIF 2.1 validator. SARIF may encode
-logical-only locations, ruleIndex-only descriptors, external property
-references, multiple locations, explicit sourceRoot mappings, and
-message catalogs; unsupported forms are refused or retained only in the
-original source report, not claimed fully normalized. Actual original
+**Scope limits:** this is not a full SARIF 2.1 validator. The result still
+requires ruleId; extension/GUID descriptor lookup and invocation rule
+configuration overrides are not implemented. An omitted fail-result level
+is refused if its rule reference contains a toolComponent or guid, or if
+any invocation contains nonempty ruleConfigurationOverrides. This
+conservative rule includes unrelated overrides; explicit result levels
+need no inference. Logical-only locations, external property references,
+multiple locations and message catalogs remain unsupported or retained
+only in the original source report, not claimed fully normalized.
+The source-base convention and level precedence follow the supported
+subset of [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html)
+sections 3.4.4, 3.27.10 and 3.50.3; the
+[original CodeQL SARIF reference](https://docs.github.com/en/code-security/reference/code-scanning/codeql/codeql-cli/sarif-output)
+describes its driver defaults and abstract source locations. Actual original
 CodeQL/Semgrep SARIF golden fixtures, shaded artifact execution and
 Gradle TestKit/IDE qualification remain mandatory release gates.
 

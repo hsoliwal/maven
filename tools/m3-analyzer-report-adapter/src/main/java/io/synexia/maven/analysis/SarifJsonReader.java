@@ -25,7 +25,7 @@ import io.synexia.maven.analysis.AnalyzerXmlNormalizer.Status;
 
 /**
  * Bounded original SARIF 2.1.0 CodeQL/tool finding adapter. A single
- * streaming JSON pass retains only selected result metadata and URI bases,
+ * streaming JSON pass retains only selected result/rule metadata and URI bases,
  * not source contents, fixes, snippets or the original JSON object graph.
  * Unsupported or ambiguous source URIs fail closed.
  */
@@ -33,6 +33,7 @@ final class SarifJsonReader {
     private static final int MAX_RUNS = 64;
     private static final int MAX_BASES = 256;
     private static final int MAX_ARTIFACTS = 65_536;
+    private static final int MAX_RULES = 65_536;
     private static final int MAX_TEXT = 8_192;
 
     private SarifJsonReader() {}
@@ -122,12 +123,12 @@ final class SarifJsonReader {
                             location.line, location.column);
                 }
                 if (location.uri != null) {
-                    source = resolve(root, data.bases, location.uri, location.baseId);
+                    source = resolve(root, data, location.uri, location.baseId);
                     line = location.line;
                     column = location.column;
                 }
             }
-            Severity severity = switch (candidate.level) {
+            Severity severity = switch (level(data, candidate)) {
                 case "error" -> Severity.ERROR;
                 case "warning" -> Severity.WARNING;
                 case "note", "none" -> Severity.INFO;
@@ -163,6 +164,8 @@ final class SarifJsonReader {
                             throw new IOException("unrepresentable original SARIF tool name");
                         }
                         data.tool = name;
+                    } else if ("rules".equals(field)) {
+                        rules(parser, data);
                     } else {
                         parser.skipChildren();
                     }
@@ -171,6 +174,92 @@ final class SarifJsonReader {
                 parser.skipChildren();
             }
         }
+    }
+
+    /** Keep only the original driver descriptors needed to resolve an omitted result level. */
+    private static void rules(JsonParser parser, Run data) throws IOException {
+        expect(parser.currentToken(), JsonToken.START_ARRAY, "SARIF driver rules");
+        while (parser.nextToken() != JsonToken.END_ARRAY) {
+            if (data.rules.size() >= MAX_RULES) {
+                throw new IOException("SARIF rule descriptor budget exceeded");
+            }
+            expect(parser.currentToken(), JsonToken.START_OBJECT, "SARIF rule descriptor");
+            String id = null;
+            String level = null;
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                String field = name(parser);
+                parser.nextToken();
+                if ("id".equals(field)) {
+                    id = string(parser, "SARIF descriptor id");
+                } else if ("defaultConfiguration".equals(field)) {
+                    expect(parser.currentToken(), JsonToken.START_OBJECT, "SARIF rule default configuration");
+                    while (parser.nextToken() != JsonToken.END_OBJECT) {
+                        String key = name(parser);
+                        parser.nextToken();
+                        if ("level".equals(key)) {
+                            level = originalLevel(parser);
+                        } else {
+                            parser.skipChildren();
+                        }
+                    }
+                } else {
+                    parser.skipChildren();
+                }
+            }
+            if (id == null || id.isBlank()) {
+                throw new IOException("SARIF rule descriptor lacks identifier");
+            }
+            Rule rule = new Rule(id, level);
+            if (data.rulesById.putIfAbsent(id, rule) != null) {
+                throw new IOException("duplicate original SARIF rule descriptor");
+            }
+            data.rules.add(rule);
+        }
+    }
+
+    /** Resolve only exact driver references; unsupported configuration inference fails closed. */
+    private static String level(Run data, Candidate result) throws IOException {
+        if (result.referenceId != null && !result.rule.equals(result.referenceId)) {
+            throw new IOException("conflicting SARIF result rule identifiers");
+        }
+        if (result.ruleIndex >= 0 && result.referenceIndex >= 0
+                && result.ruleIndex != result.referenceIndex) {
+            throw new IOException("conflicting SARIF result rule indexes");
+        }
+        Rule descriptor = null;
+        if (!result.unsupportedReference) {
+            int index = result.referenceIndex >= 0 ? result.referenceIndex : result.ruleIndex;
+            if (index >= 0) {
+                if (index >= data.rules.size()) {
+                    throw new IOException("SARIF rule index is outside the original driver");
+                }
+                descriptor = data.rules.get(index);
+                if (!result.rule.equals(descriptor.id)) {
+                    throw new IOException("SARIF rule identifier and descriptor index disagree");
+                }
+            } else {
+                descriptor = data.rulesById.get(result.rule);
+            }
+        }
+        if (!"fail".equals(result.kind)) {
+            if (result.level != null && !"none".equals(result.level)) {
+                throw new IOException("non-fail SARIF result must have level none");
+            }
+            return "none";
+        }
+        if (result.level != null) {
+            return result.level;
+        }
+        if (result.unsupportedReference || data.ruleOverrides) {
+            throw new IOException("unsupported SARIF rule configuration inference");
+        }
+        if (descriptor == null) {
+            int component = result.rule.lastIndexOf('/');
+            if (component > 0 && data.rulesById.containsKey(result.rule.substring(0, component))) {
+                throw new IOException("unsupported hierarchical SARIF rule association");
+            }
+        }
+        return descriptor != null && descriptor.level != null ? descriptor.level : "warning";
     }
 
     private static void results(JsonParser parser, Run data, int existing) throws IOException {
@@ -190,7 +279,9 @@ final class SarifJsonReader {
                 parser.nextToken();
                 switch (field) {
                     case "ruleId" -> result.rule = string(parser, "SARIF ruleId");
-                    case "level" -> result.level = string(parser, "SARIF level");
+                    case "ruleIndex" -> result.ruleIndex = referenceIndex(parser, "SARIF ruleIndex");
+                    case "rule" -> ruleReference(parser, result);
+                    case "level" -> result.level = originalLevel(parser);
                     case "kind" -> result.kind = string(parser, "SARIF kind");
                     case "message" -> result.message = message(parser);
                     case "locations" -> result.location = locations(parser);
@@ -203,6 +294,28 @@ final class SarifJsonReader {
                 throw new IOException("unsupported SARIF result kind");
             }
             data.results.add(result);
+        }
+    }
+
+    private static void ruleReference(JsonParser parser, Candidate result) throws IOException {
+        expect(parser.currentToken(), JsonToken.START_OBJECT, "SARIF rule reference");
+        while (parser.nextToken() != JsonToken.END_OBJECT) {
+            String field = name(parser);
+            parser.nextToken();
+            switch (field) {
+                case "id" -> result.referenceId = string(parser, "SARIF rule reference id");
+                case "index" -> result.referenceIndex = referenceIndex(parser, "SARIF rule reference index");
+                case "guid" -> {
+                    string(parser, "SARIF rule reference guid");
+                    result.unsupportedReference = true;
+                }
+                case "toolComponent" -> {
+                    expect(parser.currentToken(), JsonToken.START_OBJECT, "SARIF rule tool component");
+                    result.unsupportedReference = true;
+                    parser.skipChildren();
+                }
+                default -> parser.skipChildren();
+            }
         }
     }
 
@@ -325,6 +438,7 @@ final class SarifJsonReader {
     }
 
     private static void bases(JsonParser parser, Run data) throws IOException {
+        data.basesSeen = true;
         expect(parser.currentToken(), JsonToken.START_OBJECT, "SARIF originalUriBaseIds");
         while (parser.nextToken() != JsonToken.END_OBJECT) {
             if (data.bases.size() >= MAX_BASES) {
@@ -365,6 +479,13 @@ final class SarifJsonReader {
                     } else {
                         expect(parser.currentToken(), JsonToken.VALUE_TRUE, "SARIF invocation result");
                     }
+                } else if ("ruleConfigurationOverrides".equals(field)) {
+                    expect(parser.currentToken(), JsonToken.START_ARRAY, "SARIF rule configuration overrides");
+                    while (parser.nextToken() != JsonToken.END_ARRAY) {
+                        expect(parser.currentToken(), JsonToken.START_OBJECT, "SARIF rule configuration override");
+                        data.ruleOverrides = true;
+                        parser.skipChildren();
+                    }
                 } else {
                     parser.skipChildren();
                 }
@@ -372,15 +493,19 @@ final class SarifJsonReader {
         }
     }
 
-    private static String resolve(Path root, Map<String, Base> bases, String uri, String id) throws IOException {
+    private static String resolve(Path root, Run data, String uri, String id) throws IOException {
         Path start = root;
+        // CodeQL convention: only a completely absent original map permits this caller-bound root.
+        if (!data.basesSeen && "%SRCROOT%".equals(id)) {
+            id = null;
+        }
         Set<String> visited = new HashSet<>();
         List<Base> parents = new ArrayList<>();
         while (id != null) {
             if (!visited.add(id) || visited.size() > 8) {
                 throw new IOException("cyclic or excessive SARIF URI base chain");
             }
-            Base base = bases.get(id);
+            Base base = data.bases.get(id);
             if (base == null) {
                 throw new IOException("unknown original SARIF source URI base");
             }
@@ -396,7 +521,9 @@ final class SarifJsonReader {
     private static Path resolvePath(Path start, String raw) throws IOException {
         try {
             URI uri = new URI(raw);
-            if (uri.isOpaque() || uri.getQuery() != null || uri.getFragment() != null
+            // A network-path reference must not lose its authority when mapped to a local Path.
+            if (uri.isOpaque() || uri.getRawAuthority() != null
+                    || uri.getQuery() != null || uri.getFragment() != null
                     || (uri.getScheme() != null && !"file".equalsIgnoreCase(uri.getScheme()))) {
                 throw new IOException("unsupported SARIF source URI");
             }
@@ -423,6 +550,26 @@ final class SarifJsonReader {
             throw new IOException(field + " must be positive");
         }
         return value;
+    }
+
+    private static int referenceIndex(JsonParser parser, String field) throws IOException {
+        if (parser.currentToken() != JsonToken.VALUE_NUMBER_INT) {
+            throw new IOException(field + " must be an integer");
+        }
+        int result = parser.getIntValue();
+        if (result < -1) {
+            throw new IOException(field + " must be at least -1");
+        }
+        return result;
+    }
+
+    private static String originalLevel(JsonParser parser) throws IOException {
+        String level = string(parser, "SARIF level");
+        if (!("error".equals(level) || "warning".equals(level)
+                || "note".equals(level) || "none".equals(level))) {
+            throw new IOException("unknown original SARIF level");
+        }
+        return level;
     }
 
     private static int nonnegative(JsonParser parser, String field) throws IOException {
@@ -469,19 +616,28 @@ final class SarifJsonReader {
         String tool;
         boolean resultsSeen;
         boolean failed;
+        boolean basesSeen;
+        boolean ruleOverrides;
         final List<Candidate> results = new ArrayList<>();
         final List<ArtifactPath> artifacts = new ArrayList<>();
         final Map<String, Base> bases = new HashMap<>();
+        final List<Rule> rules = new ArrayList<>();
+        final Map<String, Rule> rulesById = new HashMap<>();
     }
 
     private static final class Candidate {
         String rule;
-        String level = "warning"; // SARIF 2.1.0 default level when omitted.
+        String level; // Resolve omitted levels only after the complete original run has been read.
+        int ruleIndex = -1;
+        String referenceId;
+        int referenceIndex = -1;
+        boolean unsupportedReference;
         String kind = "fail";
         String message;
         ArtifactPath location;
     }
 
     private record Base(String uri, String parent) {}
+    private record Rule(String id, String level) {}
     private record ArtifactPath(String uri, String baseId, int index, int line, int column) {}
 }

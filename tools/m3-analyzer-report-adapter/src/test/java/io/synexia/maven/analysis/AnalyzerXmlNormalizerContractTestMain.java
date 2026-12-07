@@ -26,6 +26,7 @@ public final class AnalyzerXmlNormalizerContractTestMain {
             spotbugs(root);
             cpd(root);
             sarif(root);
+            codeqlSarif(root);
             semgrep(root);
             refusal(root);
             cli(root);
@@ -408,6 +409,25 @@ public final class AnalyzerXmlNormalizerContractTestMain {
         check(mapped.contains("Semgrep.rules.strict\tWARNING\tsrc/Nested.java\t1\t1\t"),
                 "nested original SARIF URI bases resolve without source reads");
 
+        String remoteRoot = "//original.invalid" + root.toUri().getRawPath();
+        refusal(root, AnalyzerXmlNormalizer.Format.SARIF, AnalyzerXmlNormalizer.Status.COMPLETE,
+                json.replace("src/A.java", remoteRoot + "src/A.java"));
+        refusal(root, AnalyzerXmlNormalizer.Format.SARIF, AnalyzerXmlNormalizer.Status.COMPLETE,
+                json.replace("src/B.java", remoteRoot + "src/B.java"));
+        refusal(root, AnalyzerXmlNormalizer.Format.SARIF, AnalyzerXmlNormalizer.Status.COMPLETE,
+                json.replace(root.toUri().toASCIIString(), remoteRoot));
+        refusal(root, AnalyzerXmlNormalizer.Format.SARIF, AnalyzerXmlNormalizer.Status.COMPLETE,
+                json.replace("src/A.java", "file:" + remoteRoot + "src/A.java"));
+        String localEncoded = new String(convert(root, AnalyzerXmlNormalizer.Format.SARIF,
+                AnalyzerXmlNormalizer.Status.COMPLETE,
+                json.replace("src/A.java", "src/Space%20Name.java")).bytes(), StandardCharsets.UTF_8);
+        check(localEncoded.contains("src/Space Name.java"), "local percent-encoded source URI retained");
+        String localFile = new String(convert(root, AnalyzerXmlNormalizer.Format.SARIF,
+                AnalyzerXmlNormalizer.Status.COMPLETE,
+                json.replace("src/A.java", root.resolve("src/Space Name.java").toUri().toASCIIString()))
+                .bytes(), StandardCharsets.UTF_8);
+        check(localFile.equals(localEncoded), "local file URI and relative source URI preserve identical facts");
+
         String failing = """
                 {"version":"2.1.0","runs":[{"tool":{"driver":{"name":"CodeQL"}},
                    "results":[],"invocations":[{"executionSuccessful":false}]}]}
@@ -467,6 +487,148 @@ public final class AnalyzerXmlNormalizerContractTestMain {
         refusal(root, AnalyzerXmlNormalizer.Format.SARIF,
                 AnalyzerXmlNormalizer.Status.COMPLETE, unresolvedIndex);
 
+    }
+
+    /** Selected original CodeQL 2.27.6 output shape; the separate runtime proof executes CodeQL itself. */
+    private static void codeqlSarif(Path root) throws Exception {
+        String descriptor = "{\"id\":\"java/synexia-parser-declaration\","
+                + "\"defaultConfiguration\":{\"enabled\":true,\"level\":\"note\"}}";
+        String ruleReference = "\"rule\":{\"id\":\"java/synexia-parser-declaration\",\"index\":0},";
+        String location = "\"uri\":\"io/synexia/gradle/quality/M3AnalysisV1.java\","
+                + "\"uriBaseId\":\"%SRCROOT%\",\"index\":0";
+        String result = "{\"ruleId\":\"java/synexia-parser-declaration\",\"ruleIndex\":0,"
+                + ruleReference + "\"message\":{\"text\":\"Public M3 analysis parser is present.\"},"
+                + "\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{" + location + "},"
+                + "\"region\":{\"startLine\":189,\"startColumn\":28,\"endColumn\":33}}}]}";
+        String metadata = "\"tool\":{\"driver\":{\"name\":\"CodeQL\",\"rules\":[" + descriptor + "]}},"
+                + "\"invocations\":[{\"executionSuccessful\":true}],"
+                + "\"artifacts\":[{\"location\":{" + location + "}}]";
+        String json = "{\"version\":\"2.1.0\",\"runs\":[{\"results\":[" + result + "]," + metadata + "}]}";
+        String expected = "CodeQL.java/synexia-parser-declaration\tINFO\t"
+                + "io/synexia/gradle/quality/M3AnalysisV1.java\t189\t28\t";
+        String output = sarifText(root, json);
+        check(output.contains(expected), "original CodeQL driver note and caller-bound source root retained");
+        check(output.equals(sarifText(root,
+                "{\"version\":\"2.1.0\",\"runs\":[{" + metadata + ",\"results\":[" + result + "]}]}")),
+                "original rule defaults do not depend on JSON field order");
+        String indexed = json.replace("\"artifactLocation\":{" + location + "}",
+                "\"artifactLocation\":{\"index\":0}");
+        check(!indexed.equals(json) && output.equals(sarifText(root, indexed)),
+                "implicit source root has identical direct and indexed artifact semantics");
+        check(sarifText(root, json.replace("\"level\":\"note\"", "\"level\":\"error\""))
+                .contains(expected.replace("\tINFO\t", "\tERROR\t")),
+                "original driver error default retained");
+        String explicit = json.replace("\"message\":", "\"level\":\"warning\",\"message\":");
+        check(sarifText(root, explicit).contains(expected.replace("\tINFO\t", "\tWARNING\t")),
+                "explicit original result level overrides its driver rule default");
+        check(sarifText(root, json.replace(",\"defaultConfiguration\":{\"enabled\":true,\"level\":\"note\"}", ""))
+                .contains(expected.replace("\tINFO\t", "\tWARNING\t")),
+                "missing driver default preserves original fail-result warning fallback");
+        String noIndex = json.replace("\"ruleIndex\":0,", "").replace(ruleReference, "");
+        check(output.equals(sarifText(root, noIndex)), "exact rule identifier resolves its unique driver default");
+        check(sarifText(root, noIndex.replace(",\"rules\":[" + descriptor + "]", ""))
+                .contains(expected.replace("\tINFO\t", "\tWARNING\t")),
+                "reports without rule metadata keep the original warning fallback");
+        check(output.equals(sarifText(root, json.replace("\"ruleIndex\":0,", "\"ruleIndex\":-1,"))),
+                "explicit absent legacy index does not override the supported rule reference");
+
+        String mapped = json.replace("\"results\":", "\"originalUriBaseIds\":{\"%SRCROOT%\":{\"uri\":\""
+                + root.resolve("mapped").toUri().toASCIIString() + "/\"}},\"results\":");
+        check(sarifText(root, mapped).contains(expected.replace("\tio/", "\tmapped/io/")),
+                "explicit source maps retain their original mapping instead of the fallback");
+        String override = "\"ruleConfigurationOverrides\":[{\"descriptor\":{\"index\":0},"
+                + "\"configuration\":{\"level\":\"error\"}}],";
+        String withOverride = json.replace("\"executionSuccessful\":", override + "\"executionSuccessful\":");
+        String component = "\"toolComponent\":{\"index\":0},";
+        String withComponent = json.replace(ruleReference, ruleReference.replace("{\"id\":", "{" + component + "\"id\":"));
+        check(sarifText(root, explicit.replace("\"executionSuccessful\":", override + "\"executionSuccessful\":"))
+                .contains(expected.replace("\tINFO\t", "\tWARNING\t")),
+                "explicit severity does not require invocation override inference");
+        check(sarifText(root, withComponent.replace("\"message\":", "\"level\":\"warning\",\"message\":"))
+                .contains(expected.replace("\tINFO\t", "\tWARNING\t")),
+                "explicit severity does not require extension descriptor inference");
+        check(output.equals(sarifText(root, json.replace("\"executionSuccessful\":",
+                "\"ruleConfigurationOverrides\":[],\"executionSuccessful\":"))),
+                "empty override arrays introduce no configuration inference");
+        for (String kind : new String[] {"open", "informational", "review"}) {
+            String observation = json.replace("\"message\":", "\"kind\":\"" + kind + "\",\"message\":");
+            check(sarifText(root, observation.replace("\"level\":\"note\"", "\"level\":\"error\""))
+                    .contains(expected), "non-fail omitted level is none, independent of rule default: " + kind);
+            refusal(root, AnalyzerXmlNormalizer.Format.SARIF, AnalyzerXmlNormalizer.Status.COMPLETE,
+                    observation.replace("\"message\":", "\"level\":\"warning\",\"message\":"));
+        }
+        String hierarchical = noIndex.replace("\"ruleId\":\"java/synexia-parser-declaration\"",
+                "\"ruleId\":\"java/synexia-parser-declaration/sub\"");
+        try {
+            sarifText(root, hierarchical);
+            throw new AssertionError("unsupported hierarchical default inferred as warning");
+        } catch (IOException expectedHierarchy) {
+            check(expectedHierarchy.getMessage().contains("unsupported hierarchical SARIF rule association"),
+                    "id-only hierarchy must reach the documented inference refusal");
+        }
+        String outOfRange = json.replace("\"ruleIndex\":0", "\"ruleIndex\":1")
+                .replace(ruleReference, ruleReference.replace("\"index\":0", "\"index\":1"));
+        try {
+            sarifText(root, outOfRange);
+            throw new AssertionError("out-of-range descriptor index accepted");
+        } catch (IOException expectedIndex) {
+            check(expectedIndex.getMessage().contains("rule index is outside the original driver"),
+                    "equal invalid indexes must reach the descriptor bounds guard");
+        }
+        String[] invalid = {
+            json.replace("%SRCROOT%", "%OTHER%"),
+            json.replace("%SRCROOT%", "%srcroot%"),
+            json.replace("\"results\":", "\"originalUriBaseIds\":{},\"results\":"),
+            json.replace("\"results\":", "\"originalUriBaseIds\":{\"OTHER\":{\"uri\":\"src/\"}},\"results\":"),
+            json.replace("\"results\":", "\"originalUriBaseIds\":{\"%SRCROOT%\":{\"uri\":\"src/\","
+                    + "\"uriBaseId\":\"MISSING\"}},\"results\":"),
+            json.replace("io/synexia/gradle/quality/M3AnalysisV1.java", "../outside.java"),
+            json.replace("io/synexia/gradle/quality/M3AnalysisV1.java", "//original.invalid/source.java"),
+            json.replace("io/synexia/gradle/quality/M3AnalysisV1.java", "https://original.invalid/source.java"),
+            json.replace("\"rules\":[" + descriptor + "]", "\"rules\":[" + descriptor + "," + descriptor + "]"),
+            json.replace("\"level\":\"note\"", "\"level\":\"fatal\""),
+            json.replace("\"defaultConfiguration\":{\"enabled\":true,\"level\":\"note\"}", "\"defaultConfiguration\":[]"),
+            json.replace("\"ruleIndex\":0", "\"ruleIndex\":1"),
+            json.replace("\"ruleIndex\":0", "\"ruleIndex\":-2"),
+            json.replace(ruleReference, ruleReference.replace("\"index\":0", "\"index\":1")),
+            json.replace(ruleReference, ruleReference.replace("java/synexia-parser-declaration", "other.rule")),
+            json.replace(descriptor, descriptor.replace("java/synexia-parser-declaration", "other.rule")),
+            json.replace("\"ruleId\":\"java/synexia-parser-declaration\",", ""),
+            json.replace(result, result.replace("java/synexia-parser-declaration", "java/synexia-parser-declaration/sub")),
+            withOverride,
+            withComponent,
+            json.replace(ruleReference, ruleReference.replace("{\"id\":",
+                    "{\"guid\":\"11111111-1111-1111-8888-111111111111\",\"id\":"))
+        };
+        for (String refused : invalid) {
+            check(!refused.equals(json), "each CodeQL refusal fixture must alter the original shape");
+            refusal(root, AnalyzerXmlNormalizer.Format.SARIF, AnalyzerXmlNormalizer.Status.COMPLETE, refused);
+        }
+        StringBuilder oversized = new StringBuilder("{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{"
+                + "\"name\":\"CodeQL\",\"rules\":[");
+        for (int i = 0; i <= 65_536; i++) {
+            if (i != 0) {
+                oversized.append(',');
+            }
+            oversized.append("{\"id\":\"rule.").append(i).append("\"}");
+        }
+        oversized.append("]}},\"results\":[]}]}");
+        String atLimit = oversized.toString().replace(",{\"id\":\"rule.65536\"}", "");
+        check(convert(root, AnalyzerXmlNormalizer.Format.SARIF, AnalyzerXmlNormalizer.Status.COMPLETE,
+                atLimit).count() == 0, "exact descriptor budget is admitted");
+        try {
+            sarifText(root, oversized.toString());
+            throw new AssertionError("oversized descriptor set accepted");
+        } catch (IOException expectedBudget) {
+            check(expectedBudget.getMessage().contains("rule descriptor budget exceeded"),
+                    "descriptor overflow must fail at its own budget guard");
+        }
+        System.out.println("M3_ANALYZER_CODEQL_SARIF_CONTRACT_PASS");
+    }
+
+    private static String sarifText(Path root, String json) throws IOException {
+        return new String(convert(root, AnalyzerXmlNormalizer.Format.SARIF,
+                AnalyzerXmlNormalizer.Status.COMPLETE, json).bytes(), StandardCharsets.UTF_8);
     }
 
     private static void semgrep(Path root) throws Exception {
@@ -752,6 +914,7 @@ public final class AnalyzerXmlNormalizerContractTestMain {
             // No writes outside the project root.
         }
         cliLinkedInputAncestors(root, input, report, digest);
+        cliInputAncestor(root);
     }
 
     private static void cliLinkedInputAncestors(Path root, Path input, Path report, Path digest) throws Exception {
@@ -802,6 +965,35 @@ public final class AnalyzerXmlNormalizerContractTestMain {
             throw new AssertionError("linked input ancestor accepted");
         } catch (IOException expected) {
             check("symlinked input ancestor refused".equals(expected.getMessage()), "specific input ancestor refusal");
+        }
+    }
+
+    /** The link points only to another fixture directory in the same temporary project. */
+    private static void cliInputAncestor(Path root) throws Exception {
+        Path link = root.resolve("linked-reports");
+        try {
+            Files.createSymbolicLink(link, root.resolve("target"));
+        } catch (UnsupportedOperationException | IOException unavailable) {
+            System.out.println("M3_ANALYZER_SYMLINK_CONTRACT_SKIP: " + unavailable.getClass().getSimpleName());
+            return;
+        }
+        Path report = root.resolve("target/linked-input.tsv");
+        Path digest = root.resolve("target/linked-input.sha256");
+        try {
+            try {
+                NormalizeCli.main(new String[] {
+                        "CHECKSTYLE", "COMPLETE", root.toString(),
+                        link.resolve("original.xml").toString(), report.toString(), digest.toString()
+                });
+                throw new AssertionError("symlinked input ancestor accepted");
+            } catch (IOException expected) {
+                check(expected.getMessage().contains("symlinked input ancestor"),
+                        "input ancestor refusal must precede report publication");
+            }
+            check(!Files.exists(report) && !Files.exists(digest), "refused input must publish no output");
+            System.out.println("M3_ANALYZER_SYMLINK_CONTRACT_PASS");
+        } finally {
+            Files.deleteIfExists(link);
         }
     }
 
