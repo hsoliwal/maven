@@ -43,6 +43,22 @@ public final class BuildHookMojo extends AbstractMojo {
     private File jniLib;
     @Parameter(property = "m3.smart.modelPath")
     private File modelPath;
+    @Parameter(property = "m3.smart.modelUrl")
+    private String modelUrl;
+    @Parameter(property = "m3.smart.modelSha256")
+    private String modelSha256;
+    @Parameter(property = "m3.smart.modelBytes")
+    private String modelBytes;
+    @Parameter(property = "m3.smart.modelCacheDir")
+    private String modelCacheDir;
+    @Parameter(property = "m3.smart.modelFollowRedirects")
+    private String modelFollowRedirects;
+    @Parameter(property = "m3.smart.modelDownloadTimeoutSeconds")
+    private String modelDownloadTimeoutSeconds;
+    @Parameter(property = "m3.smart.llmAllowDownloads", defaultValue = "false")
+    private boolean llmAllowDownloads;
+    @Parameter(defaultValue = "${session.request.offline}", readonly = true)
+    private boolean offline;
     @Parameter(property = "m3.smart.llmTimeoutSeconds", defaultValue = "120")
     private int llmTimeoutSeconds;
     @Parameter(property = "m3.smart.summarizer")
@@ -71,6 +87,14 @@ public final class BuildHookMojo extends AbstractMojo {
         add(args, "--llama-bin", llamaBin);
         add(args, "--jni-lib", jniLib);
         add(args, "--model", modelPath);
+        if (modelUrl != null) args.addAll(List.of("--model-url", modelUrl));
+        if (modelSha256 != null) args.addAll(List.of("--model-sha256", modelSha256));
+        if (modelBytes != null) args.addAll(List.of("--model-bytes", modelBytes));
+        if (modelCacheDir != null) args.addAll(List.of("--model-cache-dir", modelCacheDir));
+        if (modelFollowRedirects != null) args.addAll(List.of("--model-follow-redirects", modelFollowRedirects));
+        if (modelDownloadTimeoutSeconds != null)
+            args.addAll(List.of("--model-download-timeout-seconds", modelDownloadTimeoutSeconds));
+        args.addAll(List.of("--offline", Boolean.toString(offline || !llmAllowDownloads)));
         if (summarizer != null && !summarizer.isBlank()) {
             args.addAll(List.of("--summarizer", summarizer));
             if (summarizerTimeoutSeconds != null) args.addAll(List.of("--summarizer-timeout-seconds", summarizerTimeoutSeconds.toString()));

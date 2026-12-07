@@ -16,7 +16,7 @@ import java.util.Set;
 public final class BuildHookMain {
     private static final Set<String> OPTIONS = Set.of("--phase", "--project-dir", "--build-dir",
             "--build-outcome", "--log-file", "--source-root", "--backend", "--chrome-llm-jar",
-            "--llama-bin", "--jni-lib", "--model", "--timeout-seconds",
+            "--llama-bin", "--jni-lib", "--model", "--offline", "--timeout-seconds",
             "--require-atom-pattern", "--atom-pattern-manifest",
             "--preparation-required", "--preparation-report",
             "--summarizer", "--summarizer-timeout-seconds");
@@ -141,11 +141,15 @@ public final class BuildHookMain {
                 // Complete source/receipt admission before provider construction or inference.
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException("build advice interrupted");
                 if (!admissionRejected && Set.of("cli", "jni").contains(provider)) {
-                    McpAdviser.Config nativeProvider = new McpAdviser.Config(
-                            path(base, required(options, "--chrome-llm-jar")), provider,
-                            path(base, required(options, provider.equals("jni") ? "--jni-lib" : "--llama-bin")),
-                            path(base, required(options, "--model")), timeout);
-                    candidate = McpAdviser.propose(nativeProvider, prompt);
+                    Path module = path(base, required(options, "--chrome-llm-jar"));
+                    Path binary = path(base, required(options, provider.equals("jni") ? "--jni-lib" : "--llama-bin"));
+                    if (McpAdviser.MODEL_ARTIFACT_OPTIONS.stream().anyMatch(options::containsKey)) {
+                        candidate = McpAdviser.proposePinnedModel(module, provider, binary, options, timeout, prompt);
+                    } else {
+                        McpAdviser.Config nativeProvider = new McpAdviser.Config(module, provider, binary,
+                                path(base, required(options, "--model")), timeout);
+                        candidate = McpAdviser.propose(nativeProvider, prompt);
+                    }
                 }
             } catch (InterruptedException interrupted) {
                 adviceStatus = "failed";
@@ -282,7 +286,8 @@ public final class BuildHookMain {
 
     private static void rejectIrrelevantOptions(Map<String, String> options, String provider) {
         Set<String> nativeOptions = Set.of("--llama-bin", "--jni-lib", "--model");
-        if (provider.equals("none") && nativeOptions.stream().anyMatch(options::containsKey))
+        if (provider.equals("none") && (nativeOptions.stream().anyMatch(options::containsKey)
+                || McpAdviser.MODEL_ARTIFACT_OPTIONS.stream().anyMatch(options::containsKey)))
             throw new IllegalArgumentException("native controls require cli or jni");
         if (!options.containsKey("--summarizer") && options.containsKey("--summarizer-timeout-seconds"))
             throw new IllegalArgumentException("summarizer timeout requires a summarizer");
@@ -296,7 +301,8 @@ public final class BuildHookMain {
         if (args.length % 2 != 0) throw new IllegalArgumentException("expected option/value pairs");
         Map<String, String> result = new LinkedHashMap<>();
         for (int i = 0; i < args.length; i += 2) {
-            if (!OPTIONS.contains(args[i]) || result.putIfAbsent(args[i], args[i + 1]) != null)
+            if ((!OPTIONS.contains(args[i]) && !McpAdviser.MODEL_ARTIFACT_OPTIONS.contains(args[i]))
+                    || result.putIfAbsent(args[i], args[i + 1]) != null)
                 throw new IllegalArgumentException("unknown or repeated option");
         }
         return result;

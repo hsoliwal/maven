@@ -39,6 +39,45 @@ mvn io.synexia:m3-smart-maven-plugin:0.1.0-SNAPSHOT:build-hook \
 `validate`, and to `verify` for analysing a successful build. The lifecycle can stop before `verify`, so diagnosing
 a failed build needs an explicit post step after Maven.
 
+### A reusable model for lifecycle hooks
+
+For both lifecycle hooks, select an existing GGUF with `m3.smart.modelPath`, or
+provide an approved artifact's HTTPS URL (`m3.smart.modelUrl`), exact lowercase
+SHA-256 (`m3.smart.modelSha256`), exact byte count (`m3.smart.modelBytes`) and
+absolute cache directory (`m3.smart.modelCacheDir`). ChromeLLM verifies the
+cached bytes before reuse. A cache miss permits a download only when
+`m3.smart.llmAllowDownloads=true` and the Maven session is online. Maven `-o`
+also takes precedence when that property is enabled. Redirects require explicit
+`m3.smart.modelFollowRedirects=true`. The installed native executable or JNI
+library and ChromeLLM JAR use their existing properties.
+
+The standalone hook accepts the same tuple as `--model-url`, `--model-sha256`,
+`--model-bytes` and `--model-cache-dir`. It defaults to offline reuse, with
+`--offline false` enabling first-use acquisition. For an online cache miss,
+`m3.smart.modelDownloadTimeoutSeconds` (`--model-download-timeout-seconds`)
+allows 1–3,600 seconds for acquisition, defaulting to 3,600. The native
+inference request keeps its existing `m3.smart.llmTimeoutSeconds` budget.
+
+On the first build, supply the URL, digest and exact byte count for the model
+you have selected. Use an empty or existing cache directory. Run this with the
+fork's Smart Builder extension and plugin installed:
+
+```sh
+mvn -Dchromellm.advice=true -Dm3.smart.llmBackend=cli \
+  -Dm3.smart.chromeLlmJar="$CHROMELLM_JAR" -Dm3.smart.llamaBin="$LLAMA_CLI" \
+  -Dm3.smart.modelUrl="$MODEL_URL" -Dm3.smart.modelSha256="$MODEL_SHA256" \
+  -Dm3.smart.modelBytes="$MODEL_BYTES" -Dm3.smart.modelCacheDir="$MODEL_CACHE" \
+  -Dm3.smart.modelDownloadTimeoutSeconds=3600 -Dm3.smart.llmAllowDownloads=true verify
+```
+
+For subsequent builds, keep the same model settings and omit the download
+permission. Maven `-o` also selects offline reuse. The pre-build and post-build
+hooks use the same `<sha256>.gguf` cache entry. An interrupted cold build can
+retry with the original command. For separate prefetching, the existing
+`m3:provision` goal accepts a license-approved `model-gguf` manifest row and
+writes the same digest-named file. The [optional build suggestions guide](../../../docs/M3_OPTIONAL_BUILD_SUGGESTIONS.md)
+describes the shared artifact settings and size limits.
+
 ### CPU summarizer and lifecycle binding
 
 `--summarizer "<command line>"` (Maven: `m3.smart.summarizer`) adds a CPU summarizer of the operator's choice:

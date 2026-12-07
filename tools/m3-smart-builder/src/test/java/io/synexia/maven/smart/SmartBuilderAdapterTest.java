@@ -193,6 +193,58 @@ public final class SmartBuilderAdapterTest {
                         "Maven adapter must select the real provider protocol arguments: " + name);
                 count++;
             }
+            Path observed = cache.resolve("lazy-fixture.gguf.arguments");
+            set(hook, "modelPath", null);
+            set(hook, "modelUrl", "https://example.invalid/licensed.gguf");
+            set(hook, "modelSha256", digest);
+            set(hook, "modelBytes", "4500000000");
+            set(hook, "modelCacheDir", cache.toString());
+            hook.execute();
+            String selected = Files.readString(observed);
+            require(selected.contains("--model-bytes=4500000000") && selected.contains(digest)
+                    && selected.contains("--model-max-bytes=4500000000") && selected.contains("--offline=true")
+                    && selected.contains("--model-follow-redirects=false"), "pinned 4 GB model with offline defaults");
+            set(hook, "llmAllowDownloads", true);
+            hook.execute();
+            require(Files.readString(observed).contains("--offline=false")
+                    && Files.readString(observed).contains("--model-download-timeout-seconds=3600"),
+                    "first-use model transfer has its own bounded online deadline");
+            set(hook, "modelDownloadTimeoutSeconds", "10");
+            set(hook, "modelUrl", "https://example.invalid/slow-model.gguf");
+            set(hook, "llmTimeoutSeconds", 1);
+            hook.execute(); // The fixture takes 1.5 seconds before producing advice.
+            require(Files.readString(observed).contains("--model-download-timeout-seconds=10"),
+                    "cold model transfer can outlast the independent inference timeout");
+            Files.write(cache.resolve(digest + ".gguf"), bytes);
+            set(hook, "failOnError", false);
+            hook.execute();
+            Path report = build.resolve("m3-smart/post-build.json");
+            require(Files.readString(observed).contains("--model-download-timeout-seconds=1")
+                    && Files.readString(report).contains("\"adviceStatus\":\"failed\""),
+                    "warm-cache advice retains its short wall timeout");
+            set(hook, "llmTimeoutSeconds", 7);
+            set(hook, "modelUrl", "https://example.invalid/licensed.gguf");
+            set(hook, "offline", true);
+            hook.execute();
+            require(Files.readString(observed).contains("--offline=true")
+                    && Files.readString(report).contains("\"adviceStatus\":\"available\""),
+                    "subsequent offline execution reuses its normal budget");
+            Files.delete(observed);
+            set(hook, "modelPath", model.toFile());
+            hook.execute();
+            require(!Files.exists(observed) && Files.readString(report).contains("\"adviceStatus\":\"failed\""),
+                    "competing model sources refused before launch without failing the optional build");
+            set(hook, "modelPath", null);
+            set(hook, "modelSha256", "missing-digest");
+            hook.execute();
+            require(!Files.exists(observed) && Files.readString(report).contains("\"buildOutcome\":\"failure\""),
+                    "invalid integrity pin leaves the observed build result intact");
+            set(hook, "modelSha256", digest);
+            set(hook, "modelDownloadTimeoutSeconds", "3601");
+            hook.execute();
+            require(!Files.exists(observed) && Files.readString(report).contains("\"adviceStatus\":\"failed\""),
+                    "out-of-range acquisition timeout refused before the provider starts");
+            count += 8;
         }
         System.out.println("M3 SMART ADAPTER TESTS PASS: " + count);
     }

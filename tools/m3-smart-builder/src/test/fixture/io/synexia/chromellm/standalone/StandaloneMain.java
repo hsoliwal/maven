@@ -69,6 +69,10 @@ public final class StandaloneMain {
         if (!lines.readLine().contains("notifications/initialized")) throw new IllegalArgumentException("expected notification");
         String call = lines.readLine();
         if (!call.contains("infer_text")) throw new IllegalArgumentException("expected infer_text");
+        if (options.getOrDefault("--model-url", "").endsWith("/slow-model.gguf")) {
+            if (!call.contains("\"timeoutSeconds\":1")) throw new IllegalArgumentException("inference timeout changed");
+            Thread.sleep(1500);
+        }
         if (call.contains("FIXTURE_DESCENDANT")) {
             Path java = Path.of(System.getProperty("java.home"), "bin",
                     System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java");
