@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.stream.Collectors;
@@ -103,6 +104,39 @@ public final class LintAll {
             }
         }
         return applied;
+    }
+
+    /**
+     * Rejects explicit Maven publishing goals before lenient diagnostic options are applied.
+     *
+     * <p>Check the effective goal list after Maven settings alias expansion. This protects
+     * explicit install/deploy/site-deploy invocations (including plugin-qualified goals and
+     * execution ids), regardless of -fn or whether diagnostic mode was enabled with a flag
+     * or a compiler property. It is not a model of arbitrary POM-bound plugin side effects.
+     */
+    public static void rejectPublicationGoals(List<String> goals) {
+        for (String goal : goals) {
+            if (goal == null || goal.isBlank()) {
+                throw new IllegalArgumentException("--lint-all requires a nonempty Maven goal");
+            }
+            String normalized = goal.strip().toLowerCase(Locale.ROOT);
+            int executionId = normalized.indexOf('@');
+            if (executionId >= 0) {
+                normalized = normalized.substring(0, executionId);
+            }
+            String action = normalized.substring(normalized.lastIndexOf(':') + 1);
+            boolean publication = switch (action) {
+                case "install", "install-file", "deploy", "deploy-file", "site-deploy" -> true;
+                default -> false;
+            };
+            boolean release = ("prepare".equals(action) || "perform".equals(action))
+                    && (normalized.startsWith("release:") || normalized.contains(":maven-release-plugin:"));
+            if (publication || release) {
+                throw new IllegalArgumentException(
+                        "--lint-all is diagnostic-only; publishing goal is prohibited: " + goal
+                                + ". Run a separate verified build without --lint-all.");
+            }
+        }
     }
 
     /**
