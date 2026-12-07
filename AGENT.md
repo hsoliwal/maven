@@ -45,3 +45,15 @@ Before composing an atom, classify its algorithm and architectural pattern again
 Interfaces and signatures are the semantic skeleton; inline Javadoc and source-bound catalogue entries are persistent machine memory. Agents must retrieve this memory before changing code. Document each meaningful file atom and its composition graph, update just the affected dependency closure, revalidate bottom-up, and demonstrate bounded deterministic idempotence; no “best possible code” claim follows from atomization alone.
 
 **Canonical additive specification:** [SYNEXIA-MOP-SEMANTIC-ATOM-ALGEBRA-1](https://github.com/hsoliwal/com.synexia/blob/policy/mop-agent-history-20261118/docs/M3-SCALE/invariants/SYNEXIA-MOP-SEMANTIC-ATOM-ALGEBRA-1.md). This is an implementation obligation, **not** evidence of completed repository-wide atomization, exhaustive history review, or a qualified runtime build.
+
+
+## Owner directive — MOP / M3Scale scaffolding lock (2026-12-06)
+<!-- MOP-SCAFFOLDING-LOCK-20261206 -->
+
+M3Scale is the scaffolding protocol for Machine-Oriented Programming; FLLDCIM is its fractal traversal and verified convergence mechanism. Code becomes protocol. The following immutable owner-approved companion is mandatory for engineering tasks in this repository, subordinate to locked M3Scale and existing stricter product, rights, history and admission constraints:
+
+- [Pinned doctrine](https://github.com/hsoliwal/com.synexia/blob/7b62589b93a4c7783b67a01ddb3a19ad6c56493d/docs/M3-SCALE/invariants/mop-scaffolding-20261206/DOCTRINE.md) — Git blob `29a6d2520622edd4f0f83b0e9a0af0f1419bfab8`.
+- [All 15 pinned laws](https://github.com/hsoliwal/com.synexia/blob/7b62589b93a4c7783b67a01ddb3a19ad6c56493d/docs/M3-SCALE/invariants/mop-scaffolding-20261206/LAWS.tsv) — Git blob `1f76e58e8df9a110dec37f6c94cb0b030622721e`.
+- Central authority commit: `7b62589b93a4c7783b67a01ddb3a19ad6c56493d`; [central adoption PR](https://github.com/hsoliwal/com.synexia/pull/20475).
+
+Inventory and freeze contracts; atomize cohesive behavioral leaves; compose upstream operations; prepare independent sealed-file candidates in bounded parallelism; index raw SHA-256, structural hash, normalized logic hash and SimHash separately; patternize, annotate and document; verify diff -> lint -> compile -> configured tests -> required runtime; consolidate dependency-closed proof upward and promote serially. Unresolved effects or contracts widen the scope; similarity is not equivalence. Recipe ownership, clean-output boundaries, FOSS/license provenance, proposal-first dedup and all prior gates remain unchanged. Model output is candidate-only. Version changes require explicit owner approval and independent executed evidence. This pointer is not a source transformation, executed behavioral proof, or administrative branch-protection change.
