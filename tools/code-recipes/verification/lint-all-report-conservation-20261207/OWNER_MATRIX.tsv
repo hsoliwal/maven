@@ -1,0 +1,9 @@
+owner	ref	status	commit_or_identity
+native_maven_cli	https://github.com/hsoliwal/maven/pull/367	MERGED	be265dfddafab45d3480df1e398fabbc4689295c
+m3_smart_parse_fallback	https://github.com/hsoliwal/maven/pull/366	DRAFT_HOLD	077e4ea7b6848b25a1433629e3ae19cd994d93d1
+native_report_corrective_candidate	https://github.com/hsoliwal/maven/pull/368	DRAFT_HOLD	26e888d210c14bb9ce80ae3961a2ce0ffb2b2184
+synexia_research_syntax	https://github.com/hsoliwal/com.synexia/pull/20550	DRAFT_HOLD	original_source
+synexia_research_selectors	https://github.com/hsoliwal/com.synexia/pull/20551	DRAFT_HOLD	original_source
+synexia_canonical_convergence	https://github.com/hsoliwal/com.synexia/pull/20579	DRAFT_HOLD	0d90a5db0c71da3df088f2566716ccce33423b75
+smart_builder_model_acquisition	https://github.com/hsoliwal/maven/pull/364	DRAFT_SEPARATE	one test-file overlap with PR366
+smart_builder_replay_defaults	https://github.com/hsoliwal/maven/pull/365	DRAFT_SEPARATE	no changed-path overlap with PR366
