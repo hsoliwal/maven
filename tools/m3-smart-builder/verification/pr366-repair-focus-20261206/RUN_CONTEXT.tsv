@@ -1,0 +1,14 @@
+field	value
+timestamp_utc	2026-12-06T15:45:25Z
+repo	hsoliwal/maven
+pr	366
+branch	feature/m3-lint-all-source-diagnostics-20261206
+base	master
+pre_evidence_head	c1030f0307619e923ec74053bb68752ac82c9e5c
+jdk	OpenJDK 21.0.12.1
+javac	/usr/bin/javac
+maven_binary	NOT_INSTALLED
+source_provenance	GitHub connector exact blobs; reconstructed locally from Drive document, verified with git hash-object
+output_path	tools/m3-smart-builder/verification/pr366-repair-focus-20261206
+mode	opt-in Java syntax and post-collection focus
+trust	no LLM outcome may certify its own success

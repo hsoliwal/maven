@@ -1,0 +1,2 @@
+COMMAND: javac --release 21 -Xlint:all -Werror (exact local Maven API stubs and Mojo)
+M3_MOJO_STUB_COMPILE=PASS

@@ -1,0 +1,9 @@
+priority	item	status	exit
+P0	hosted Maven real plugin and m3:lint-all goal	QUEUED	actual exact-head successful receipts
+P0	full Maven JDK-only verify.sh	NOT_RUN	exact PR head full JDK suite and adapter pass
+P1	OpenRewrite configuration recipe dryRun/run/replay	NOT_RUN	same-source recipe-idempotence evidence
+P1	dependency-aware javac/ECJ semantic and BLOCKED module states	NOT_IMPLEMENTED	resolved effective Maven compiler scope
+P1	original analyzer report import	NOT_RUN	actual Checkstyle PMD SpotBugs CPD SARIF Semgrep ECJ javac receipts
+P2	JNI/native ABI and JDK differential checks	NOT_RUN	original toolchain + API contracts
+P2	LLM batch repair recipe gating	NOT_IMPLEMENTED	signed recipe, behavior parity, serial promotion
+P2	source snapshot transactional safety across full source walk	FUTURE	detect concurrent additions and toolchain/config changes

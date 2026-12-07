@@ -1,0 +1,2 @@
+COMMAND: java -cp target/exact-jdk io.synexia.maven.smart.AllSourceLintTest
+M3_SOURCE_SCOPE_UNKNOWN_AND_DIGEST=PASS

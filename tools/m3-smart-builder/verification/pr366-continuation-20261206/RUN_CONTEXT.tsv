@@ -1,0 +1,15 @@
+field	value
+date_utc	2026-12-06
+repo	hsoliwal/maven
+pr	366
+branch	feature/m3-lint-all-source-diagnostics-20261206
+base	master
+pre_ledger_head	90a2a4e06e8341c14a74540b81b98f7ba10d0f27
+local_jdk	OpenJDK 21.0.12.1
+local_maven	NOT_INSTALLED
+full_git_checkout	NOT_AVAILABLE_LOCAL
+real_github_host	QUEUED
+goal	m3:lint-all
+scope	Java independent syntax parse
+complete_semantic_analysis	false
+artifact_policy	No root writes; no cache/goal skip; no develop rebase

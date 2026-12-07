@@ -1,0 +1,12 @@
+order	gate	status	acceptance
+0	Inventory	PASS	exact current file and donor identities
+1	Docs and recipe	PARTIAL	qualified OpenRewrite execution remains
+2	Diff	PASS	PR scope verified pre-ledger
+3	JDK21 parser option probe	PASS	140 parse errors in independent probe
+4	Exact PR JDK-only lint	NOT_RUN	scripts/verify.sh compiles source with -Xlint:all -Werror
+5	Maven plugin compile/verify	NOT_RUN	real Maven clean install JDK21
+6	Maven real lint-all goal	NOT_RUN	pass-with-errors + fail-on-errors with full reports
+7	Original analyzers	NOT_RUN	eight provider outputs must be source attested
+8	JNI/ABI parity	NOT_RUN	exact native and contract evidence
+9	Recipe dry-run/run/replay	NOT_RUN	signed approved recipe and repeatable verification
+10	Review and promotion	HOLD	all required gates green at exact current SHA

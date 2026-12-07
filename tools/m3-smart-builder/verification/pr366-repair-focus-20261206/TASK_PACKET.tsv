@@ -1,0 +1,16 @@
+field	value
+task_packet	active
+source_doc	M3Scale.txt v3.0 locked canon
+invariant_id	M3-TOT,M3-IFB,M3-NRW,M3-BCP,M3-NEC,M3-OFP,M3-FLLDCIM
+run.mode	apply to dedicated review branch; keep PR draft
+run.profile	local Java21 actual-source compile plus Maven stubs
+run.workers	1
+shard_count	1
+shard_index	0
+targets.modules	tools/m3-smart-builder
+invariant_locks	PUBLIC_API,EXTERNAL_BEHAVIOR,BUILD_LIFECYCLE,NO_REBASE_DEVELOP
+allowed_delta	opt-in lint focus and tests/docs, no Maven default changes
+forbidden	cache skip, partial result as complete, unapproved patch, source leakage, private credentials
+verify_order	inventory/docs/diff/linter/compile/test/runtime
+stop_conditions	new failed test, source SHA mismatch, compiler error, source drift
+output_contract	six M3Scale required receipts plus inventory/action queue/summary/source hash manifest

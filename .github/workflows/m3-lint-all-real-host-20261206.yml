@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: Apache-2.0
+# Exact-head Maven-host verification; no goal-skip or compiler-cache admission.
+name: M3 lint-all exact-head Maven host acceptance
+
+"on":
+  pull_request:
+    paths:
+      - '.github/workflows/m3-lint-all-real-host-20261206.yml'
+      - 'tools/m3-smart-builder/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-plugin-and-goal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout invoking PR source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Select real JDK21 runtime
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Host and source identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/m3-lint-host"
+          git rev-parse HEAD | tee "$RUNNER_TEMP/m3-lint-host/HEAD.txt"
+          java -version 2>&1 | tee "$RUNNER_TEMP/m3-lint-host/JDK.txt"
+          mvn -version 2>&1 | tee "$RUNNER_TEMP/m3-lint-host/MAVEN.txt"
+          git status --porcelain > "$RUNNER_TEMP/m3-lint-host/INITIAL_GIT_STATUS.txt"
+          test ! -s "$RUNNER_TEMP/m3-lint-host/INITIAL_GIT_STATUS.txt"
+          git ls-files tools/m3-smart-builder |
+            while IFS= read -r path; do
+              printf '%s\t%s\n' "$path" "$(git hash-object "$path")"
+            done > "$RUNNER_TEMP/m3-lint-host/INPUT_GIT_BLOBS.tsv"
+      - name: Compile and install real Maven plugin with all verify fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/m3-lint-host/local-repo"
+          mvn -B -ntp -f tools/m3-smart-builder/pom.xml \
+            "-Dmaven.repo.local=$RUNNER_TEMP/m3-lint-host/local-repo" \
+            clean install 2>&1 | tee "$RUNNER_TEMP/m3-lint-host/PLUGIN_BUILD.log"
+      - name: Real goal with two independently invalid Java sources
+        shell: bash
+        env:
+          M3_LINT_HOST_ROOT: ${{ runner.temp }}/m3-lint-host
+        run: |
+          set -euo pipefail
+          fixture="$M3_LINT_HOST_ROOT/fixture"
+          mkdir -p "$fixture/src/main/java/com/acme" "$fixture/src/main/java/org/other"
+          cat > "$fixture/pom.xml" <<'EOF'
+          <project xmlns="http://maven.apache.org/POM/4.0.0">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>io.synexia.smoke</groupId>
+            <artifactId>m3-lint-fixture</artifactId>
+            <version>1.0-SNAPSHOT</version>
+          </project>
+          EOF
+          printf 'package com.acme; class A { int x = ; }\n' > "$fixture/src/main/java/com/acme/A.java"
+          printf 'package com.acme; class B { int y = ; }\n' > "$fixture/src/main/java/com/acme/B.java"
+          printf 'package org.other; class Good {}\n' > "$fixture/src/main/java/org/other/Good.java"
+          mvn -B -ntp -f "$fixture/pom.xml" \
+            "-Dmaven.repo.local=$M3_LINT_HOST_ROOT/local-repo" \
+            io.synexia:m3-smart-maven-plugin:0.1.0-SNAPSHOT:lint-all \
+            '-Dm3.smart.lintPackages=com.acme.*' \
+            '-Dm3.smart.lintIncludes=src/main/java/**/*.java' \
+            '-Dm3.smart.lintCodePatterns=compiler.err.*' \
+            '-Dm3.smart.lintSeverities=ERROR' \
+            '-Dm3.smart.lintBatchSize=1' \
+            '-Dm3.smart.lintFailOnError=false' 2>&1 | tee "$M3_LINT_HOST_ROOT/GOAL_PASS_WITH_ERRORS.log"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          root = Path(os.environ['M3_LINT_HOST_ROOT']) / 'fixture/target/m3-smart'
+          raw = (root / 'lint-all.json').read_bytes()
+          full = json.loads(raw)
+          triage = json.loads((root / 'lint-all-triage.json').read_bytes())
+          assert full['schema'] == 'm3.smart.lint-all.v2'
+          assert full['completeSemanticAnalysis'] is False
+          assert full['scannedFiles'] == 2 and full['discoveredFiles'] == 3
+          assert len(full['sourceFiles']) == 2
+          for source in full['sourceFiles']:
+              original = Path(os.environ['M3_LINT_HOST_ROOT']) / 'fixture' / source['path']
+              assert hashlib.sha256(original.read_bytes()).hexdigest() == source['sha256']
+          assert len(full['sourceDigestSha256']) == 64
+          assert full['errors'] >= 2
+          assert all(d['package'] == 'com.acme' for d in full['diagnostics'])
+          assert triage['mode'] == 'review-only'
+          assert triage['sourceReportSha256'] == hashlib.sha256(raw).hexdigest()
+          assert triage['selectedDiagnostics'] == len(full['diagnostics'])
+          assert all(b['count'] == 1 for b in triage['batches'])
+          assert sorted(i for b in triage['batches'] for i in b['diagnosticIndices']) == list(range(len(full['diagnostics'])))
+          print('M3_REAL_GOAL_PACKAGE_PATTERN_TRIAGE=PASS')
+          PY
+      - name: Full observation plus focused repair view retains outside and unknown
+        shell: bash
+        env:
+          M3_LINT_HOST_ROOT: ${{ runner.temp }}/m3-lint-host
+        run: |
+          set -euo pipefail
+          fixture="$M3_LINT_HOST_ROOT/fixture"
+          printf 'package org.other; class Good { int z = ; }\n' \
+            > "$fixture/src/main/java/org/other/Good.java"
+          printf 'package ; class Unknown { int z = ; }\n' \
+            > "$fixture/src/main/java/org/other/Unknown.java"
+          mvn -B -ntp -f "$fixture/pom.xml" \
+            "-Dmaven.repo.local=$M3_LINT_HOST_ROOT/local-repo" \
+            io.synexia:m3-smart-maven-plugin:0.1.0-SNAPSHOT:lint-all \
+            '-Dm3.smart.lintRoot=src' \
+            '-Dm3.smart.lintFocusPackages=com.acme.*' \
+            '-Dm3.smart.lintFocusIncludes=main/java/**/*.java' \
+            '-Dm3.smart.lintCodePatterns=compiler.err.*' \
+            '-Dm3.smart.lintSeverities=ERROR' \
+            '-Dm3.smart.lintBatchSize=2' \
+            '-Dm3.smart.lintFailOnError=false' \
+            2>&1 | tee "$M3_LINT_HOST_ROOT/GOAL_FOCUSED_FULL_SCAN.log"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          folder = Path(os.environ['M3_LINT_HOST_ROOT']) / 'fixture/target/m3-smart'
+          source = (folder / 'lint-all.json').read_bytes()
+          full = json.loads(source)
+          focus = json.loads((folder / 'lint-all-triage.json').read_bytes())
+          assert full['scannedFiles'] == 4 and len(full['sourceFiles']) == 4
+          assert focus['sourceReportSha256'] == hashlib.sha256(source).hexdigest()
+          selected = focus['selectedDiagnostics']
+          outside = focus['outsideDiagnosticIndices']
+          unknown = focus['unknownDiagnosticIndices']
+          assert selected >= 2 and len(outside) >= 1 and len(unknown) >= 2
+          refs = [i for batch in focus['batches'] for i in batch['diagnosticIndices']]
+          assert len(refs) == selected
+          assert len(refs) + len(outside) + len(unknown) == len(full['diagnostics'])
+          assert sorted(refs + outside + unknown) == list(range(len(full['diagnostics'])))
+          assert all(not full['diagnostics'][i]['packageIdentityKnown'] for i in unknown)
+          assert all(full['diagnostics'][i]['packageIdentityKnown'] for i in outside)
+          print('M3_REAL_MAVEN_FULL_OBSERVATION_FOCUS_CONSERVATION=PASS')
+          PY
+      - name: Failing Maven goal must retain full diagnostics
+        shell: bash
+        env:
+          M3_LINT_HOST_ROOT: ${{ runner.temp }}/m3-lint-host
+        run: |
+          set -euo pipefail
+          report="$M3_LINT_HOST_ROOT/fixture/target/m3-smart/lint-all.json"
+          if mvn -B -ntp -f "$M3_LINT_HOST_ROOT/fixture/pom.xml" \
+            "-Dmaven.repo.local=$M3_LINT_HOST_ROOT/local-repo" \
+            io.synexia:m3-smart-maven-plugin:0.1.0-SNAPSHOT:lint-all \
+            '-Dm3.smart.lintPackages=com.acme' \
+            '-Dm3.smart.lintFailOnError=true' \
+            > "$M3_LINT_HOST_ROOT/EXPECTED_FAILURE.log" 2>&1; then
+            echo 'Incorrectly accepted syntax errors' >&2
+            exit 1
+          fi
+          test -s "$report"
+          grep -F 'M3 lint-all found' "$M3_LINT_HOST_ROOT/EXPECTED_FAILURE.log"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          root = Path(os.environ['M3_LINT_HOST_ROOT']) / 'fixture/target/m3-smart'
+          full = json.loads((root / 'lint-all.json').read_text())
+          assert full['errors'] >= 2 and full['completeSemanticAnalysis'] is False
+          print('M3_FAILING_MAVEN_GOAL_RETAINED_DIAGNOSTICS=PASS')
+          PY
+      - name: Retain real-host logs and receipts even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m3-lint-all-real-host-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/m3-lint-host/*.log
+            ${{ runner.temp }}/m3-lint-host/*.txt
+            ${{ runner.temp }}/m3-lint-host/*.tsv
+            ${{ runner.temp }}/m3-lint-host/fixture/target/m3-smart/*.json

@@ -1,0 +1,3 @@
+COMMAND: java -cp target/exact-jdk:target/exact-adapter MojoPathContractCheck
+RELATIVE_ROOT=PASS
+M3_RELATIVE_ROOT_REPRODUCTION_FIXED=PASS

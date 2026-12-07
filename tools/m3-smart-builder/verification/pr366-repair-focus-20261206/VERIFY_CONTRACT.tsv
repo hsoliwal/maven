@@ -1,0 +1,15 @@
+order	check	status	receipt
+0	inventory	PASS	INVENTORY.tsv and original Git blobs
+1	docs and donor attribution	PASS	SCOPED_REPAIR_VIEW_CONTRACT.md
+2	diff and source custody	PASS	PROVENANCE.tsv
+3	lint with javac -Xlint:all -Werror	PASS	01_JDK_LINT_COMPILE.log
+4	source syntax tests	PASS	02_SCOPE_TEST.log
+5	glob differential 12000	PASS	03_GLOB_DIFFERENTIAL.log
+6	Maven API stub compile	PASS	04_MOJO_STUB_COMPILE.log
+7	Mojo contract test	PASS	05_MOJO_CONTRACT_TEST.log
+8	relative root test	PASS	06_RELATIVE_ROOT_TEST.log
+9	real Maven plugin packaging	NOT_RUN	CI queued, no current-host success
+10	real Maven goal and normal reactor	NOT_RUN	CI queued, no success receipt
+11	original OpenRewrite recipe	NOT_RUN	recipe execution not reproduced
+12	JNI/native/ABI and semantic compilation	NOT_IMPLEMENTED	different proof owner
+13	merge	HOLD	PR remains draft

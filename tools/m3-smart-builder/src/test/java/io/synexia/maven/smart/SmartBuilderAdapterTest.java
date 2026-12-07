@@ -173,7 +173,58 @@ public final class SmartBuilderAdapterTest {
             require(Files.readString(build.resolve("m3-smart/machine-fingerprints.json")).contains("\"status\":\"refused\""),
                     "Maven AST producer cannot bypass canonical evidence gates");
         }
-        int count = 7;
+        // The actual Maven-adapter boundary must preserve both full syntax and
+        // bounded triage reports, including on a failing diagnostic goal.
+        Files.writeString(source.resolve("Broken.java"), "package com.example; class Broken { int x = ; }\n");
+        LintAllMojo lint = new LintAllMojo();
+        set(lint, "baseDir", project.toFile());
+        set(lint, "buildDir", build.toFile());
+        set(lint, "sourceRoot", source.toFile());
+        set(lint, "packages", "com.example");
+        set(lint, "includes", "**/*.java");
+        set(lint, "codePatterns", "compiler.err.*");
+        set(lint, "severities", "ERROR");
+        set(lint, "batchSize", 1);
+        set(lint, "failOnError", false);
+        lint.execute();
+        String wholeReport = Files.readString(build.resolve("m3-smart/lint-all.json"));
+        String triageReport = Files.readString(build.resolve("m3-smart/lint-all-triage.json"));
+        require(wholeReport.contains("\"scannedFiles\":1")
+                        && wholeReport.contains("Broken.java")
+                        && !wholeReport.contains("Smoke.java"),
+                "Maven adapter forwards package and glob selectors to source scan");
+        require(triageReport.contains("\"selectedDiagnostics\":1")
+                        && triageReport.contains("\"sourceReportSha256\""),
+                "Maven adapter publishes a source-bound bounded diagnostic batch");
+        set(lint, "sourceRoot", new File("src"));
+        lint.execute();
+        require(Files.readString(build.resolve("m3-smart/lint-all.json")).equals(wholeReport),
+                "relative lintRoot must resolve against Maven project basedir, not JVM working directory");
+        set(lint, "sourceRoot", source.toFile());
+        set(lint, "failOnError", true);
+        try {
+            lint.execute();
+            throw new AssertionError("lintFailOnError=true must refuse after writing reports");
+        } catch (org.apache.maven.plugin.MojoExecutionException expected) {
+            require(Files.readString(build.resolve("m3-smart/lint-all.json")).equals(wholeReport),
+                    "failing goal must retain deterministic full report");
+        }
+        set(lint, "failOnError", false);
+        set(lint, "packages", "org.unrelated");
+        lint.execute();
+        require(Files.readString(build.resolve("m3-smart/lint-all.json"))
+                        .contains("\"scannedFiles\":0"),
+                "empty package view must not be presented as a clean whole-source scan");
+        set(lint, "includes", "../outside/**/*.java");
+        try {
+            lint.execute();
+            throw new AssertionError("invalid source glob reached filesystem walk");
+        } catch (org.apache.maven.plugin.MojoExecutionException expected) {
+            require(Files.readString(build.resolve("m3-smart/lint-all.json"))
+                            .contains("\"scannedFiles\":0"),
+                    "invalid selector does not overwrite the earlier published report");
+        }
+        int count = 11;
         String fixture = System.getProperty("m3.smart.fixtureJar");
         if (fixture != null) {
             Path llama = Files.writeString(project.resolve("llama fixture"), "not an executable");

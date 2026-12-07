@@ -1,0 +1,3 @@
+COMMAND: java -cp target/exact-jdk:target/exact-adapter io.synexia.maven.smart.LintAllMojoContractTest
+M3_LINT_ALL_MOJO_CONTRACT_PASS
+M3_LOSS_ACCOUNTED_TRIAGE_MOJO=PASS

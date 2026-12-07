@@ -1,0 +1,12 @@
+output	status	destination
+TASK_PACKET.tsv	DELIVERED	Maven PR366 and Drive mirror
+STATUS.tsv	DELIVERED	Maven PR366 and Drive mirror
+FINAL_REPORT.md	DELIVERED	Maven PR366 and Drive mirror
+RUN_CONTEXT.tsv	DELIVERED	Maven PR366 and Drive mirror
+PROVENANCE.tsv	DELIVERED	Maven PR366 and Drive mirror
+VERIFY_CONTRACT.tsv	DELIVERED	Maven PR366 and Drive mirror
+OUTPUT_CONTRACT.tsv	DELIVERED	Maven PR366 and Drive mirror
+INVENTORY.tsv	DELIVERED	Maven PR366 and Drive mirror
+ACTION_QUEUE.tsv	DELIVERED	Maven PR366 and Drive mirror
+SUMMARY.tsv	DELIVERED	Maven PR366 and Drive mirror
+FOSS_REUSE_DECISION.tsv	DELIVERED	Maven PR366 and Drive mirror
