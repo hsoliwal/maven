@@ -20,10 +20,19 @@ package org.apache.maven.cling.invoker.mvn;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Properties;
 
-/** Independent, stub-backed test of the candidate's report conservation gates. */
+import org.apache.maven.execution.BuildSuccess;
+import org.apache.maven.execution.DefaultMavenExecutionRequest;
+import org.apache.maven.execution.DefaultMavenExecutionResult;
+import org.apache.maven.model.Build;
+import org.apache.maven.project.MavenProject;
+
+/** Report conservation and real Maven API build-directory regression cases. */
 public final class ReportConservationRegressionTest {
     private static final String HEAD = "module\tscope\tkind\tcode\tfile\tline\tcolumn\tmessage\tdetail\n";
     private static final String SUMMARY = "module\tscope\tsources\tmatched_sources\tdiagnostics\trecorded\tcapture\n";
@@ -64,7 +73,9 @@ public final class ReportConservationRegressionTest {
             expect(root, "missing summary pair", "SUCCESS", "INVALID_RECEIPT", true);
             Files.delete(lint.resolve("javac-diagnostics.tsv"));
             expect(root, "absent optional evidence", "SUCCESS", "NO_LINT_DATA", false);
-            System.out.println("PASS: " + passed + " report conservation cases; no real Maven invocation or producer freshness proof");
+            relativeBuildDirectory(root);
+            absoluteBuildDirectory(root);
+            System.out.println("PASS: " + passed + " report conservation and path cases; no full Maven invocation or producer freshness proof");
         } finally {
             try (var walk = Files.walk(root)) {
                 for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
@@ -72,7 +83,80 @@ public final class ReportConservationRegressionTest {
         }
     }
 
-    private static void check(Path root, Path lint, String label, String summary, String findings,
+    /** Exercise the report reader through real Maven project/result objects. */
+    private static void relativeBuildDirectory(Path root) throws Exception {
+        Path topRoot = root.resolve("relative-top");
+        Path childRoot = topRoot.resolve("child");
+        MavenProject top = project(topRoot, "top", "target");
+        MavenProject child = project(childRoot, "child", "target");
+        check(topRoot.equals(top.getBaseDirectory()), "real MavenProject basedir identity");
+        projectEvidence(topRoot.resolve("target"), "m:top", false);
+        projectEvidence(childRoot.resolve("target"), "m:child", true);
+        List<String> warnings = new ArrayList<>();
+        check(runReport(top, List.of(top, child), warnings),
+                "relative child build directory must preserve original compiler error");
+        Path report = topRoot.resolve("target/lint-all/REPORT.tsv");
+        check(Files.isRegularFile(report), "relative top report stays under top project");
+        check(Files.readString(report).contains("m:child\tERRORS\tSUCCESS\t1\t"),
+                "relative child error survives aggregation");
+        check(warnings.isEmpty(), "relative output has no publication error");
+    }
+
+    private static void absoluteBuildDirectory(Path root) throws Exception {
+        Path build = root.resolve("custom-output");
+        MavenProject top = project(root.resolve("absolute-top"), "abs", build.toString());
+        projectEvidence(build, "m:abs", true);
+        check(runReport(top, List.of(top), new ArrayList<>()), "absolute custom output retains diagnostics");
+        check(Files.readString(build.resolve("lint-all/REPORT.tsv")).contains("m:abs\tERRORS\tSUCCESS\t1\t"),
+                "absolute custom output retained");
+    }
+
+    private static MavenProject project(Path root, String name, String directory) throws Exception {
+        Files.createDirectories(root);
+        Path pom = root.resolve("pom.xml");
+        Files.writeString(pom, "<project/>\n");
+        MavenProject project = new MavenProject();
+        project.setGroupId("m");
+        project.setArtifactId(name);
+        project.setVersion("1");
+        project.setFile(pom.toFile());
+        Build build = new Build();
+        build.setDirectory(directory);
+        project.setBuild(build);
+        return project;
+    }
+
+    private static void projectEvidence(Path build, String module, boolean error) throws Exception {
+        Path directory = Files.createDirectories(build.resolve("lint-all"));
+        String summary = module + "\tmain\t1\t1\t" + (error ? "1\t1" : "0\t0") + "\tjavax.tools\n";
+        Files.writeString(directory.resolve("javac-summary.tsv"), SUMMARY + summary);
+        Files.writeString(directory.resolve("javac-diagnostics.tsv"), HEAD + (error ? ERROR.replace("m:a", module) : ""));
+    }
+
+    private static boolean runReport(MavenProject top, List<MavenProject> projects, List<String> warnings) {
+        var request = new DefaultMavenExecutionRequest();
+        request.setTopDirectory(top.getBaseDirectory());
+        request.setUserProperties(new Properties());
+        request.setSystemProperties(new Properties());
+        var result = new DefaultMavenExecutionResult();
+        result.setTopologicallySortedProjects(projects);
+        for (MavenProject project : projects) {
+            result.addBuildSummary(new BuildSuccess(project, Duration.ZERO));
+        }
+        return new LintAllReport().report(request, result, System.out::println, warnings::add);
+    }
+
+    private static void check(boolean condition, String label) {
+        if (!condition) {
+            throw new AssertionError(label);
+        }
+        passed++;
+        System.out.println("PASS " + label);
+    }
+
+    /** Existing report conservation fixture. */
+    private static void check(
+            Path root, Path lint, String label, String summary, String findings,
                               String build, String status, boolean problem) throws Exception {
         Files.writeString(lint.resolve("javac-summary.tsv"), SUMMARY + summary);
         Files.writeString(lint.resolve("javac-diagnostics.tsv"), HEAD + findings);
