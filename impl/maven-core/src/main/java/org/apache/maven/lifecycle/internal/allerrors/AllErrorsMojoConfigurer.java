@@ -50,6 +50,9 @@ public final class AllErrorsMojoConfigurer {
     static final String UNLIMITED = Integer.toString(Integer.MAX_VALUE);
     private static final Pattern EXPRESSION = Pattern.compile("^\\$\\{([^}]+)}$");
 
+    /** Linter parameters that widen a linter to test sources ({@link AllErrorsMode#LINT_TESTS}). */
+    static final Set<String> TEST_PARAMETERS = Set.of("includeTestSourceDirectory", "includeTests");
+
     /** Lint-all: parameter values per {@code artifactId:goal} of the configured linters. */
     static final Map<String, Map<String, String>> LINTER_PARAMETERS = Map.of(
             "maven-checkstyle-plugin:check", Map.of("includeTestSourceDirectory", "true"),
@@ -96,7 +99,11 @@ public final class AllErrorsMojoConfigurer {
         if (!isCompiler(execution)) {
             Map<String, String> linter = LINTER_PARAMETERS.get(execution.getArtifactId() + ':' + execution.getGoal());
             if (linter != null && AllErrorsMode.isLint(session)) {
-                execution.setConfiguration(set(configuration, linter, declared::containsKey));
+                boolean tests = AllErrorsMode.isLintTests(session);
+                execution.setConfiguration(set(
+                        configuration,
+                        linter,
+                        name -> declared.containsKey(name) && (tests || !TEST_PARAMETERS.contains(name))));
             }
             return;
         }

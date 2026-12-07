@@ -50,8 +50,10 @@ Every mojo failure outside `install`/`deploy` is recorded and deferred (`maven.a
 compiler execution (tool `doclint`, keys `dc.*`): inside the compilation a DocLint error makes javac write no class
 file, which would turn every dependant into cascades (`maven.allErrors.doclint=inline` puts it there anyway, `off`
 disables it). Configured linters also cover test sources and every priority (checkstyle
-`includeTestSourceDirectory`, pmd/cpd `includeTests`, pmd `minimumPriority=5`); an explicit `skip` is respected. Only
-linters that the requested phase reaches run; use `verify` for verify-bound gates.
+`includeTestSourceDirectory`, pmd/cpd `includeTests`, pmd `minimumPriority=5`); an explicit `skip` is respected.
+`-Dmaven.allErrors.lintTests=false` keeps each project's own test-source setting: checkstyle passes every event of a
+test file through its suppression filters even when a project suppresses test sources wholesale, which can cost hours
+on a large module. Only linters that the requested phase reaches run; use `verify` for verify-bound gates.
 
 ## Fix-pack
 

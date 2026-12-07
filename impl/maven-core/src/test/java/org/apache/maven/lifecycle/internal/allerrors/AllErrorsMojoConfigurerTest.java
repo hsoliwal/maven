@@ -195,5 +195,8 @@ class AllErrorsMojoConfigurerTest {
         request.getUserProperties().setProperty(AllErrorsMode.DOCLINT, "inline");
         assertTrue(AllErrorsMode.isFixPack(on));
         assertEquals("inline", AllErrorsMode.doclint(on));
+        assertTrue(AllErrorsMode.isLintTests(on), "lint-all widens linters to test sources by default");
+        request.getUserProperties().setProperty(AllErrorsMode.LINT_TESTS, "false");
+        assertFalse(AllErrorsMode.isLintTests(on));
     }
 }

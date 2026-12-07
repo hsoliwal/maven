@@ -85,6 +85,13 @@ public final class AllErrorsMode {
     /** Severities in the fix-pack, comma-separated (default {@code error}, with lint-all {@code error,warning}). */
     public static final String FIX_PACK_SEVERITIES = "maven.allErrors.fixPack.severities";
 
+    /**
+     * With lint-all, whether configured linters are widened to test sources (default {@code true}); {@code false}
+     * keeps each project's own test-source setting (checkstyle runs every event through its suppression filters, so
+     * test sources a project suppresses wholesale can cost hours on a large module).
+     */
+    public static final String LINT_TESTS = "maven.allErrors.lintTests";
+
     static final String DEFAULT_SHOULD_STOP = "FLOW";
 
     private AllErrorsMode() {}
@@ -114,6 +121,12 @@ public final class AllErrorsMode {
      */
     public static boolean isFixPack(MavenSession session) {
         return isEnabled(session) && property(session, FIX_PACK) != null;
+    }
+
+    /** {@return whether lint-all widens configured linters to test sources; {@code false} without lint-all} */
+    static boolean isLintTests(MavenSession session) {
+        String value = property(session, LINT_TESTS);
+        return isLint(session) && (value == null || value.isBlank() || Boolean.parseBoolean(value.trim()));
     }
 
     /** {@return the DocLint placement: {@code pass}, {@code inline} or {@code off}; {@code off} without lint-all} */
