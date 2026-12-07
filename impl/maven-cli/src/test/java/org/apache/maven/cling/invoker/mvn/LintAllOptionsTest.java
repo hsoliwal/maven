@@ -30,7 +30,9 @@ import org.apache.maven.api.cli.mvn.MavenOptions;
 import org.apache.maven.api.services.MessageBuilderFactory;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
@@ -111,6 +113,30 @@ class LintAllOptionsTest {
         assertEquals("true", user.getProperty("rat.ignoreErrors"));
         assertEquals(LintAll.LENIENT_DEFAULTS.size() - 2, applied.size());
         assertTrue(!applied.contains("maven.test.failure.ignore") && !applied.contains("checkstyle.failOnViolation"));
+    }
+
+    @Test
+    void diagnosticModeRejectsDirectAndPluginQualifiedPublicationGoals() {
+        for (String goal : List.of(
+                "install", "deploy", "site-deploy", "install:install",
+                "install:install-file", "deploy:deploy", "deploy:deploy-file",
+                "site:deploy", "org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy@default-deploy",
+                "org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file",
+                "release:prepare", "release:perform",
+                "org.apache.maven.plugins:maven-release-plugin:3.3.0:perform",
+                "nexus-staging:deploy")) {
+            IllegalArgumentException error = assertThrows(
+                    IllegalArgumentException.class, () -> LintAll.rejectPublicationGoals(List.of(goal)), goal);
+            assertTrue(error.getMessage().contains(goal), goal);
+        }
+    }
+
+    @Test
+    void diagnosticModeStillAllowsLocalAnalysisAndBuildGoals() {
+        assertDoesNotThrow(() -> LintAll.rejectPublicationGoals(
+                List.of("clean", "compile", "test", "verify", "dependency:tree",
+                        "org.apache.maven.plugins:maven-compiler-plugin:3.16.0:compile",
+                        "release:help", "versions:set", "m3:lint-all")));
     }
 
     @Test
