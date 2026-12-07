@@ -191,8 +191,8 @@ class AllErrorsMojoConfigurerTest {
         assertFalse(AllErrorsMode.isEnabled(null));
         assertEquals("pass", AllErrorsMode.doclint(on));
         assertFalse(AllErrorsMode.isFixPack(on));
-        user.setProperty(AllErrorsMode.FIX_PACK, "");
-        user.setProperty(AllErrorsMode.DOCLINT, "inline");
+        request.getUserProperties().setProperty(AllErrorsMode.FIX_PACK, "");
+        request.getUserProperties().setProperty(AllErrorsMode.DOCLINT, "inline");
         assertTrue(AllErrorsMode.isFixPack(on));
         assertEquals("inline", AllErrorsMode.doclint(on));
     }
