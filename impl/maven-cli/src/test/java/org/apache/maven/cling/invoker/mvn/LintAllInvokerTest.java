@@ -117,6 +117,8 @@ class LintAllInvokerTest extends MavenInvokerTestSupport {
         int first = md.indexOf("1. `" + G + ":a` (ERRORS)");
         int second = md.indexOf("3. `" + G + ":b` (ERRORS)");
         assertTrue(first > 0 && second > first, md);
+        assertTrue(md.contains("2. `" + G + ":d` (PARTIAL_FILTERED)"),
+                "filtered diagnostics must precede dependent cascades in the root-first review order");
         assertTrue(md.contains("possible cascade: upstream `" + G + ":a`"), md);
         assertTrue(md.contains("### `compiler.err.cant.resolve.location` x3"), md);
         assertTrue(md.contains("- `b/src/main/java/b/B.java:7:9` cannot find symbol (symbol: class A)"), md);
