@@ -29,6 +29,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -131,9 +132,19 @@ public final class LintAllReport {
         Path directory = buildDirectory != null ? buildDirectory.resolve(DIRECTORY) : null;
         if (directory != null) {
             try {
+                // A rejected input directory must not become a report publication alias.
+                if (!Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) {
+                    requireReportDirectory(directory);
+                }
                 Files.createDirectories(directory);
-                Files.writeString(directory.resolve(REPORT_TSV), report.tsv(), StandardCharsets.UTF_8);
-                Files.writeString(directory.resolve(REPORT_MD), report.markdown(), StandardCharsets.UTF_8);
+                requireReportDirectory(directory);
+                Path tsv = directory.resolve(REPORT_TSV);
+                Path markdown = directory.resolve(REPORT_MD);
+                // Admit both destinations before writing either report.
+                requireReportDestination(tsv);
+                requireReportDestination(markdown);
+                writeReport(tsv, report.tsv());
+                writeReport(markdown, report.markdown());
             } catch (IOException e) {
                 warn.accept("lint-all: could not write the report to " + directory + ": " + e);
                 directory = null;
@@ -141,6 +152,24 @@ public final class LintAllReport {
         }
         report.console(directory).forEach(info);
         return directory == null || report.hasProblems();
+    }
+
+    private static void requireReportDirectory(Path directory) throws IOException {
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("lint-all report directory must be a real directory");
+        }
+    }
+
+    private static void requireReportDestination(Path target) throws IOException {
+        if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)
+                && !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("lint-all report destination must be a regular non-symlink file: " + target);
+        }
+    }
+
+    private static void writeReport(Path target, String text) throws IOException {
+        Files.writeString(target, text, StandardCharsets.UTF_8, StandardOpenOption.CREATE,
+                StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
     }
 
     // ------------------------------------------------------------------------------------------------------------
