@@ -5,6 +5,7 @@
 package io.synexia.maven.analysis;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -48,7 +49,10 @@ public final class NormalizeCli {
             throw new IOException("original and generated report paths must be distinct");
         }
         rejectSymlinkedAncestors(root, original.getParent(), "symlinked input ancestor refused");
-        byte[] xml = Files.readAllBytes(original);
+        byte[] xml;
+        try (InputStream input = Files.newInputStream(original, LinkOption.NOFOLLOW_LINKS)) {
+            xml = readBoundedOriginal(input);
+        }
         AnalyzerXmlNormalizer.Result report = AnalyzerXmlNormalizer.normalize(format, status, root, xml);
         validateOutput(root, normalized);
         validateOutput(root, digestFile);
@@ -60,6 +64,16 @@ public final class NormalizeCli {
         System.out.println("M3 analyzer adapter wrote " + report.count() + " findings; sha256=" + report.sha256());
     }
 
+    /** Consume at most one byte beyond the original report limit, even if the file grows after stat. */
+    static byte[] readBoundedOriginal(InputStream input) throws IOException {
+        byte[] bytes = input.readNBytes(AnalyzerXmlNormalizer.MAX_BYTES + 1);
+        if (bytes.length > AnalyzerXmlNormalizer.MAX_BYTES) {
+            throw new IOException("original analyzer report exceeds byte budget");
+        }
+        return bytes;
+    }
+
+    /** Validate the original normalized output location. */
     private static void validateOutput(Path root, Path output) throws IOException {
         Objects.requireNonNull(output, "output");
         if (output.equals(root) || !output.startsWith(root)) {
