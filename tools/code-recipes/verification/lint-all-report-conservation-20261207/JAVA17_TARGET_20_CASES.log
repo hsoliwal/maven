@@ -1,0 +1,21 @@
+PASS filtered severity unknown -> PARTIAL_FILTERED, problem=true, custody=UNBOUND_V1
+PASS truncated receipt -> INVALID_RECEIPT, problem=true, custody=INVALID
+PASS stale unbuilt module -> NOT_BUILT, problem=true, custody=STALE_OR_UNBOUND
+PASS counted test failure -> OTHER_TOOL_PROBLEM, problem=true, custody=UNBOUND_V1
+PASS clean observation only -> OBSERVED_CLEAN_UNBOUND, problem=false, custody=UNBOUND_V1
+PASS valid warning -> WARNINGS, problem=false, custody=UNBOUND_V1
+PASS valid error -> ERRORS, problem=true, custody=UNBOUND_V1
+PASS bad counter -> INVALID_RECEIPT, problem=true, custody=INVALID
+PASS negative counter -> INVALID_RECEIPT, problem=true, custody=INVALID
+PASS matched exceeds sources -> INVALID_RECEIPT, problem=true, custody=INVALID
+PASS recorded exceeds seen -> INVALID_RECEIPT, problem=true, custody=INVALID
+PASS foreign module -> INVALID_RECEIPT, problem=true, custody=INVALID
+PASS unknown severity -> INVALID_RECEIPT, problem=true, custody=INVALID
+PASS invalid scope -> INVALID_RECEIPT, problem=true, custody=INVALID
+PASS malformed row -> INVALID_RECEIPT, problem=true, custody=INVALID
+PASS producer capture failed -> INVALID_RECEIPT, problem=true, custody=INVALID
+PASS no compilation -> NOT_COMPILED, problem=false, custody=UNBOUND_V1
+PASS duplicate/missing header -> INVALID_RECEIPT, problem=true, custody=INVALID
+PASS missing summary pair -> INVALID_RECEIPT, problem=true, custody=INVALID
+PASS absent optional evidence -> NO_LINT_DATA, problem=false, custody=MISSING
+PASS: 20 report conservation cases; no real Maven invocation or producer freshness proof
