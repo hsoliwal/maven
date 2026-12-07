@@ -1,0 +1,861 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package org.apache.maven.cling.invoker.mvn;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.apache.maven.execution.BuildFailure;
+import org.apache.maven.execution.BuildSuccess;
+import org.apache.maven.execution.BuildSummary;
+import org.apache.maven.execution.ExecutionEvent;
+import org.apache.maven.execution.ExecutionListener;
+import org.apache.maven.execution.MavenExecutionRequest;
+import org.apache.maven.execution.MavenExecutionResult;
+import org.apache.maven.execution.MavenSession;
+import org.apache.maven.execution.ProjectDependencyGraph;
+import org.apache.maven.project.MavenProject;
+
+/**
+ * Aggregates the per-module lint-all outputs of one {@code --lint-all} build into
+ * {@code target/lint-all/REPORT.tsv} and {@code REPORT.md} of the top-level project, and prints a short
+ * console summary at the end of the build.
+ * <p>
+ * Inputs are the files the compiler plugin writes in lint-all mode under each module's
+ * {@code target/lint-all}: {@value #DIAGNOSTICS_FILE} (one row per javac diagnostic; columns
+ * {@code module, scope, kind, code, file, line, column, message, detail}) and {@value #SUMMARY_FILE} (one row
+ * per compilation; columns {@code module, scope, sources, matched_sources, diagnostics, recorded,
+ * capture}). Columns are located by header name, so producers may append columns. Machine-readable outputs of
+ * other plugins (Surefire/Failsafe XML, Checkstyle, PMD, CPD, SpotBugs, RAT) are listed with cheap counts;
+ * parsing them in full is left to their own consumers.
+ * <p>
+ * The dependency graph comes from the session, captured through {@link #listener(ExecutionListener)}; it gives
+ * each module's reactor upstream modules, so modules whose upstream also failed are flagged as possible cascades.
+ */
+public final class LintAllReport {
+
+    public static final String DIRECTORY = "lint-all";
+    public static final String DIAGNOSTICS_FILE = "javac-diagnostics.tsv";
+    public static final String SUMMARY_FILE = "javac-summary.tsv";
+    public static final String REPORT_TSV = "REPORT.tsv";
+    public static final String REPORT_MD = "REPORT.md";
+
+    static final int MARKDOWN_LINE_CAP = 400;
+    static final int CONSOLE_MODULE_CAP = 40;
+    static final int EXAMPLES_PER_CODE = 5;
+    static final int MARKDOWN_CODE_CAP = 60;
+    private static final long MAX_SCANNED_BYTES = 64L << 20;
+    private static final int MAX_REPORT_FILES = 10_000;
+
+    private volatile MavenSession session;
+
+    /**
+     * Wraps the given listener so that the session (and its project dependency graph) of the build is kept for the
+     * report. Every event is forwarded unchanged.
+     */
+    public ExecutionListener listener(ExecutionListener delegate) {
+        return new SessionCapture(delegate);
+    }
+
+    /**
+     * Writes the reports and prints the console summary.
+     *
+     * @return {@code true} when error diagnostics were recorded or a module failed
+     */
+    public boolean report(
+            MavenExecutionRequest request, MavenExecutionResult result, Consumer<String> info, Consumer<String> warn) {
+        MavenSession current = session;
+        List<ModuleInput> inputs = modules(current, result);
+        MavenProject top = current != null ? current.getTopLevelProject() : null;
+        if (top == null
+                && result.getTopologicallySortedProjects() != null
+                && !result.getTopologicallySortedProjects().isEmpty()) {
+            top = result.getTopologicallySortedProjects().get(0);
+        }
+        Path root = top != null && top.getBaseDirectory() != null
+                ? top.getBaseDirectory()
+                : request.getTopDirectory() != null ? request.getTopDirectory() : Paths.get("");
+        List<String> filters = LintAll.activeFilters(request.getUserProperties(), request.getSystemProperties());
+        Report report = analyse(inputs, root, filters);
+        Path directory = top != null && top.getBuild() != null && top.getBuild().getDirectory() != null
+                ? Paths.get(top.getBuild().getDirectory()).resolve(DIRECTORY)
+                : null;
+        if (directory != null) {
+            try {
+                Files.createDirectories(directory);
+                Files.writeString(directory.resolve(REPORT_TSV), report.tsv(), StandardCharsets.UTF_8);
+                Files.writeString(directory.resolve(REPORT_MD), report.markdown(), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                warn.accept("lint-all: could not write the report to " + directory + ": " + e);
+                directory = null;
+            }
+        }
+        report.console(directory).forEach(info);
+        return report.hasProblems();
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Inputs
+    // ------------------------------------------------------------------------------------------------------------
+
+    /** One reactor module, in reactor (topological) order. */
+    record ModuleInput(String id, Path buildDirectory, List<String> upstream, String build) {}
+
+    static List<ModuleInput> modules(MavenSession session, MavenExecutionResult result) {
+        ProjectDependencyGraph graph = session != null ? session.getProjectDependencyGraph() : null;
+        List<MavenProject> projects =
+                graph != null ? graph.getSortedProjects() : result.getTopologicallySortedProjects();
+        List<ModuleInput> inputs = new ArrayList<>();
+        if (projects == null) {
+            return inputs;
+        }
+        for (MavenProject project : projects) {
+            List<String> upstream = new ArrayList<>();
+            if (graph != null) {
+                for (MavenProject p : graph.getUpstreamProjects(project, true)) {
+                    upstream.add(id(p));
+                }
+            }
+            String directory = project.getBuild() != null ? project.getBuild().getDirectory() : null;
+            inputs.add(new ModuleInput(
+                    id(project),
+                    directory != null ? Paths.get(directory) : null,
+                    upstream,
+                    build(result.getBuildSummary(project))));
+        }
+        return inputs;
+    }
+
+    private static String id(MavenProject project) {
+        return project.getGroupId() + ":" + project.getArtifactId();
+    }
+
+    private static String build(BuildSummary summary) {
+        if (summary == null) {
+            return "NOT_BUILT";
+        } else if (summary instanceof BuildSuccess) {
+            return "SUCCESS";
+        } else if (summary instanceof BuildFailure) {
+            return "FAILURE";
+        }
+        return summary.getClass().getSimpleName().toUpperCase(Locale.ROOT);
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Analysis
+    // ------------------------------------------------------------------------------------------------------------
+
+    /** One recorded diagnostic. */
+    record Row(
+            String module,
+            String scope,
+            String kind,
+            String code,
+            String file,
+            String line,
+            String column,
+            String message,
+            String detail) {
+        boolean error() {
+            return "ERROR".equals(kind);
+        }
+
+        boolean warning() {
+            return "WARNING".equals(kind) || "MANDATORY_WARNING".equals(kind);
+        }
+
+        String location() {
+            StringBuilder sb = new StringBuilder(file.isEmpty() ? "(no file)" : file);
+            if (!line.isEmpty() && !"0".equals(line)) {
+                sb.append(':').append(line);
+                if (!column.isEmpty() && !"0".equals(column)) {
+                    sb.append(':').append(column);
+                }
+            }
+            return sb.toString();
+        }
+    }
+
+    /** The analysed state of one module. */
+    static final class ModuleResult {
+        final ModuleInput input;
+        final List<Row> rows = new ArrayList<>();
+        boolean linted;
+        int compilations;
+        int sources;
+        int matched;
+        int seen;
+        int recorded;
+        int errors;
+        int warnings;
+        int other;
+        int mainErrors;
+        int testErrors;
+        String status;
+        String outputs = "";
+        Path diagnostics;
+        final List<String> upstreamWithProblems = new ArrayList<>();
+
+        ModuleResult(ModuleInput input) {
+            this.input = input;
+        }
+
+        boolean failed() {
+            return "FAILURE".equals(input.build());
+        }
+
+        boolean problem() {
+            return errors > 0 || failed();
+        }
+    }
+
+    static Report analyse(List<ModuleInput> inputs, Path root, List<String> filters) {
+        Map<String, ModuleResult> byId = new LinkedHashMap<>();
+        for (ModuleInput input : inputs) {
+            ModuleResult module = new ModuleResult(input);
+            if (input.buildDirectory() != null) {
+                Path directory = input.buildDirectory().resolve(DIRECTORY);
+                readSummary(directory.resolve(SUMMARY_FILE), module);
+                Path diagnostics = directory.resolve(DIAGNOSTICS_FILE);
+                if (Files.isRegularFile(diagnostics)) {
+                    module.diagnostics = diagnostics;
+                    module.linted = true;
+                    readDiagnostics(diagnostics, module);
+                }
+                module.outputs = otherOutputs(input.buildDirectory());
+            }
+            for (Row row : module.rows) {
+                if (row.error()) {
+                    module.errors++;
+                    if ("test".equals(row.scope())) {
+                        module.testErrors++;
+                    } else {
+                        module.mainErrors++;
+                    }
+                } else if (row.warning()) {
+                    module.warnings++;
+                } else {
+                    module.other++;
+                }
+            }
+            module.status = status(module);
+            byId.put(input.id(), module);
+        }
+        for (ModuleResult module : byId.values()) {
+            for (String upstream : module.input.upstream()) {
+                ModuleResult other = byId.get(upstream);
+                if (other != null && other.problem()) {
+                    module.upstreamWithProblems.add(upstream);
+                }
+            }
+        }
+        return new Report(new ArrayList<>(byId.values()), root, filters);
+    }
+
+    private static String status(ModuleResult module) {
+        if (!module.linted) {
+            return "NO_LINT_DATA";
+        } else if (module.compilations == 0 && module.rows.isEmpty()) {
+            // the compiler ran in lint-all mode but compiled nothing: up to date, or no sources
+            return "NOT_COMPILED";
+        } else if (module.sources > 0 && module.matched == 0) {
+            return "SKIPPED_NO_MATCH";
+        } else if (module.errors > 0) {
+            return "ERRORS";
+        } else if (module.warnings > 0) {
+            return "WARNINGS";
+        } else if (module.sources == 0 && module.rows.isEmpty()) {
+            return "NO_SOURCES";
+        }
+        return "CLEAN";
+    }
+
+    private static void readSummary(Path file, ModuleResult module) {
+        List<String[]> rows = readTsv(file);
+        if (rows.isEmpty()) {
+            return;
+        }
+        module.linted = true;
+        Map<String, Integer> header = header(rows.get(0));
+        for (String[] row : rows.subList(1, rows.size())) {
+            module.compilations++;
+            module.sources += number(cell(row, header, "sources"));
+            module.matched += number(cell(row, header, "matched_sources"));
+            module.seen += number(cell(row, header, "diagnostics"));
+            module.recorded += number(cell(row, header, "recorded"));
+        }
+    }
+
+    private static void readDiagnostics(Path file, ModuleResult module) {
+        List<String[]> rows = readTsv(file);
+        if (rows.isEmpty()) {
+            return;
+        }
+        Map<String, Integer> header = header(rows.get(0));
+        for (String[] row : rows.subList(1, rows.size())) {
+            module.rows.add(new Row(
+                    cell(row, header, "module"),
+                    cell(row, header, "scope"),
+                    cell(row, header, "kind"),
+                    cell(row, header, "code"),
+                    cell(row, header, "file"),
+                    cell(row, header, "line"),
+                    cell(row, header, "column"),
+                    cell(row, header, "message"),
+                    cell(row, header, "detail")));
+        }
+    }
+
+    /** Reads a TSV file: comment lines start with {@code #}; the first other line is the header. */
+    static List<String[]> readTsv(Path file) {
+        List<String[]> rows = new ArrayList<>();
+        if (!Files.isRegularFile(file)) {
+            return rows;
+        }
+        try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (!line.isEmpty() && line.charAt(0) != '#') {
+                    rows.add(line.split("\t", -1));
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            // an unreadable file is reported as missing data, never as a clean module
+            rows.clear();
+        }
+        return rows;
+    }
+
+    private static Map<String, Integer> header(String[] header) {
+        Map<String, Integer> index = new HashMap<>();
+        for (int i = 0; i < header.length; i++) {
+            index.put(header[i].trim(), i);
+        }
+        return index;
+    }
+
+    private static String cell(String[] row, Map<String, Integer> header, String name) {
+        Integer i = header.get(name);
+        return i != null && i < row.length ? row[i] : "";
+    }
+
+    private static int number(String value) {
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Outputs of other plugins: listed with cheap counts only
+    // ------------------------------------------------------------------------------------------------------------
+
+    private static final Pattern TESTSUITE = Pattern.compile("<testsuite\\b[^>]*>", Pattern.DOTALL);
+    private static final Pattern ATTRIBUTE = Pattern.compile("\\b(tests|failures|errors|skipped)=\"(\\d+)\"");
+    private static final Pattern RAT_UNKNOWN = Pattern.compile("(?m)^\\s*(\\d+) Unknown Licenses");
+    private static final Pattern RAT_UNAPPROVED = Pattern.compile("(?m)^\\s*Unapproved:\\s*(\\d+)");
+
+    static String otherOutputs(Path buildDirectory) {
+        List<String> outputs = new ArrayList<>();
+        testReports(buildDirectory.resolve("surefire-reports"), outputs);
+        testReports(buildDirectory.resolve("failsafe-reports"), outputs);
+        count(buildDirectory.resolve("checkstyle-result.xml"), "<error ", "errors", outputs);
+        count(buildDirectory.resolve("pmd.xml"), "<violation", "violations", outputs);
+        count(buildDirectory.resolve("cpd.xml"), "<duplication ", "duplications", outputs);
+        count(buildDirectory.resolve("spotbugsXml.xml"), "<BugInstance", "bugs", outputs);
+        Path rat = buildDirectory.resolve("rat.txt");
+        if (Files.isRegularFile(rat)) {
+            String text = head(rat, MAX_SCANNED_BYTES);
+            Matcher m = RAT_UNAPPROVED.matcher(text);
+            Matcher u = RAT_UNKNOWN.matcher(text);
+            outputs.add("rat.txt="
+                    + (m.find() ? "unapproved:" + m.group(1) : u.find() ? "unknown:" + u.group(1) : "present"));
+        }
+        return String.join(";", outputs);
+    }
+
+    private static void testReports(Path directory, List<String> outputs) {
+        if (!Files.isDirectory(directory)) {
+            return;
+        }
+        long[] totals = new long[4];
+        int files = 0;
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory, "TEST-*.xml")) {
+            for (Path file : stream) {
+                if (++files > MAX_REPORT_FILES) {
+                    break;
+                }
+                Matcher suite = TESTSUITE.matcher(head(file, 8192));
+                if (suite.find()) {
+                    Matcher a = ATTRIBUTE.matcher(suite.group());
+                    while (a.find()) {
+                        int i = List.of("tests", "failures", "errors", "skipped")
+                                .indexOf(a.group(1));
+                        totals[i] += Long.parseLong(a.group(2));
+                    }
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            outputs.add(directory.getFileName() + "=unreadable");
+            return;
+        }
+        outputs.add(directory.getFileName() + "=" + Math.min(files, MAX_REPORT_FILES) + " files,tests:" + totals[0]
+                + ",failures:" + totals[1] + ",errors:" + totals[2] + ",skipped:" + totals[3]);
+    }
+
+    private static void count(Path file, String token, String label, List<String> outputs) {
+        if (!Files.isRegularFile(file)) {
+            return;
+        }
+        String text = head(file, MAX_SCANNED_BYTES);
+        int count = 0;
+        for (int i = text.indexOf(token); i >= 0; i = text.indexOf(token, i + token.length())) {
+            count++;
+        }
+        outputs.add(file.getFileName() + "=" + label + ":" + count);
+    }
+
+    private static String head(Path file, long limit) {
+        try (InputStream in = Files.newInputStream(file)) {
+            return new String(in.readNBytes((int) Math.min(limit, Integer.MAX_VALUE - 8)), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Rendering
+    // ------------------------------------------------------------------------------------------------------------
+
+    static final class Report {
+        final List<ModuleResult> modules;
+        final Path root;
+        final List<String> filters;
+        final int errors;
+        final int warnings;
+        final int other;
+        final int notRecorded;
+        final int failures;
+        final int withErrors;
+
+        Report(List<ModuleResult> modules, Path root, List<String> filters) {
+            this.modules = modules;
+            this.root = root;
+            this.filters = filters;
+            this.errors = modules.stream().mapToInt(m -> m.errors).sum();
+            this.warnings = modules.stream().mapToInt(m -> m.warnings).sum();
+            this.other = modules.stream().mapToInt(m -> m.other).sum();
+            this.notRecorded = modules.stream()
+                    .mapToInt(m -> Math.max(0, m.seen - m.recorded))
+                    .sum();
+            this.failures = (int) modules.stream().filter(ModuleResult::failed).count();
+            this.withErrors = (int) modules.stream().filter(m -> m.errors > 0).count();
+        }
+
+        boolean hasProblems() {
+            return errors > 0 || failures > 0;
+        }
+
+        String filterText() {
+            return filters.isEmpty() ? "none (full report)" : String.join("; ", filters);
+        }
+
+        /** Problem modules ordered roots first, then possible cascades, each in reactor order. */
+        List<ModuleResult> fixOrder() {
+            List<ModuleResult> order = new ArrayList<>();
+            modules.stream()
+                    .filter(m -> m.problem() && m.upstreamWithProblems.isEmpty())
+                    .forEach(order::add);
+            modules.stream()
+                    .filter(m -> m.problem() && !m.upstreamWithProblems.isEmpty())
+                    .forEach(order::add);
+            return order;
+        }
+
+        String relative(Path path) {
+            if (path == null) {
+                return "";
+            }
+            try {
+                Path absolute = path.toAbsolutePath().normalize();
+                Path base = root.toAbsolutePath().normalize();
+                return absolute.startsWith(base)
+                        ? base.relativize(absolute).toString().replace('\\', '/')
+                        : absolute.toString().replace('\\', '/');
+            } catch (RuntimeException e) {
+                return path.toString();
+            }
+        }
+
+        String totalsText() {
+            return errors + " errors, " + warnings + " warnings, " + other + " other diagnostics in " + modules.size()
+                    + " modules (" + withErrors + " with errors, " + failures + " build failures)";
+        }
+
+        String tsv() {
+            StringBuilder sb = new StringBuilder();
+            sb.append("# lint-all report v1\n");
+            sb.append("# filters\t").append(filterText()).append('\n');
+            sb.append("# totals\tmodules=")
+                    .append(modules.size())
+                    .append("\twith_errors=")
+                    .append(withErrors)
+                    .append("\terrors=")
+                    .append(errors)
+                    .append("\twarnings=")
+                    .append(warnings)
+                    .append("\tother=")
+                    .append(other)
+                    .append("\tnot_recorded=")
+                    .append(notRecorded)
+                    .append("\tbuild_failures=")
+                    .append(failures)
+                    .append('\n');
+            sb.append("module\tstatus\tbuild\terrors\twarnings\tother\tmain_errors\ttest_errors\tupstream_with_errors"
+                    + "\tdiagnostics\toutputs\n");
+            for (ModuleResult m : modules) {
+                sb.append(m.input.id())
+                        .append('\t')
+                        .append(m.status)
+                        .append('\t')
+                        .append(m.input.build())
+                        .append('\t')
+                        .append(m.errors)
+                        .append('\t')
+                        .append(m.warnings)
+                        .append('\t')
+                        .append(m.other)
+                        .append('\t')
+                        .append(m.mainErrors)
+                        .append('\t')
+                        .append(m.testErrors)
+                        .append('\t')
+                        .append(String.join(",", m.upstreamWithProblems))
+                        .append('\t')
+                        .append(relative(m.diagnostics))
+                        .append('\t')
+                        .append(m.outputs)
+                        .append('\n');
+            }
+            return sb.toString();
+        }
+
+        String markdown() {
+            List<String> head = new ArrayList<>();
+            head.add("# lint-all report");
+            head.add("");
+            head.add(
+                    filters.isEmpty()
+                            ? "- Filters: none (full report)"
+                            : "- Filters: " + filterText()
+                                    + " (partial report: only matching diagnostics were recorded)");
+            head.add("- Totals: " + totalsText() + ".");
+            if (notRecorded > 0) {
+                head.add("- Not recorded because of the filters: " + notRecorded + " diagnostics.");
+            }
+            head.add("- Machine-readable: `REPORT.tsv` next to this file; per module `target/" + DIRECTORY + "/"
+                    + DIAGNOSTICS_FILE + "`.");
+
+            List<String> body = new ArrayList<>();
+            List<ModuleResult> order = fixOrder();
+            body.add("");
+            body.add("## Fix order (roots first)");
+            body.add("");
+            if (order.isEmpty()) {
+                body.add("No module has error diagnostics or a build failure.");
+            }
+            int n = 0;
+            for (ModuleResult m : order) {
+                StringBuilder sb = new StringBuilder();
+                sb.append(++n).append(". `").append(m.input.id()).append("` (").append(m.status);
+                if (m.failed()) {
+                    sb.append(", build FAILURE");
+                }
+                sb.append("): ")
+                        .append(m.errors)
+                        .append(" errors, ")
+                        .append(m.warnings)
+                        .append(" warnings");
+                if (m.errors == 0 && m.failed()) {
+                    sb.append("; the build failed without compiler diagnostics, see the Maven error summary");
+                }
+                if (!m.upstreamWithProblems.isEmpty()) {
+                    sb.append("; possible cascade: upstream ");
+                    sb.append(String.join(
+                            ", ",
+                            m.upstreamWithProblems.stream()
+                                    .map(u -> "`" + u + "`")
+                                    .toList()));
+                    sb.append(" also failed, fix it first");
+                }
+                body.add(sb.toString());
+            }
+            codes(body, "Errors by diagnostic code", order, Row::error);
+            codes(body, "Warnings by diagnostic code", modules, Row::warning);
+
+            List<String> rest = new ArrayList<>();
+            for (ModuleResult m : modules) {
+                if (!m.problem()) {
+                    rest.add("- `" + m.input.id() + "`: " + m.status + " (" + m.warnings + " warnings, build "
+                            + m.input.build() + ")");
+                }
+            }
+            if (!rest.isEmpty()) {
+                body.add("");
+                body.add("## Other modules");
+                body.add("");
+                body.addAll(rest);
+            }
+            List<String> outputs = new ArrayList<>();
+            for (ModuleResult m : modules) {
+                if (!m.outputs.isEmpty()) {
+                    outputs.add("- `" + m.input.id() + "`: " + m.outputs.replace(";", "; "));
+                }
+            }
+            if (!outputs.isEmpty()) {
+                body.add("");
+                body.add("## Other tool outputs (counts only)");
+                body.add("");
+                body.addAll(outputs);
+            }
+
+            List<String> lines = new ArrayList<>(head);
+            int room = MARKDOWN_LINE_CAP - head.size();
+            if (body.size() > room) {
+                int omitted = body.size() - (room - 2);
+                lines.addAll(body.subList(0, room - 2));
+                lines.add("");
+                lines.add("_" + omitted + " more lines omitted to keep this file short; the totals above are complete,"
+                        + " see REPORT.tsv and the per-module diagnostics files._");
+            } else {
+                lines.addAll(body);
+            }
+            return String.join("\n", lines) + "\n";
+        }
+
+        private void codes(List<String> body, String title, List<ModuleResult> scope, Predicate<Row> kind) {
+            Map<String, List<Row>> byCode = new LinkedHashMap<>();
+            for (ModuleResult m : scope) {
+                for (Row row : m.rows) {
+                    if (kind.test(row)) {
+                        byCode.computeIfAbsent(row.code().isEmpty() ? "(no code)" : row.code(), k -> new ArrayList<>())
+                                .add(row);
+                    }
+                }
+            }
+            if (byCode.isEmpty()) {
+                return;
+            }
+            body.add("");
+            body.add("## " + title);
+            List<Map.Entry<String, List<Row>>> entries = new ArrayList<>(byCode.entrySet());
+            entries.sort(Comparator.<Map.Entry<String, List<Row>>>comparingInt(
+                            e -> -e.getValue().size())
+                    .thenComparing(Map.Entry::getKey));
+            int shown = 0;
+            for (Map.Entry<String, List<Row>> e : entries) {
+                if (++shown > MARKDOWN_CODE_CAP) {
+                    body.add("");
+                    body.add("_" + (entries.size() - MARKDOWN_CODE_CAP) + " more codes, see REPORT.tsv._");
+                    break;
+                }
+                List<Row> rows = e.getValue();
+                body.add("");
+                body.add("### `" + e.getKey() + "` x" + rows.size());
+                for (Row row : rows.subList(0, Math.min(EXAMPLES_PER_CODE, rows.size()))) {
+                    String detail = row.detail().isEmpty() ? "" : " (" + row.detail() + ")";
+                    body.add("- `" + row.location() + "` " + row.message() + detail);
+                }
+                if (rows.size() > EXAMPLES_PER_CODE) {
+                    body.add("- ... and " + (rows.size() - EXAMPLES_PER_CODE) + " more");
+                }
+            }
+        }
+
+        List<String> console(Path directory) {
+            List<String> lines = new ArrayList<>();
+            lines.add("------------------------------------------------------------------------");
+            lines.add("lint-all: " + totalsText() + "; filters: " + filterText());
+            int shown = 0;
+            List<ModuleResult> order = fixOrder();
+            for (ModuleResult m : order) {
+                if (++shown > CONSOLE_MODULE_CAP) {
+                    lines.add("lint-all:   ... and " + (order.size() - CONSOLE_MODULE_CAP) + " more modules");
+                    break;
+                }
+                StringBuilder sb = new StringBuilder("lint-all:   ");
+                sb.append(m.input.id())
+                        .append(" ")
+                        .append(m.status)
+                        .append(" errors=")
+                        .append(m.errors)
+                        .append(" warnings=")
+                        .append(m.warnings);
+                if (m.failed()) {
+                    sb.append(" build=FAILURE");
+                }
+                if (!m.upstreamWithProblems.isEmpty()) {
+                    sb.append(" (possible cascade; fix upstream first: ")
+                            .append(String.join(", ", m.upstreamWithProblems))
+                            .append(")");
+                }
+                lines.add(sb.toString());
+            }
+            Set<String> statuses = new LinkedHashSet<>();
+            modules.stream().filter(m -> !m.problem()).forEach(m -> statuses.add(m.status));
+            for (String status : statuses) {
+                long count = modules.stream()
+                        .filter(m -> !m.problem() && status.equals(m.status))
+                        .count();
+                lines.add("lint-all:   " + count + " module(s) " + status);
+            }
+            if (directory != null) {
+                lines.add("lint-all: report: " + directory.resolve(REPORT_MD) + " (machine-readable: " + REPORT_TSV
+                        + ")");
+            }
+            lines.add("------------------------------------------------------------------------");
+            return lines;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Session capture
+    // ------------------------------------------------------------------------------------------------------------
+
+    private final class SessionCapture implements ExecutionListener {
+        private final ExecutionListener delegate;
+
+        SessionCapture(ExecutionListener delegate) {
+            this.delegate = delegate;
+        }
+
+        private void keep(ExecutionEvent event) {
+            if (event != null && event.getSession() != null) {
+                session = event.getSession();
+            }
+        }
+
+        @Override
+        public void projectDiscoveryStarted(ExecutionEvent event) {
+            delegate.projectDiscoveryStarted(event);
+        }
+
+        @Override
+        public void sessionStarted(ExecutionEvent event) {
+            keep(event);
+            delegate.sessionStarted(event);
+        }
+
+        @Override
+        public void sessionEnded(ExecutionEvent event) {
+            keep(event);
+            delegate.sessionEnded(event);
+        }
+
+        @Override
+        public void projectSkipped(ExecutionEvent event) {
+            delegate.projectSkipped(event);
+        }
+
+        @Override
+        public void projectStarted(ExecutionEvent event) {
+            delegate.projectStarted(event);
+        }
+
+        @Override
+        public void projectSucceeded(ExecutionEvent event) {
+            delegate.projectSucceeded(event);
+        }
+
+        @Override
+        public void projectFailed(ExecutionEvent event) {
+            delegate.projectFailed(event);
+        }
+
+        @Override
+        public void mojoSkipped(ExecutionEvent event) {
+            delegate.mojoSkipped(event);
+        }
+
+        @Override
+        public void mojoStarted(ExecutionEvent event) {
+            delegate.mojoStarted(event);
+        }
+
+        @Override
+        public void mojoSucceeded(ExecutionEvent event) {
+            delegate.mojoSucceeded(event);
+        }
+
+        @Override
+        public void mojoFailed(ExecutionEvent event) {
+            delegate.mojoFailed(event);
+        }
+
+        @Override
+        public void forkStarted(ExecutionEvent event) {
+            delegate.forkStarted(event);
+        }
+
+        @Override
+        public void forkSucceeded(ExecutionEvent event) {
+            delegate.forkSucceeded(event);
+        }
+
+        @Override
+        public void forkFailed(ExecutionEvent event) {
+            delegate.forkFailed(event);
+        }
+
+        @Override
+        public void forkedProjectStarted(ExecutionEvent event) {
+            delegate.forkedProjectStarted(event);
+        }
+
+        @Override
+        public void forkedProjectSucceeded(ExecutionEvent event) {
+            delegate.forkedProjectSucceeded(event);
+        }
+
+        @Override
+        public void forkedProjectFailed(ExecutionEvent event) {
+            delegate.forkedProjectFailed(event);
+        }
+    }
+}
