@@ -5,6 +5,7 @@
 package io.synexia.maven.analysis;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,6 +29,7 @@ public final class AnalyzerXmlNormalizerContractTestMain {
             semgrep(root);
             refusal(root);
             cli(root);
+            cliBoundedInput();
             System.out.println("M3_ANALYZER_XML_ADAPTER_CONTRACT_PASS");
         } finally {
             Files.walk(root)
@@ -665,6 +667,63 @@ public final class AnalyzerXmlNormalizerContractTestMain {
         }
     }
 
+    private static void cliBoundedInput() throws IOException {
+        int max = AnalyzerXmlNormalizer.MAX_BYTES;
+        check(NormalizeCli.readBoundedOriginal(InputStream.nullInputStream()).length == 0,
+                "empty stream remains empty");
+        byte[] small = {0, 1, -1};
+        check(Arrays.equals(small, NormalizeCli.readBoundedOriginal(new java.io.ByteArrayInputStream(small))),
+                "bounded read preserves exact bytes");
+        GeneratedInput exact = new GeneratedInput(max);
+        byte[] bytes = NormalizeCli.readBoundedOriginal(exact);
+        check(bytes.length == max && bytes[0] == 42 && bytes[max - 1] == 42,
+                "exact limit remains accepted");
+        check(exact.consumed == max, "exact input consumption");
+        GeneratedInput excessive = new GeneratedInput(4L * max);
+        try {
+            NormalizeCli.readBoundedOriginal(excessive);
+            throw new AssertionError("growing report accepted above byte budget");
+        } catch (IOException expected) {
+            check("original analyzer report exceeds byte budget".equals(expected.getMessage()),
+                    "specific byte budget refusal");
+            check(excessive.consumed == (long) max + 1, "at most one excess byte consumed");
+        }
+    }
+
+    private static final class GeneratedInput extends InputStream {
+        private final long length;
+        private long consumed;
+
+        GeneratedInput(long length) {
+            this.length = length;
+        }
+
+        @Override
+        public int read() {
+            if (consumed == length) {
+                return -1;
+            }
+            consumed++;
+            return 42;
+        }
+
+        @Override
+        public int read(byte[] target, int offset, int count) {
+            java.util.Objects.checkFromIndexSize(offset, count, target.length);
+            if (count == 0) {
+                return 0;
+            }
+            if (consumed == length) {
+                return -1;
+            }
+            int n = (int) Math.min(count, length - consumed);
+            Arrays.fill(target, offset, offset + n, (byte) 42);
+            consumed += n;
+            return n;
+        }
+    }
+
+    /** Original CLI filesystem contract. */
     private static void cli(Path root) throws Exception {
         Path input = root.resolve("target/original.xml");
         Path report = root.resolve("target/result.tsv");
