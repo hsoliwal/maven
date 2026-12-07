@@ -83,6 +83,7 @@ public final class ReportConservationRegressionTest {
             testCounterConservation(root, lint);
             receiptDirectoryAdmission(root);
             boundedReceiptReading(root);
+            publicationBoundaries(root);
             System.out.println("PASS: " + passed + " report conservation and path cases; no full Maven invocation or producer freshness proof");
         } finally {
             try (var walk = Files.walk(root)) {
@@ -362,6 +363,77 @@ public final class ReportConservationRegressionTest {
             check(reason == null || reason.equals(expected.getMessage()),
                     reason == null ? "malformed UTF-8 refused" : reason);
         }
+    }
+
+    /** Publication must not follow final directory or report-file links. */
+    private static void publicationBoundaries(Path root) throws Exception {
+        Path base = root.resolve("publication");
+        MavenProject top = project(base, "publish", "target");
+        Path directory = base.resolve("target/lint-all");
+        projectEvidence(base.resolve("target"), "m:publish", false);
+        Path tsv = directory.resolve(LintAllReport.REPORT_TSV);
+        Path md = directory.resolve(LintAllReport.REPORT_MD);
+        Files.writeString(tsv, "previous TSV");
+        Files.writeString(md, "previous Markdown");
+        List<String> warnings = new ArrayList<>();
+        check(!runReport(top, List.of(top), warnings), "ordinary existing reports can be replaced");
+        check(warnings.isEmpty(), "ordinary report publication has no warning");
+        check(Files.readString(tsv).contains("m:publish\tOBSERVED_CLEAN_UNBOUND"), "ordinary TSV content");
+        check(Files.readString(md).startsWith("# lint-all report"), "ordinary Markdown content");
+        Files.writeString(tsv, "previous TSV");
+        Files.delete(md);
+        Files.createDirectory(md);
+        warnings.clear();
+        check(runReport(top, List.of(top), warnings), "invalid second destination refuses publication");
+        check(!warnings.isEmpty(), "invalid destination reports warning");
+        check(Files.readString(tsv).equals("previous TSV"), "invalid second destination preserves first report");
+        check(Files.isDirectory(md), "invalid destination remains untouched");
+        Files.delete(md);
+        Path outside = Files.createDirectory(root.resolve("publication-sentinels"));
+        Path external = Files.writeString(outside.resolve("sentinel"), "untouched sentinel");
+        try {
+            Files.createSymbolicLink(md, external);
+        } catch (UnsupportedOperationException | java.nio.file.FileSystemException unavailable) {
+            if (!System.getProperty("os.name").startsWith("Windows")
+                    && !(unavailable instanceof UnsupportedOperationException)) {
+                throw unavailable;
+            }
+            System.out.println("SKIP report publication links: link creation unavailable");
+            return;
+        }
+        warnings.clear();
+        check(runReport(top, List.of(top), warnings), "linked Markdown destination refused");
+        check(!warnings.isEmpty(), "linked Markdown reports warning");
+        check(Files.readString(external).equals("untouched sentinel"), "linked Markdown sentinel preserved");
+        check(Files.readString(tsv).equals("previous TSV"), "linked second destination preserves first report");
+        Files.delete(md);
+        Files.writeString(md, "previous Markdown");
+        Files.delete(tsv);
+        Files.createSymbolicLink(tsv, external);
+        warnings.clear();
+        check(runReport(top, List.of(top), warnings), "linked TSV destination refused");
+        check(Files.readString(external).equals("untouched sentinel"), "linked TSV sentinel preserved");
+        check(Files.readString(md).equals("previous Markdown"), "linked first destination preserves second report");
+        Files.delete(tsv);
+        Path missing = outside.resolve("must-not-create");
+        Files.createSymbolicLink(tsv, missing);
+        warnings.clear();
+        check(runReport(top, List.of(top), warnings), "dangling TSV destination refused");
+        check(Files.notExists(missing), "dangling target not created");
+        check(Files.readString(md).equals("previous Markdown"), "dangling first destination preserves second report");
+        Files.delete(tsv);
+        Files.delete(md);
+        Files.delete(directory.resolve(LintAllReport.DIAGNOSTICS_FILE));
+        Files.delete(directory.resolve(LintAllReport.SUMMARY_FILE));
+        Files.delete(directory);
+        Files.createSymbolicLink(directory, outside);
+        warnings.clear();
+        check(runReport(top, List.of(top), warnings), "linked report directory refused");
+        check(!warnings.isEmpty(), "linked directory reports warning");
+        check(Files.notExists(outside.resolve(LintAllReport.REPORT_TSV)), "linked directory does not publish TSV");
+        check(Files.notExists(outside.resolve(LintAllReport.REPORT_MD)), "linked directory does not publish Markdown");
+        check(Files.readString(external).equals("untouched sentinel"), "linked directory sentinel preserved");
+        Files.delete(directory);
     }
 
     /** Original report conservation fixture helper. */
