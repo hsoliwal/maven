@@ -50,6 +50,7 @@ import org.apache.maven.internal.MultilineMessageHelper;
 import org.apache.maven.lifecycle.LifecycleExecutionException;
 import org.apache.maven.lifecycle.MissingProjectException;
 import org.apache.maven.lifecycle.internal.allerrors.AllErrorsCollector;
+import org.apache.maven.lifecycle.internal.allerrors.AllErrorsMode;
 import org.apache.maven.lifecycle.internal.filter.FilterPredicate;
 import org.apache.maven.lifecycle.internal.filter.MojoExecutionFilter;
 import org.apache.maven.plugin.BuildPluginManager;
@@ -392,6 +393,17 @@ public class MojoExecutor {
                     | MavenException e) {
                 throw new LifecycleExecutionException(
                         messageBuilderFactory, mojoExecution, session.getCurrentProject(), e);
+            } catch (StackOverflowError e) {
+                if (!AllErrorsMode.isEnabled(session)) {
+                    throw e;
+                }
+                // all-errors mode: a plugin whose recursion overflowed (e.g. PMD on a deep expression) fails its
+                // mojo, not the reactor; the stack is unwound, so the build can go on with the next mojo
+                throw new LifecycleExecutionException(
+                        messageBuilderFactory,
+                        mojoExecution,
+                        session.getCurrentProject(),
+                        new MojoExecutionException("plugin failed with " + e, e));
             }
 
             eventCatapult.fire(ExecutionEvent.Type.MojoSucceeded, session, mojoExecution);
