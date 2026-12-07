@@ -34,6 +34,12 @@ Without `--lint-all` nothing changes: same compiler arguments, same failure beha
 
 - Reactor failure behaviour becomes fail-never, so downstream modules still build. An explicit `-ff`, `-fae`
   or `-fn` wins.
+- **Publication guard:** explicit `install`, `deploy`, `site-deploy`, matching plugin-qualified
+  publishing goals and Maven release `prepare`/`perform` are rejected before execution. The same guard
+  runs for direct `maven.lintAll=true` and `maven.compiler.lintAll=true` property opt-ins, even with
+  `-fn`. Diagnostic mode should never be used to publish suspect outputs. The guard covers explicit
+  goals after settings-alias expansion; custom plugins bound to otherwise safe phases still require
+  independent publication auditing. Run a separate normal `mvn verify` and then `mvn deploy`.
 - The user property `maven.lintAll=true` is set; plugins read it.
 - Lenient defaults are set for keys the user did not set as a user or system property. The table is
   `LintAll.LENIENT_DEFAULTS` in `impl/maven-cli`, the only place that lists them; `mvn --help` prints it.
