@@ -139,4 +139,21 @@ class CascadeClassifierTest {
         assertFalse(out.get(0).cascade());
         assertEquals(1, out.size());
     }
+
+    @Test
+    void lintRowsNamingUpstreamSymbolsAreNeverCascade(@TempDir Path dir) throws IOException {
+        Path core = dir.resolve("core");
+        Path service = dir.resolve("service");
+        source(core, "com/acme/core/CoreApi.java");
+        source(service, "com/acme/service/Svc.java");
+        List<DiagnosticRecord> out = classifier(core, service)
+                .classify(
+                        List.of(
+                                error(SERVICE, "validate", "pmd", "LawOfDemeter", "call on CoreApi"),
+                                error(SERVICE, "compile", "javac", "compiler.err.cant.resolve", "CoreApi")),
+                        key -> key.equals(SERVICE) ? Set.of(CORE) : Set.of(),
+                        Set.of());
+        assertFalse(out.get(0).cascade(), "a PMD row is a lint finding, not a consequence of the broken upstream");
+        assertTrue(out.get(1).cascade());
+    }
 }

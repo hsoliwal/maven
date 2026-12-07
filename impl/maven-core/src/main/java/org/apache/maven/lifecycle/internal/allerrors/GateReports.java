@@ -55,17 +55,26 @@ final class GateReports {
     static final String SPOTLESS = "spotless";
 
     /** Short tool names of well-known plugins; any other plugin is named by its artifactId. */
-    static final Map<String, String> TOOLS = Map.of(
-            "maven-checkstyle-plugin", CHECKSTYLE,
-            "maven-pmd-plugin", PMD,
-            "spotless-maven-plugin", SPOTLESS,
-            "license-maven-plugin", "license",
-            "maven-enforcer-plugin", "enforcer",
-            "maven-antrun-plugin", "antrun",
-            "spotbugs-maven-plugin", "spotbugs",
-            "apache-rat-plugin", "rat",
-            "maven-javadoc-plugin", "javadoc",
-            "exec-maven-plugin", "exec");
+    static final Map<String, String> TOOLS = Map.ofEntries(
+            Map.entry("maven-checkstyle-plugin", CHECKSTYLE),
+            Map.entry("maven-pmd-plugin", PMD),
+            Map.entry("spotless-maven-plugin", SPOTLESS),
+            Map.entry("license-maven-plugin", "license"),
+            Map.entry("maven-enforcer-plugin", "enforcer"),
+            Map.entry("maven-antrun-plugin", "antrun"),
+            Map.entry("spotbugs-maven-plugin", "spotbugs"),
+            Map.entry("apache-rat-plugin", "rat"),
+            Map.entry("maven-javadoc-plugin", "javadoc"),
+            Map.entry("exec-maven-plugin", "exec"),
+            Map.entry("maven-surefire-plugin", "surefire"),
+            Map.entry("maven-failsafe-plugin", "failsafe"));
+
+    /**
+     * Tools whose rows are lint or policy findings read from reports: their messages name symbols for other reasons
+     * than a broken upstream module, so they are never CASCADE.
+     */
+    static final List<String> REPORT_TOOLS = List.of(
+            CHECKSTYLE, PMD, CPD, SPOTLESS, "license", "enforcer", "antrun", "spotbugs", "rat", "javadoc", "doclint");
 
     /** Tools whose failures are lint or policy findings: they never make a module's output unusable. */
     static final List<String> LINT_TOOLS = List.of(

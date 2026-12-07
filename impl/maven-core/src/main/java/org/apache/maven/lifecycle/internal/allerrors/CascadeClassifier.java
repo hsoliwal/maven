@@ -168,7 +168,10 @@ final class CascadeClassifier {
             if (self) {
                 suspects.add(record.projectKey());
             }
-            List<String> cause = suspects.isEmpty() ? List.of() : cascade(record, suspects, self);
+            // lint/report rows name symbols for their own reasons: never CASCADE
+            List<String> cause = suspects.isEmpty() || GateReports.REPORT_TOOLS.contains(record.tool())
+                    ? List.of()
+                    : cascade(record, suspects, self);
             result.add(
                     cause.isEmpty()
                             ? new Classified(record.withCascade(false), null, null)
