@@ -100,7 +100,7 @@ final class FixPack {
     private record Item(DiagnosticRecord record, boolean root, int explains, int moduleExplains, int order) {}
 
     /** One file group or part of one, serialized. */
-    private record Group(String file, String module, List<Item> items, String line) {}
+    private record Group(String file, String module, List<Item> items, List<Region> regions, String line) {}
 
     private FixPack() {}
 
@@ -140,7 +140,8 @@ final class FixPack {
 
     /** {@return the records as ranked items: roots by explained cascades, then the rest; report order breaks ties} */
     private static List<Item> rank(List<Entry> entries) {
-        List<Entry> roots = entries.stream().filter(e -> !e.record().cascade()).toList();
+        // only roots that can break a module's output explain cascades: errors of javac or of a non-lint tool
+        List<Entry> roots = entries.stream().filter(FixPack::breaking).toList();
         Map<Entry, Integer> explains = new HashMap<>();
         Map<String, Integer> moduleExplains = new HashMap<>();
         Map<String, List<Entry>> rootsByModule =
@@ -162,15 +163,22 @@ final class FixPack {
         for (int i = 0; i < entries.size(); i++) {
             Entry e = entries.get(i);
             boolean root = !e.record().cascade();
+            boolean breaking = breaking(e);
             items.add(new Item(
                     e.record(),
                     root,
-                    root ? explains.getOrDefault(e, 0) : 0,
-                    root ? moduleExplains.getOrDefault(e.record().projectKey(), 0) : 0,
+                    breaking ? explains.getOrDefault(e, 0) : 0,
+                    breaking ? moduleExplains.getOrDefault(e.record().projectKey(), 0) : 0,
                     i));
         }
         items.sort(ORDER);
         return items;
+    }
+
+    /** {@return whether a record is a ROOT error that can break its module's output (not a lint finding)} */
+    private static boolean breaking(Entry entry) {
+        DiagnosticRecord r = entry.record();
+        return !r.cascade() && r.isError() && !GateReports.LINT_TOOLS.contains(r.tool());
     }
 
     /** Roots first; more explained cascades first; errors before warnings; then report order. */
@@ -207,31 +215,36 @@ final class FixPack {
         String module = items.get(0).record().module();
         List<Group> parts = new ArrayList<>();
         List<Item> part = new ArrayList<>();
+        List<Region> regions = new ArrayList<>();
         List<String> serialized = new ArrayList<>();
         int bytes = 0;
         for (Item item : items) {
-            String record = record(item, sources.region(file, item.record().line(), context));
+            Region region = sources.region(file, item.record().line(), context);
+            String record = record(item, region);
             int size = record.getBytes(StandardCharsets.UTF_8).length + 2;
             if (!part.isEmpty() && bytes + size + 256 > chunkBytes) {
-                parts.add(group(file, module, part, serialized));
+                parts.add(group(file, module, part, regions, serialized));
                 part = new ArrayList<>();
+                regions = new ArrayList<>();
                 serialized = new ArrayList<>();
                 bytes = 0;
             }
             part.add(item);
+            regions.add(region);
             serialized.add(record);
             bytes += size;
         }
-        parts.add(group(file, module, part, serialized));
+        parts.add(group(file, module, part, regions, serialized));
         return parts;
     }
 
-    private static Group group(String file, String module, List<Item> items, List<String> records) {
+    private static Group group(
+            String file, String module, List<Item> items, List<Region> regions, List<String> records) {
         long roots = items.stream().filter(Item::root).count();
         String line = "{\"type\": \"file\", \"file\": " + DiagnosticsReport.string(file) + ", \"module\": "
                 + DiagnosticsReport.string(module) + ", \"roots\": " + roots + ", \"cascades\": "
                 + (items.size() - roots) + ", \"records\": [" + String.join(", ", records) + "]}";
-        return new Group(file, module, List.copyOf(items), line);
+        return new Group(file, module, List.copyOf(items), new ArrayList<>(regions), line);
     }
 
     private static String record(Item item, Region region) {
@@ -450,7 +463,8 @@ final class FixPack {
                     .append("` (")
                     .append(group.module())
                     .append(")\n");
-            for (Item item : group.items()) {
+            for (int i = 0; i < group.items().size(); i++) {
+                Item item = group.items().get(i);
                 DiagnosticRecord r = item.record();
                 out.append("\n- **")
                         .append(item.root() ? "ROOT" : "CASCADE")
@@ -467,9 +481,27 @@ final class FixPack {
                         .append(": ")
                         .append(r.message().replace("\n", " "))
                         .append('\n');
+                appendRegion(out, group.regions().get(i), r.line());
             }
         }
         return out.toString();
+    }
+
+    /** Appends the source lines as a fenced block, numbered, the record's line marked with {@code >}. */
+    private static void appendRegion(StringBuilder out, Region region, int line) {
+        if (region == null) {
+            return;
+        }
+        out.append("\n  ```\n");
+        for (int n = 0; n < region.lines().size(); n++) {
+            int number = region.start() + n;
+            out.append("  ")
+                    .append(number == line ? '>' : ' ')
+                    .append(String.format("%5d| ", number))
+                    .append(region.lines().get(n))
+                    .append('\n');
+        }
+        out.append("  ```\n");
     }
 
     private static String cut(String text) {

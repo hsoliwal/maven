@@ -135,4 +135,35 @@ class FixPackTest {
                 .sum();
         assertEquals(60, records, "every record is in exactly one chunk");
     }
+
+    @Test
+    void lintRowsNeverExplainCascadesAndChunksShowContext() throws Exception {
+        Files.createDirectories(root.resolve("core"));
+        Files.writeString(root.resolve("core/Base.java"), "a\nb\nc\nd\ne\n");
+        DiagnosticRecord lint = new DiagnosticRecord(
+                "g:core:1",
+                "core",
+                "validate",
+                "checkstyle",
+                "core/Base.java",
+                2,
+                1,
+                "error",
+                "X",
+                "s",
+                false,
+                "p",
+                null);
+        List<FixPack.Entry> entries = List.of(
+                new FixPack.Entry(lint, null, null),
+                new FixPack.Entry(
+                        record("g:app:1", "app", "app/App.java", 1, "error", "Base", true), "g:core:1", "Base"));
+        FixPack.write(root.resolve("lint"), root, entries, Map.of(), new FixPack.Settings(Set.of("error"), 60_000, 1));
+        List<String> jsonl = lines(root.resolve("lint/FIXPACK.jsonl"));
+        assertTrue(jsonl.get(2).contains("\"tool\": \"checkstyle\"")
+                && jsonl.get(2).contains("\"explains\": 0"));
+        String chunk = Files.readString(root.resolve("lint/chunks/FIXPACK-0001.md"));
+        assertTrue(chunk.contains(">    2| b"), "the record's line is marked in its context block");
+        assertTrue(chunk.contains("     1| a") && chunk.contains("     3| c"));
+    }
 }
