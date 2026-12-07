@@ -1,0 +1,7 @@
+P0 id	issue	observed	corrective candidate state	needed for promotion
+F1	filtered diagnostic wrongly CLEAN	original stub witness reproduced	PARTIAL_FILTERED 20/20 passed	full original findings + producer completeness
+F2	missing TSV rows wrongly CLEAN	original stub witness reproduced	INVALID_RECEIPT 20/20 passed	real source-bound Maven session
+F3	NOT_BUILT old receipt wrongly CLEAN	original stub witness reproduced	NOT_BUILT 20/20 passed	per-invocation fresh receipt seal
+F4	Surefire failure not hasProblems	original stub witness reproduced	OTHER_TOOL_PROBLEM 20/20 passed	original test runner checks and safe exit
+F5	diagnostic continuation might publish invalid artifact	UNVERIFIED RISK	not addressed by reader candidate	negative install/deploy isolated host test
+F6	manual recipe not qualified in real OpenRewrite	NOT_RUN	28-atom YAML exact local simulation	actual RewriteTest and dryRun/apply/replay

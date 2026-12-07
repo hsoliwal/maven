@@ -1,0 +1,15 @@
+gate	status	detail
+v4_source_archive	PASS	unchanged v4 SHA-256 75c1bba74c882ac75d93916a18e4e2f277eb5ea195451187accdac620d2f584b
+v4_nested_v2_original_111_source_custody	PASS	111 original source entries retained and verified
+pr368_exact_source_12_files	PASS	Git blob SHA-1 matched for all 12 files
+candidate_sha256_recipe	PASS	merged source preimage and candidate postimage reproduced
+rewrite_declarative_yaml_28_steps	PASS_SIMULATION	PyYAML replay exact bytes and idempotence, NOT actual OpenRewrite runtime
+jdk21_compilation_stub_bound	PASS	Original Maven ten type-only stubs and JUnit bridge Test stub
+jdk17_compilation_target_stub_bound	PASS	Same JDK21 host with --release 17
+source_level_regression_cases	PASS	20/20 for each of Java21 and Java17-target builds
+full_openrewrite_runtime	NOT_RUN	CI queued; actual RewriteTest not executed
+full_maven_cli_suite	NOT_RUN	CI queued; full Maven host tests not executed
+valid_artifact_nonpublication	NOT_RUN	P0 diagnostic fail-never invalid install/deploy gate
+raw_original_compiler_producer_receipts	NOT_IMPLEMENTED	legacy V1 lacks full raw source invocation/capture attestation
+svn_dev_rebase_or_master_promotion	NONE	master unchanged and PR368 draft
+release	HOLD	Original runtime/producer/publishing proof incomplete

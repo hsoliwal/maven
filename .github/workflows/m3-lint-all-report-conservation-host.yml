@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+name: M3 native lint-all report-conservation exact-head qualification
+
+"on":
+  pull_request:
+    paths:
+      - ".github/workflows/m3-lint-all-report-conservation-host.yml"
+      - "impl/maven-cli/**"
+      - "tools/code-recipes/**"
+      - "docs/LINT-ALL-CONSERVATION.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  exact-head-maven-qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Preserve actual JDK source and Maven toolchain receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/m3-report-conservation"
+          git rev-parse HEAD | tee "$RUNNER_TEMP/m3-report-conservation/HEAD.txt"
+          java -version 2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/JDK.txt"
+          mvn -version 2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/MAVEN.txt"
+          git status --porcelain | tee "$RUNNER_TEMP/m3-report-conservation/INITIAL_STATUS.txt"
+          test ! -s "$RUNNER_TEMP/m3-report-conservation/INITIAL_STATUS.txt"
+      - name: Qualify exact source-bound mechanical recipe replay
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=tools/code-recipes/src/test
+          python3 "$root/scripts/lint_all_report_conservation_source_sealed_20261207.py" \
+            "$root/resources/org/apache/maven/recipes/lintall/original.java.txt" \
+            "$RUNNER_TEMP/m3-report-conservation/replayed.java"
+          cmp -s "$root/resources/org/apache/maven/recipes/lintall/expected.java.txt" \
+            "$RUNNER_TEMP/m3-report-conservation/replayed.java"
+          cmp -s "impl/maven-cli/src/main/java/org/apache/maven/cling/invoker/mvn/LintAllReport.java" \
+            "$RUNNER_TEMP/m3-report-conservation/replayed.java"
+          sha256sum "$root/resources/org/apache/maven/recipes/lintall/original.java.txt" \
+            "$root/resources/org/apache/maven/recipes/lintall/expected.java.txt" \
+            "$RUNNER_TEMP/m3-report-conservation/replayed.java" \
+            | tee "$RUNNER_TEMP/m3-report-conservation/SOURCE_SHA256.txt"
+          echo "SOURCE_PREIMAGE_EXACT_POSTIMAGE_MATCH=PASS"
+      - name: Execute the actual OpenRewrite Maven recipe test on exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn -B -ntp -f tools/code-recipes/pom.xml \
+            -Dtest=LintAllReportConservationRecipeTest test \
+            2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/REWRITE_TEST.log"
+      - name: Compile Maven CLI and execute full original test closure
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn -B -ntp -pl impl/maven-cli -am test \
+            2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/MAVEN_CLI_TESTS.log"
+      - name: Publish no artifacts beyond review-only CI receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m3-lint-report-conservation-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/m3-report-conservation/*.log
+            ${{ runner.temp }}/m3-report-conservation/*.txt
+            ${{ runner.temp }}/m3-report-conservation/replayed.java

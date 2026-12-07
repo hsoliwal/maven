@@ -102,9 +102,12 @@ class LintAllInvokerTest extends MavenInvokerTestSupport {
         String b = row(tsv, G + ":b");
         assertTrue(b.startsWith(G + ":b\tERRORS\tSUCCESS\t3\t0\t0\t2\t1\t" + G + ":a\t"), b);
         String c = row(tsv, G + ":c");
-        assertTrue(c.startsWith(G + ":c\tCLEAN\t"), c);
+        assertTrue(c.startsWith(G + ":c\tOBSERVED_CLEAN_UNBOUND\t"), c);
         assertTrue(c.contains(G + ":a") && c.contains(G + ":b"), "upstream modules with errors: " + c);
-        assertTrue(row(tsv, G + ":d").startsWith(G + ":d\tSKIPPED_NO_MATCH\t"));
+        assertTrue(c.contains("\tUNBOUND_V1\tfalse"),
+                "an observed clean compiler report is not proof of current-invocation freshness");
+        assertTrue(row(tsv, G + ":d").startsWith(G + ":d\tPARTIAL_FILTERED\t"),
+                "unrecorded findings may not be described as skipped clean");
         assertTrue(row(tsv, G + ":e").startsWith(G + ":e\tNOT_COMPILED\t"), "compiled nothing");
         assertTrue(row(tsv, G + ":root").startsWith(G + ":root\tNO_LINT_DATA\t"));
 
@@ -112,8 +115,10 @@ class LintAllInvokerTest extends MavenInvokerTestSupport {
         assertTrue(md.contains("- Filters: none (full report)"), md);
         assertTrue(md.contains("- Totals: 5 errors, 2 warnings"), md);
         int first = md.indexOf("1. `" + G + ":a` (ERRORS)");
-        int second = md.indexOf("2. `" + G + ":b` (ERRORS)");
+        int second = md.indexOf("3. `" + G + ":b` (ERRORS)");
         assertTrue(first > 0 && second > first, md);
+        assertTrue(md.contains("2. `" + G + ":d` (PARTIAL_FILTERED)"),
+                "filtered diagnostics must precede dependent cascades in the root-first review order");
         assertTrue(md.contains("possible cascade: upstream `" + G + ":a`"), md);
         assertTrue(md.contains("### `compiler.err.cant.resolve.location` x3"), md);
         assertTrue(md.contains("- `b/src/main/java/b/B.java:7:9` cannot find symbol (symbol: class A)"), md);

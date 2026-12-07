@@ -1,0 +1,292 @@
+# SPDX-License-Identifier: Apache-2.0
+# Use only after byte-exact SHA-256 preimage admission; full Rewrite runtime unverified.
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: org.apache.maven.recipes.RepairLintAllReportConservation20261207
+displayName: Repair source-bound Maven lint-all diagnostic receipt conservation
+description: Research-stage explicit, file-scoped textual atom recipe; source preimage SHA-256 eb801cd776d793d0a66ea4a6f442f88a10693d992369ae5a2145748abbed2941 must be verified before running. Changes only
+  LintAllReport. Must run real Maven/OpenRewrite qualification before admission; native Maven installation not authorized by this recipe.
+preconditions:
+- org.openrewrite.FindSourceFiles:
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+recipeList:
+- org.openrewrite.text.FindAndReplace:
+    find: 'import java.nio.file.Files;
+
+      import java.nio.file.Path;
+
+      '
+    replace: 'import java.nio.file.Files;
+
+      import java.nio.file.LinkOption;
+
+      import java.nio.file.Path;
+
+      '
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: '    private static final int MAX_REPORT_FILES = 10_000;
+
+
+      '
+    replace: "    private static final int MAX_REPORT_FILES = 10_000;\n    private static final int MAX_TSV_ROWS = 200_001;\n    private static final int MAX_TSV_LINE = 1 << 20;\n    private static final\
+      \ Set<String> SUMMARY_COLUMNS = Set.of(\n            \"module\", \"scope\", \"sources\", \"matched_sources\", \"diagnostics\", \"recorded\", \"capture\");\n    private static final Set<String> DIAGNOSTIC_COLUMNS\
+      \ = Set.of(\n            \"module\", \"scope\", \"kind\", \"code\", \"file\", \"line\", \"column\", \"message\", \"detail\");\n    private static final Set<String> KINDS = Set.of(\"ERROR\", \"WARNING\"\
+      , \"MANDATORY_WARNING\", \"NOTE\", \"OTHER\");\n\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: '        return report.hasProblems();
+
+      '
+    replace: '        return directory == null || report.hasProblems();
+
+      '
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "        boolean linted;\n        int compilations;\n"
+    replace: "        boolean linted;\n        boolean invalidReceipt;\n        boolean otherToolProblem;\n        // Legacy v1 records carry no invocation ID or source/context seal.\n        String custody\
+      \ = \"MISSING\";\n        int compilations;\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: '            return errors > 0 || failed();
+
+      '
+    replace: "            return errors > 0 || failed() || invalidReceipt || seen > recorded\n                    || \"NOT_BUILT\".equals(input.build()) || otherToolProblem;\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "                readSummary(directory.resolve(SUMMARY_FILE), module);\n                Path diagnostics = directory.resolve(DIAGNOSTICS_FILE);\n                if (Files.isRegularFile(diagnostics))\
+      \ {\n                    module.diagnostics = diagnostics;\n                    module.linted = true;\n                    readDiagnostics(diagnostics, module);\n                }\n              \
+      \  module.outputs = otherOutputs(input.buildDirectory());\n"
+    replace: "                readReceipts(directory, module);\n                module.outputs = otherOutputs(input.buildDirectory(), module);\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: '        if (!module.linted) {
+
+      '
+    replace: "        if (\"NOT_BUILT\".equals(module.input.build())) {\n            return \"NOT_BUILT\";\n        } else if (module.invalidReceipt) {\n            return \"INVALID_RECEIPT\";\n       \
+      \ } else if (module.seen > module.recorded) {\n            return \"PARTIAL_FILTERED\";\n        } else if (module.otherToolProblem && module.errors == 0) {\n            return \"OTHER_TOOL_PROBLEM\"\
+      ;\n        } else if (!module.linted) {\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: '        return "CLEAN";
+
+      '
+    replace: '        return "OBSERVED_CLEAN_UNBOUND";
+
+      '
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "    private static void readSummary(Path file, ModuleResult module) {\n        List<String[]> rows = readTsv(file);\n        if (rows.isEmpty()) {\n"
+    replace: "    /** Validate both original receipts before committing their counts and findings to the report. */\n    private static void readReceipts(Path directory, ModuleResult module) {\n       \
+      \ Path summary = directory.resolve(SUMMARY_FILE);\n        Path diagnostics = directory.resolve(DIAGNOSTICS_FILE);\n        boolean hasSummary = Files.exists(summary, LinkOption.NOFOLLOW_LINKS);\n\
+      \        boolean hasDiagnostics = Files.exists(diagnostics, LinkOption.NOFOLLOW_LINKS);\n        if (!hasSummary && !hasDiagnostics) {\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "        Map<String, Integer> header = header(rows.get(0));\n        for (String[] row : rows.subList(1, rows.size())) {\n            module.compilations++;\n            module.sources += number(cell(row,\
+      \ header, \"sources\"));\n            module.matched += number(cell(row, header, \"matched_sources\"));\n            module.seen += number(cell(row, header, \"diagnostics\"));\n            module.recorded\
+      \ += number(cell(row, header, \"recorded\"));\n"
+    replace: "        if (hasDiagnostics) {\n            module.diagnostics = diagnostics;\n        }\n        try {\n            if (!hasSummary || !hasDiagnostics || Files.isSymbolicLink(directory)) {\n\
+      \                throw new IllegalArgumentException(\"missing receipt pair or linked directory\");\n            }\n            List<String[]> summaries = readTsv(summary);\n            List<String[]>\
+      \ findings = readTsv(diagnostics);\n            Map<String, Integer> sh = checkedHeader(summaries, SUMMARY_COLUMNS);\n            Map<String, Integer> dh = checkedHeader(findings, DIAGNOSTIC_COLUMNS);\n\
+      \            int sources = 0, matched = 0, seen = 0, recorded = 0;\n            for (String[] row : summaries.subList(1, summaries.size())) {\n                checkedRow(row, sh, module.input.id());\n\
+      \                int s = number(cell(row, sh, \"sources\"));\n                int m = number(cell(row, sh, \"matched_sources\"));\n                int d = number(cell(row, sh, \"diagnostics\"));\n\
+      \                int r = number(cell(row, sh, \"recorded\"));\n                String capture = cell(row, sh, \"capture\");\n                if (m > s || r > d || !Set.of(\"javax.tools\", \"compiler-messages\"\
+      , \"not-compiled\").contains(capture)) {\n                    throw new IllegalArgumentException(\"invalid summary counters or capture\");\n                }\n                sources = Math.addExact(sources,\
+      \ s);\n                matched = Math.addExact(matched, m);\n                seen = Math.addExact(seen, d);\n                recorded = Math.addExact(recorded, r);\n            }\n            if (recorded\
+      \ != findings.size() - 1) {\n                throw new IllegalArgumentException(\"record count mismatch\");\n            }\n            List<Row> accepted = new ArrayList<>();\n            for (String[]\
+      \ row : findings.subList(1, findings.size())) {\n                checkedRow(row, dh, module.input.id());\n                String kind = cell(row, dh, \"kind\");\n                if (!KINDS.contains(kind))\
+      \ {\n                    throw new IllegalArgumentException(\"unknown severity\");\n                }\n                number(cell(row, dh, \"line\"));\n                number(cell(row, dh, \"column\"\
+      ));\n                accepted.add(new Row(cell(row, dh, \"module\"), cell(row, dh, \"scope\"), kind,\n                        cell(row, dh, \"code\"), cell(row, dh, \"file\"), cell(row, dh, \"line\"\
+      ),\n                        cell(row, dh, \"column\"), cell(row, dh, \"message\"), cell(row, dh, \"detail\")));\n            }\n            module.compilations = summaries.size() - 1;\n          \
+      \  module.sources = sources;\n            module.matched = matched;\n            module.seen = seen;\n            module.recorded = recorded;\n            module.rows.addAll(accepted);\n         \
+      \   module.custody = \"NOT_BUILT\".equals(module.input.build()) ? \"STALE_OR_UNBOUND\" : \"UNBOUND_V1\";\n        } catch (IllegalArgumentException | ArithmeticException e) {\n            module.invalidReceipt\
+      \ = true;\n            module.custody = \"INVALID\";\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "    private static void readDiagnostics(Path file, ModuleResult module) {\n        List<String[]> rows = readTsv(file);\n"
+    replace: '    private static Map<String, Integer> checkedHeader(List<String[]> rows, Set<String> required) {
+
+      '
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "        if (rows.isEmpty()) {\n            return;\n"
+    replace: "        if (rows.isEmpty()) {\n            throw new IllegalArgumentException(\"missing or unreadable receipt\");\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "        Map<String, Integer> header = header(rows.get(0));\n        for (String[] row : rows.subList(1, rows.size())) {\n            module.rows.add(new Row(\n                    cell(row, header,\
+      \ \"module\"),\n                    cell(row, header, \"scope\"),\n                    cell(row, header, \"kind\"),\n                    cell(row, header, \"code\"),\n                    cell(row,\
+      \ header, \"file\"),\n                    cell(row, header, \"line\"),\n                    cell(row, header, \"column\"),\n                    cell(row, header, \"message\"),\n                  \
+      \  cell(row, header, \"detail\")));\n"
+    replace: "        Map<String, Integer> fields = header(rows.get(0));\n        if (fields.size() != rows.get(0).length || fields.containsKey(\"\") || !fields.keySet().containsAll(required)) {\n     \
+      \       throw new IllegalArgumentException(\"invalid receipt header\");\n        }\n        return fields;\n    }\n\n    private static void checkedRow(String[] row, Map<String, Integer> fields, String\
+      \ module) {\n        if (row.length != fields.size() || !module.equals(cell(row, fields, \"module\"))\n                || !Set.of(\"main\", \"test\").contains(cell(row, fields, \"scope\"))) {\n  \
+      \          throw new IllegalArgumentException(\"invalid row identity or width\");\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "        if (!Files.isRegularFile(file)) {\n            return rows;\n"
+    replace: "        try {\n            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_SCANNED_BYTES) {\n                return rows;\n            }\n        } catch\
+      \ (IOException e) {\n            return rows;\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "            while ((line = reader.readLine()) != null) {\n                if (!line.isEmpty() && line.charAt(0) != '#') {\n"
+    replace: "            while ((line = reader.readLine()) != null) {\n                if (line.length() > MAX_TSV_LINE || rows.size() >= MAX_TSV_ROWS) {\n                    throw new IOException(\"receipt\
+      \ budget exceeded\");\n                }\n                if (!line.isEmpty() && line.charAt(0) != '#') {\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "        try {\n            return Integer.parseInt(value.trim());\n        } catch (NumberFormatException e) {\n            return 0;\n"
+    replace: "        int parsed = Integer.parseInt(value);\n        if (parsed < 0) {\n            throw new IllegalArgumentException(\"negative receipt counter\");\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "        }\n    }\n\n    // ------------------------------------------------------------------------------------------------------------\n    // Outputs of other plugins: listed with cheap counts\
+      \ only\n"
+    replace: "        }\n        return parsed;\n    }\n\n    // ------------------------------------------------------------------------------------------------------------\n    // Outputs of other plugins:\
+      \ listed with cheap counts only\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "    static String otherOutputs(Path buildDirectory) {\n        List<String> outputs = new ArrayList<>();\n"
+    replace: "    static String otherOutputs(Path buildDirectory) {\n        return otherOutputs(buildDirectory, null);\n    }\n\n    private static String otherOutputs(Path buildDirectory, ModuleResult\
+      \ module) {\n        List<String> outputs = new ArrayList<>();\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "        testReports(buildDirectory.resolve(\"surefire-reports\"), outputs);\n        testReports(buildDirectory.resolve(\"failsafe-reports\"), outputs);\n"
+    replace: "        boolean testProblem = testReports(buildDirectory.resolve(\"surefire-reports\"), outputs);\n        testProblem |= testReports(buildDirectory.resolve(\"failsafe-reports\"), outputs);\n\
+      \        if (module != null) {\n            module.otherToolProblem = testProblem;\n        }\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: '    private static void testReports(Path directory, List<String> outputs) {
+
+      '
+    replace: '    private static boolean testReports(Path directory, List<String> outputs) {
+
+      '
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "        if (!Files.isDirectory(directory)) {\n            return;\n"
+    replace: "        if (!Files.isDirectory(directory)) {\n            return false;\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "            outputs.add(directory.getFileName() + \"=unreadable\");\n            return;\n"
+    replace: "            outputs.add(directory.getFileName() + \"=unreadable\");\n            return true;\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "                + \",failures:\" + totals[1] + \",errors:\" + totals[2] + \",skipped:\" + totals[3]);\n    }\n"
+    replace: "                + \",failures:\" + totals[1] + \",errors:\" + totals[2] + \",skipped:\" + totals[3]);\n        return totals[1] > 0 || totals[2] > 0 || files > MAX_REPORT_FILES;\n    }\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: '            return errors > 0 || failures > 0;
+
+      '
+    replace: '            return modules.stream().anyMatch(ModuleResult::problem);
+
+      '
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: '                    + "\tdiagnostics\toutputs\n");
+
+      '
+    replace: '                    + "\tdiagnostics\toutputs\tcustody\tproblem\n");
+
+      '
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "                        .append(m.outputs)\n                        .append('\\n');\n"
+    replace: "                        .append(m.outputs)\n                        .append('\\t')\n                        .append(m.custody)\n                        .append('\\t')\n                   \
+      \     .append(m.problem())\n                        .append('\\n');\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: "            head.add(\"- Totals: \" + totalsText() + \".\");\n            if (notRecorded > 0) {\n"
+    replace: "            head.add(\"- Totals: \" + totalsText() + \".\");\n            head.add(\"- Coverage: legacy v1 receipts are unbound to the current invocation; observed counts are not release proof.\"\
+      );\n            if (notRecorded > 0) {\n"
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
+- org.openrewrite.text.FindAndReplace:
+    find: '                body.add("No module has error diagnostics or a build failure.");
+
+      '
+    replace: '                body.add("No recorded problem; legacy receipt freshness and complete analyzer coverage are not established.");
+
+      '
+    regex: false
+    caseSensitive: true
+    filePattern: '**/org/apache/maven/cling/invoker/mvn/LintAllReport.java'
+    plaintextOnly: false
