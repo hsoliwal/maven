@@ -77,6 +77,9 @@ final class DoclintPass {
     static List<GateReports.Finding> run(MavenSession session, MavenProject project, MojoExecution execution)
             throws IOException {
         boolean test = "testCompile".equals(execution.getGoal());
+        if ("true".equalsIgnoreCase(parameter(session, execution, test ? "skip" : "skipMain"))) {
+            return List.of(); // the compiler execution was skipped: nothing was compiled, nothing is linted
+        }
         Path build = Paths.get(project.getBuild().getDirectory()).toAbsolutePath();
         List<Path> roots = (test ? project.getTestCompileSourceRoots() : project.getCompileSourceRoots())
                 .stream()
