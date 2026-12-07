@@ -18,10 +18,11 @@
  */
 package org.apache.maven.cling.invoker.mvn;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -339,11 +340,21 @@ public final class LintAllReport {
 
     /** Validate both original receipts before committing their counts and findings to the report. */
     private static void readReceipts(Path directory, ModuleResult module) {
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            module.linted = true;
+            module.invalidReceipt = true;
+            module.custody = "INVALID";
+            return;
+        }
         Path summary = directory.resolve(SUMMARY_FILE);
         Path diagnostics = directory.resolve(DIAGNOSTICS_FILE);
         boolean hasSummary = Files.exists(summary, LinkOption.NOFOLLOW_LINKS);
         boolean hasDiagnostics = Files.exists(diagnostics, LinkOption.NOFOLLOW_LINKS);
-        if (!hasSummary && !hasDiagnostics) {
+        if (Files.notExists(summary, LinkOption.NOFOLLOW_LINKS)
+                && Files.notExists(diagnostics, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
         module.linted = true;
@@ -432,29 +443,99 @@ public final class LintAllReport {
 
     /** Reads a TSV file: comment lines start with {@code #}; the first other line is the header. */
     static List<String[]> readTsv(Path file) {
-        List<String[]> rows = new ArrayList<>();
         try {
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_SCANNED_BYTES) {
-                return rows;
+                return new ArrayList<>();
             }
-        } catch (IOException e) {
-            return rows;
-        }
-        try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (line.length() > MAX_TSV_LINE || rows.size() >= MAX_TSV_ROWS) {
-                    throw new IOException("receipt budget exceeded");
-                }
-                if (!line.isEmpty() && line.charAt(0) != '#') {
-                    rows.add(line.split("\t", -1));
-                }
-            }
+            return readBoundedTsv(Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS),
+                    MAX_SCANNED_BYTES, MAX_TSV_LINE, MAX_TSV_ROWS);
         } catch (IOException | RuntimeException e) {
-            // an unreadable file is reported as missing data, never as a clean module
-            rows.clear();
+            // Invalid or unreadable evidence cannot publish a partial set of rows.
+            return new ArrayList<>();
+        }
+    }
+
+    /** Bound bytes before decoding, and characters before adding them to a line. Owns the input stream. */
+    static List<String[]> readBoundedTsv(InputStream input, long maxBytes, int maxLine, int maxRows) throws IOException {
+        List<String[]> rows = new ArrayList<>();
+        try (InputStreamReader reader = new InputStreamReader(
+                new BoundedReceiptInput(input, maxBytes), StandardCharsets.UTF_8.newDecoder())) {
+            char[] chunk = new char[8192];
+            StringBuilder line = new StringBuilder();
+            boolean previousCr = false;
+            int length;
+            while ((length = reader.read(chunk)) != -1) {
+                for (int i = 0; i < length; i++) {
+                    char ch = chunk[i];
+                    if (previousCr && ch == '\n') {
+                        previousCr = false;
+                        continue;
+                    }
+                    previousCr = ch == '\r';
+                    if (previousCr || ch == '\n') {
+                        addTsvLine(rows, line, maxRows);
+                        line.setLength(0);
+                    } else {
+                        if (line.length() >= maxLine) {
+                            throw new IOException("receipt line budget exceeded");
+                        }
+                        line.append(ch);
+                    }
+                }
+            }
+            if (!line.isEmpty()) {
+                addTsvLine(rows, line, maxRows);
+            }
         }
         return rows;
+    }
+
+    private static void addTsvLine(List<String[]> rows, StringBuilder line, int maxRows) throws IOException {
+        if (rows.size() >= maxRows) {
+            throw new IOException("receipt row budget exceeded");
+        }
+        if (!line.isEmpty() && line.charAt(0) != '#') {
+            rows.add(line.toString().split("\t", -1));
+        }
+    }
+
+    /** Read at most one extra byte to distinguish exact-limit EOF from excess input. */
+    private static final class BoundedReceiptInput extends FilterInputStream {
+        private long remaining;
+
+        BoundedReceiptInput(InputStream input, long limit) {
+            super(input);
+            remaining = limit;
+        }
+
+        @Override
+        public int read() throws IOException {
+            int value = in.read();
+            if (value != -1) {
+                admit(1);
+            }
+            return value;
+        }
+
+        @Override
+        public int read(byte[] bytes, int offset, int length) throws IOException {
+            java.util.Objects.checkFromIndexSize(offset, length, bytes.length);
+            if (length == 0) {
+                return 0;
+            }
+            int count = in.read(bytes, offset, remaining >= length ? length : (int) remaining + 1);
+            if (count > 0) {
+                admit(count);
+            }
+            return count;
+        }
+
+        private void admit(int count) throws IOException {
+            if (count > remaining) {
+                throw new IOException("receipt byte budget exceeded");
+            }
+            remaining -= count;
+        }
     }
 
     private static Map<String, Integer> header(String[] header) {
