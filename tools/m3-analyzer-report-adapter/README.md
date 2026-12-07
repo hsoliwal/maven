@@ -250,7 +250,13 @@ run.artifacts indexes, and originalUriBaseIds chains (maximum eight levels).
 These are resolved lexically under the explicit project root; URI authorities
 (including scheme-less network-path references), remote,
 outside-project, unsupported/cyclic source references and malformed
-positions are refused. Unlocated results remain project-wide (empty path,
+positions are refused. When a selected source location supplies both a URI and
+an artifact index, the index must be in range and both supported references
+must resolve to the same project-relative source. Artifact table location
+indexes, when supplied, must equal their own table position. An unresolved,
+conflicting or unsupported indexed URI is refused even if a direct URI is
+present. This enforces SARIF 2.1.0 sections 3.4.2 and 3.4.5 within the
+existing supported local-source subset. Unlocated results remain project-wide (empty path,
 line and column zero), not guessed Java source paths. Other SARIF
 locations/code flows and source snippets remain in the original SARIF
 rather than being silently projected into duplicate M3 findings.
