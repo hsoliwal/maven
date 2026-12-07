@@ -18,6 +18,9 @@
  */
 package org.apache.maven.cling.invoker.mvn;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -78,6 +81,8 @@ public final class ReportConservationRegressionTest {
             testReportHeaderAdmission(root, lint);
             scopeConservation(root, lint);
             testCounterConservation(root, lint);
+            receiptDirectoryAdmission(root);
+            boundedReceiptReading(root);
             System.out.println("PASS: " + passed + " report conservation and path cases; no full Maven invocation or producer freshness proof");
         } finally {
             try (var walk = Files.walk(root)) {
@@ -281,7 +286,85 @@ public final class ReportConservationRegressionTest {
         }
     }
 
-    /** Report conservation fixture helper. */
+    /** Absent optional receipts differ from invalid final directory entries. */
+    private static void receiptDirectoryAdmission(Path root) throws Exception {
+        Path build = Files.createDirectory(root.resolve("receipt-directory-case"));
+        Path directory = build.resolve("lint-all");
+        checkDirectory(root, build, "NO_LINT_DATA", false, "absent receipt directory");
+        Files.createDirectory(directory);
+        checkDirectory(root, build, "NO_LINT_DATA", false, "empty optional receipt directory");
+        Files.delete(directory);
+        Files.writeString(directory, "not a directory");
+        checkDirectory(root, build, "INVALID_RECEIPT", true, "present invalid receipt directory");
+        Files.delete(directory);
+        Path target = Files.createDirectory(build.resolve("real-directory"));
+        try {
+            Files.createSymbolicLink(directory, target);
+        } catch (UnsupportedOperationException | java.nio.file.FileSystemException unavailable) {
+            if (!System.getProperty("os.name").startsWith("Windows")
+                    && !(unavailable instanceof UnsupportedOperationException)) {
+                throw unavailable;
+            }
+            System.out.println("SKIP receipt-directory links: link creation unavailable");
+            return;
+        }
+        checkDirectory(root, build, "INVALID_RECEIPT", true, "linked empty receipt directory");
+        Files.delete(target);
+        checkDirectory(root, build, "INVALID_RECEIPT", true, "dangling receipt directory link");
+        Files.delete(directory);
+    }
+
+    private static void checkDirectory(Path root, Path build, String status, boolean problem, String label) {
+        var report = LintAllReport.analyse(
+                List.of(new LintAllReport.ModuleInput("m:a", build, List.of(), "SUCCESS")), root, List.of());
+        var module = report.modules.get(0);
+        check(status.equals(module.status) && report.hasProblems() == problem, label);
+    }
+
+    private static void boundedReceiptReading(Path root) throws Exception {
+        byte[] exact = "# comment\r\na\tb\t\r\nc\td\rfinal\t".getBytes(StandardCharsets.UTF_8);
+        var rows = LintAllReport.readBoundedTsv(new ByteArrayInputStream(exact), exact.length, 16, 3);
+        check(rows.size() == 3, "exact byte and row limits accepted");
+        check(java.util.Arrays.equals(rows.get(0), new String[] {"a", "b", ""}), "CRLF and trailing empty field");
+        check(java.util.Arrays.equals(rows.get(1), new String[] {"c", "d"}), "standalone CR");
+        check(java.util.Arrays.equals(rows.get(2), new String[] {"final", ""}), "unterminated final line");
+        byte[] utf8 = "é\t中\n".getBytes(StandardCharsets.UTF_8);
+        rows = LintAllReport.readBoundedTsv(new ByteArrayInputStream(utf8), utf8.length, 3, 1);
+        check(java.util.Arrays.equals(rows.get(0), new String[] {"é", "中"}), "strict multibyte UTF-8 exact byte limit");
+        rows = LintAllReport.readBoundedTsv(new ByteArrayInputStream("1234\n".getBytes(StandardCharsets.UTF_8)),
+                5, 4, 1);
+        check(rows.size() == 1 && rows.get(0)[0].equals("1234"), "exact line limit accepted");
+        ByteArrayInputStream excess = new ByteArrayInputStream(new byte[64]);
+        try {
+            LintAllReport.readBoundedTsv(excess, 8, 64, 10);
+            throw new AssertionError("byte budget bypassed");
+        } catch (IOException expected) {
+            check("receipt byte budget exceeded".equals(expected.getMessage()), "excess stream refused");
+            check(excess.available() == 55, "only one byte beyond budget consumed");
+        }
+        refuseTsv("12345\n".getBytes(StandardCharsets.UTF_8), 32, 4, 2, "receipt line budget exceeded");
+        refuseTsv("a\nb\n".getBytes(StandardCharsets.UTF_8), 32, 4, 1, "receipt row budget exceeded");
+        refuseTsv(new byte[] {(byte) 0xc3, 0x28}, 32, 4, 2, null);
+        Path file = root.resolve("invalid-receipt.tsv");
+        Files.write(file, new byte[] {'a', '\n', (byte) 0xc3, 0x28});
+        check(LintAllReport.readTsv(file).isEmpty(), "invalid final bytes publish no partial rows");
+        Files.writeString(file, "#comment\n\na\t\nb\n");
+        check(LintAllReport.readTsv(file).size() == 2, "path reader preserves comments and empty lines");
+        Files.delete(file);
+    }
+
+    private static void refuseTsv(byte[] bytes, long maxBytes, int maxLine, int maxRows, String reason)
+            throws IOException {
+        try {
+            LintAllReport.readBoundedTsv(new ByteArrayInputStream(bytes), maxBytes, maxLine, maxRows);
+            throw new AssertionError("invalid bounded receipt accepted");
+        } catch (IOException expected) {
+            check(reason == null || reason.equals(expected.getMessage()),
+                    reason == null ? "malformed UTF-8 refused" : reason);
+        }
+    }
+
+    /** Original report conservation fixture helper. */
     private static void check(
             Path root, Path lint, String label, String summary, String findings,
                               String build, String status, boolean problem) throws Exception {
