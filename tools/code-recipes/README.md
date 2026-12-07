@@ -28,6 +28,30 @@ runner (rewrite-maven-plugin, the Gradle plugin) brings them. 8.89.0 is the vers
 runs recipes on. No module under the Moderne Source Available License is used; `FOSS_REUSE_DECISION.tsv` lists
 what was checked and why.
 
+## RepairLintAllReportConservation20261207 (source-sealed candidate)
+
+The explicit OpenRewrite composite `org.apache.maven.recipes.RepairLintAllReportConservation20261207`
+repairs the merged Maven native `--lint-all` reader's loss-of-evidence cases.
+It is **not automatically bound to the Maven lifecycle**. Twenty source-level
+regressions, a strict preimage-bound deterministic generator, and complete
+before/after source fixtures are retained under this recipe module. The
+independent `LintAllReportConservationRecipeTest` must pass using the actual
+OpenRewrite `RewriteTest` runner before any recipe promotion; isolated YAML
+replay does **not** substitute for that test.
+
+OpenRewrite's original `org.openrewrite.text.FindAndReplace` supports
+case-sensitive multiline exact source edits; the composite contains 28 ordered
+bounded atoms and is restricted to the native LintAllReport file. This recipe
+converts Java LSTs to plaintext and must be applied after type-aware Java
+recipes. Require an original source SHA-256 match of
+`eb801cd776d793d0a66ea4a6f442f88a10693d992369ae5a2145748abbed2941`
+and verify candidate Git blob
+`653e9d3486372130350928de47c9b05318f09105`.
+
+This is a **draft P0 bug-fix candidate**, not Maven-runtime admission, producer
+invocation-freshness proof or install/deploy publication safety. See
+[report conservation contract](../../docs/LINT-ALL-CONSERVATION.md).
+
 ## Recipes
 
 ### M3MachineFlowJava17
