@@ -692,6 +692,58 @@ public final class AnalyzerXmlNormalizerContractTestMain {
         } catch (IOException expected) {
             // No writes outside the project root.
         }
+        cliLinkedInputAncestors(root, input, report, digest);
+    }
+
+    private static void cliLinkedInputAncestors(Path root, Path input, Path report, Path digest) throws Exception {
+        Path outside = Files.createTempDirectory("m3-xml-adapter-outside-");
+        Path nested = outside.resolve("nested");
+        Path external = nested.resolve("original.xml");
+        Path outsideLink = root.resolve("outside-report-parent");
+        Path insideLink = root.resolve("inside-report-parent");
+        try {
+            Files.createDirectory(nested);
+            Files.copy(input, external);
+            try {
+                Files.createSymbolicLink(outsideLink, outside);
+                Files.createSymbolicLink(insideLink, input.getParent());
+            } catch (UnsupportedOperationException unavailable) {
+                System.out.println("SKIP linked input ancestor contract: symbolic links unsupported");
+                return;
+            } catch (java.nio.file.FileSystemException unavailable) {
+                if (System.getProperty("os.name").startsWith("Windows")) {
+                    System.out.println("SKIP linked input ancestor contract: Windows link creation unavailable");
+                    return;
+                }
+                throw unavailable;
+            }
+            byte[] originalReport = Files.readAllBytes(report);
+            byte[] originalDigest = Files.readAllBytes(digest);
+            byte[] originalExternal = Files.readAllBytes(external);
+            refuseLinkedInput(root, outsideLink.resolve("nested/original.xml"), report, digest);
+            refuseLinkedInput(root, insideLink.resolve(input.getFileName()), report, digest);
+            check(Arrays.equals(originalReport, Files.readAllBytes(report)), "prior report must remain unchanged");
+            check(Arrays.equals(originalDigest, Files.readAllBytes(digest)), "prior digest must remain unchanged");
+            check(Arrays.equals(originalExternal, Files.readAllBytes(external)), "external report must remain unchanged");
+        } finally {
+            Files.deleteIfExists(outsideLink);
+            Files.deleteIfExists(insideLink);
+            Files.deleteIfExists(external);
+            Files.deleteIfExists(nested);
+            Files.deleteIfExists(outside);
+        }
+    }
+
+    private static void refuseLinkedInput(Path root, Path input, Path report, Path digest) throws Exception {
+        try {
+            NormalizeCli.main(new String[] {
+                    "CHECKSTYLE", "COMPLETE", root.toString(),
+                    input.toString(), report.toString(), digest.toString()
+            });
+            throw new AssertionError("linked input ancestor accepted");
+        } catch (IOException expected) {
+            check("symlinked input ancestor refused".equals(expected.getMessage()), "specific input ancestor refusal");
+        }
     }
 
     private static AnalyzerXmlNormalizer.Result convert(
