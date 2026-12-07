@@ -75,6 +75,7 @@ public final class ReportConservationRegressionTest {
             expect(root, "absent optional evidence", "SUCCESS", "NO_LINT_DATA", false);
             relativeBuildDirectory(root);
             absoluteBuildDirectory(root);
+            testReportHeaderAdmission(root, lint);
             System.out.println("PASS: " + passed + " report conservation and path cases; no full Maven invocation or producer freshness proof");
         } finally {
             try (var walk = Files.walk(root)) {
@@ -154,7 +155,55 @@ public final class ReportConservationRegressionTest {
         System.out.println("PASS " + label);
     }
 
-    /** Existing report conservation fixture. */
+    private static void testReportHeaderAdmission(Path root, Path lint) throws Exception {
+        Path reports = Files.createDirectory(root.resolve("target/failsafe-reports"));
+        Path first = reports.resolve("TEST-first.xml");
+        Path second = reports.resolve("TEST-second.xml");
+        String clean = "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n";
+        try {
+            String[] invalid = {
+                "",
+                "<testsuite tests=\"1\" failures=\"0\"",
+                "<testsuite tests=\"1\" errors=\"0\"/>",
+                "<testsuite tests=\"1\" failures=\"bogus\" errors=\"0\"/>",
+                "<testsuite tests=\"1\" failures=\"-1\" errors=\"0\"/>",
+                "<testsuite tests=\"1\" failures=\"0\" failures=\"1\" errors=\"0\"/>",
+                "<!-- <testsuite tests=\"1\" failures=\"0\" errors=\"0\"/> --><not-a-suite/>",
+                "<!DOCTYPE testsuite [<!ENTITY x SYSTEM 'file:///not-read'>]>"
+                        + "<testsuite tests=\"1\" failures=\"0\" errors=\"0\"/>",
+                "<testsuite " + " ".repeat(8192) + "tests=\"1\" failures=\"0\" errors=\"0\"/>",
+                "<testsuite tests=\"9223372036854775808\" failures=\"0\" errors=\"0\"/>"
+            };
+            for (int i = 0; i < invalid.length; i++) {
+                Files.writeString(first, invalid[i]);
+                check(root, lint, "invalid test header " + i, clean, "", "SUCCESS", "OTHER_TOOL_PROBLEM", true);
+            }
+            Files.writeString(first, "<testsuite tests='1' failures = '1' errors='0'/>");
+            check(root, lint, "single-quoted failure counter", clean, "", "SUCCESS", "OTHER_TOOL_PROBLEM", true);
+            Files.writeString(first, "<testsuite tests='1' failures='0' errors='0'/>");
+            check(root, lint, "valid single-quoted header without skipped", clean, "", "SUCCESS",
+                    "OBSERVED_CLEAN_UNBOUND", false);
+            Files.writeString(first, "\uFEFF<testsuite tests='2' failures='0' errors='0' skipped='1'>"
+                    + " ".repeat(16384) + "</testsuite>");
+            check(root, lint, "valid BOM and bounded long-body header", clean, "", "SUCCESS",
+                    "OBSERVED_CLEAN_UNBOUND", false);
+            check(LintAllReport.otherOutputs(root.resolve("target")).contains("tests:2,failures:0,errors:0,skipped:1"),
+                    "valid original suite counts preserved");
+            Files.writeString(first, "<testsuite tests=\"9223372036854775807\" failures=\"0\" errors=\"0\"/>");
+            Files.writeString(second, "<testsuite tests=\"1\" failures=\"0\" errors=\"0\"/>");
+            check(root, lint, "test aggregate counter overflow", clean, "", "SUCCESS", "OTHER_TOOL_PROBLEM", true);
+            Files.delete(second);
+            Files.delete(first);
+            Files.createDirectory(first);
+            check(root, lint, "non-regular test report", clean, "", "SUCCESS", "OTHER_TOOL_PROBLEM", true);
+        } finally {
+            Files.deleteIfExists(first);
+            Files.deleteIfExists(second);
+            Files.deleteIfExists(reports);
+        }
+    }
+
+    /** Original report conservation fixture. */
     private static void check(
             Path root, Path lint, String label, String summary, String findings,
                               String build, String status, boolean problem) throws Exception {
