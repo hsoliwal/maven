@@ -19,6 +19,7 @@
 package org.apache.maven.cling.invoker.mvn;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -40,6 +41,11 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
 
 import org.apache.maven.execution.BuildFailure;
 import org.apache.maven.execution.BuildSuccess;
@@ -319,12 +325,12 @@ public final class LintAllReport {
         } else if (module.compilations == 0 && module.rows.isEmpty()) {
             // the compiler ran in lint-all mode but compiled nothing: up to date, or no sources
             return "NOT_COMPILED";
-        } else if (module.sources > 0 && module.matched == 0) {
-            return "SKIPPED_NO_MATCH";
         } else if (module.errors > 0) {
             return "ERRORS";
         } else if (module.warnings > 0) {
             return "WARNINGS";
+        } else if (module.sources > 0 && module.matched == 0) {
+            return "SKIPPED_NO_MATCH";
         } else if (module.sources == 0 && module.rows.isEmpty()) {
             return "NO_SOURCES";
         }
@@ -353,6 +359,8 @@ public final class LintAllReport {
             Map<String, Integer> sh = checkedHeader(summaries, SUMMARY_COLUMNS);
             Map<String, Integer> dh = checkedHeader(findings, DIAGNOSTIC_COLUMNS);
             int sources = 0, matched = 0, seen = 0, recorded = 0;
+            // One summary per execution: preserve the producer's separate main/test lanes.
+            int[] remainingByScope = new int[2];
             for (String[] row : summaries.subList(1, summaries.size())) {
                 checkedRow(row, sh, module.input.id());
                 int s = number(cell(row, sh, "sources"));
@@ -367,6 +375,8 @@ public final class LintAllReport {
                 matched = Math.addExact(matched, m);
                 seen = Math.addExact(seen, d);
                 recorded = Math.addExact(recorded, r);
+                int scope = "test".equals(cell(row, sh, "scope")) ? 1 : 0;
+                remainingByScope[scope] = Math.addExact(remainingByScope[scope], r);
             }
             if (recorded != findings.size() - 1) {
                 throw new IllegalArgumentException("record count mismatch");
@@ -374,6 +384,11 @@ public final class LintAllReport {
             List<Row> accepted = new ArrayList<>();
             for (String[] row : findings.subList(1, findings.size())) {
                 checkedRow(row, dh, module.input.id());
+                int scope = "test".equals(cell(row, dh, "scope")) ? 1 : 0;
+                if (remainingByScope[scope] == 0) {
+                    throw new IllegalArgumentException("scope record count mismatch");
+                }
+                remainingByScope[scope]--;
                 String kind = cell(row, dh, "kind");
                 if (!KINDS.contains(kind)) {
                     throw new IllegalArgumentException("unknown severity");
@@ -467,8 +482,7 @@ public final class LintAllReport {
     // Outputs of other plugins: listed with cheap counts only
     // ------------------------------------------------------------------------------------------------------------
 
-    private static final Pattern TESTSUITE = Pattern.compile("<testsuite\\b[^>]*>", Pattern.DOTALL);
-    private static final Pattern ATTRIBUTE = Pattern.compile("\\b(tests|failures|errors|skipped)=\"(\\d+)\"");
+    private static final List<String> TEST_COUNTERS = List.of("tests", "failures", "errors", "skipped");
     private static final Pattern RAT_UNKNOWN = Pattern.compile("(?m)^\\s*(\\d+) Unknown Licenses");
     private static final Pattern RAT_UNAPPROVED = Pattern.compile("(?m)^\\s*Unapproved:\\s*(\\d+)");
 
@@ -499,25 +513,24 @@ public final class LintAllReport {
     }
 
     private static boolean testReports(Path directory, List<String> outputs) {
-        if (!Files.isDirectory(directory)) {
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) {
             return false;
+        }
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            outputs.add(directory.getFileName() + "=unreadable");
+            return true;
         }
         long[] totals = new long[4];
         int files = 0;
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory, "TEST-*.xml")) {
+            XMLInputFactory factory = XMLInputFactory.newDefaultFactory();
+            factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+            factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
             for (Path file : stream) {
                 if (++files > MAX_REPORT_FILES) {
                     break;
                 }
-                Matcher suite = TESTSUITE.matcher(head(file, 8192));
-                if (suite.find()) {
-                    Matcher a = ATTRIBUTE.matcher(suite.group());
-                    while (a.find()) {
-                        int i = List.of("tests", "failures", "errors", "skipped")
-                                .indexOf(a.group(1));
-                        totals[i] += Long.parseLong(a.group(2));
-                    }
-                }
+                addTestSuiteCounts(factory, file, totals);
             }
         } catch (IOException | RuntimeException e) {
             outputs.add(directory.getFileName() + "=unreadable");
@@ -526,6 +539,59 @@ public final class LintAllReport {
         outputs.add(directory.getFileName() + "=" + Math.min(files, MAX_REPORT_FILES) + " files,tests:" + totals[0]
                 + ",failures:" + totals[1] + ",errors:" + totals[2] + ",skipped:" + totals[3]);
         return totals[1] > 0 || totals[2] > 0 || files > MAX_REPORT_FILES;
+    }
+
+    /** Read only the original bounded suite header; this is not a full report validation. */
+    private static void addTestSuiteCounts(XMLInputFactory factory, Path file, long[] totals) throws IOException {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("test report is not a regular file");
+        }
+        try (InputStream input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            XMLStreamReader reader = factory.createXMLStreamReader(new ByteArrayInputStream(input.readNBytes(8192)));
+            try {
+                while (reader.hasNext()) {
+                    int event = reader.next();
+                    if (event == XMLStreamConstants.DTD) {
+                        throw new IOException("test report DTD refused");
+                    }
+                    if (event == XMLStreamConstants.START_ELEMENT) {
+                        if (!"testsuite".equals(reader.getLocalName())) {
+                            throw new IOException("unexpected test report root");
+                        }
+                        long[] counts = new long[TEST_COUNTERS.size()];
+                        for (int i = 0; i < counts.length; i++) {
+                            String counter = TEST_COUNTERS.get(i);
+                            String value = reader.getAttributeValue(null, counter);
+                            counts[i] = testCounter(value, "skipped".equals(counter));
+                        }
+                        // Subtraction avoids overflow even at the largest admitted counter.
+                        if (counts[1] > counts[0] || counts[2] > counts[0] - counts[1]
+                                || counts[3] > counts[0] - counts[1] - counts[2]) {
+                            throw new IOException("inconsistent test report counters");
+                        }
+                        for (int i = 0; i < counts.length; i++) {
+                            totals[i] = Math.addExact(totals[i], counts[i]);
+                        }
+                        return;
+                    }
+                }
+                throw new IOException("missing test report root");
+            } finally {
+                reader.close();
+            }
+        } catch (XMLStreamException invalid) {
+            throw new IOException("invalid test report header", invalid);
+        }
+    }
+
+    private static long testCounter(String value, boolean optional) throws IOException {
+        if (value == null && optional) {
+            return 0;
+        }
+        if (value == null || value.isEmpty() || !value.chars().allMatch(c -> c >= '0' && c <= '9')) {
+            throw new IOException("invalid test report counter");
+        }
+        return Long.parseLong(value);
     }
 
     private static void count(Path file, String token, String label, List<String> outputs) {
