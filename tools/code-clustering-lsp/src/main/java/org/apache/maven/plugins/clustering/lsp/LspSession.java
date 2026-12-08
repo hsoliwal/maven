@@ -191,8 +191,16 @@ final class LspSession implements AutoCloseable {
         try {
             return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("interrupted waiting for the language server", e);
+            IOException failure = new IOException("interrupted waiting for the language server", e);
+            try {
+                // LSP4J propagates cancellation to the outstanding JSON-RPC request.
+                future.cancel(true);
+            } catch (RuntimeException secondary) {
+                failure.addSuppressed(secondary);
+            } finally {
+                Thread.currentThread().interrupt();
+            }
+            throw failure;
         } catch (ExecutionException | TimeoutException e) {
             future.cancel(true);
             throw new IOException("language server request failed: " + e, e);
