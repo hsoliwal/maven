@@ -101,6 +101,7 @@ public final class LspFrontEndTest {
         System.setProperty("clustering.lsp.servers", "js=x");
         check("service discovery", AtomFrontEnd.all().stream().anyMatch(f -> f.name().equals("lsp")));
         System.clearProperty("clustering.lsp.servers");
+        LspInitializationCleanupTest.run(dir.resolve("initialization-cleanup"));
         clangd(dir);
         if (failures > 0) throw new AssertionError(failures + " LSP front end checks failed");
         System.err.println("lsp front end: all checks passed");

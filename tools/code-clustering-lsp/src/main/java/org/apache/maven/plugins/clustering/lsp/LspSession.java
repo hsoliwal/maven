@@ -79,22 +79,68 @@ final class LspSession implements AutoCloseable {
     private LspSession(Process process, InputStream in, OutputStream out, Path root, Duration timeout) throws IOException {
         this.process = process;
         this.timeout = timeout;
-        Launcher<LanguageServer> launcher = new LSPLauncher.Builder<LanguageServer>().setLocalService(new QuietClient())
-                .setRemoteInterface(LanguageServer.class).setInput(in).setOutput(out).setExecutorService(executor).create();
-        this.server = launcher.getRemoteProxy();
-        this.listening = launcher.startListening();
-        InitializeParams params = initializeParams(root);
-        DocumentSymbolCapabilities symbols = new DocumentSymbolCapabilities();
-        symbols.setHierarchicalDocumentSymbolSupport(true);
-        TextDocumentClientCapabilities text = new TextDocumentClientCapabilities();
-        text.setDocumentSymbol(symbols);
-        ClientCapabilities capabilities = new ClientCapabilities();
-        capabilities.setTextDocument(text);
-        // An empty workspace object, not none: LemMinX 0.31 fails every request when it is missing.
-        capabilities.setWorkspace(new WorkspaceClientCapabilities());
-        params.setCapabilities(capabilities);
-        await(server.initialize(params));
-        server.initialized(new InitializedParams());
+        Future<Void> started = null;
+        try {
+            Launcher<LanguageServer> launcher = new LSPLauncher.Builder<LanguageServer>().setLocalService(new QuietClient())
+                    .setRemoteInterface(LanguageServer.class).setInput(in).setOutput(out).setExecutorService(executor).create();
+            this.server = launcher.getRemoteProxy();
+            this.listening = started = launcher.startListening();
+            InitializeParams params = initializeParams(root);
+            DocumentSymbolCapabilities symbols = new DocumentSymbolCapabilities();
+            symbols.setHierarchicalDocumentSymbolSupport(true);
+            TextDocumentClientCapabilities text = new TextDocumentClientCapabilities();
+            text.setDocumentSymbol(symbols);
+            ClientCapabilities capabilities = new ClientCapabilities();
+            capabilities.setTextDocument(text);
+            // An empty workspace object, not none: LemMinX 0.31 fails every request when it is missing.
+            capabilities.setWorkspace(new WorkspaceClientCapabilities());
+            params.setCapabilities(capabilities);
+            await(server.initialize(params));
+            server.initialized(new InitializedParams());
+        } catch (IOException | RuntimeException | Error failure) {
+            abortInitialization(started, in, out, failure);
+            throw failure;
+        }
+    }
+
+    /** No session escapes a failed handshake. Release the transport before waiting for its workers. */
+    private void abortInitialization(Future<Void> started, InputStream in, OutputStream out, Throwable failure) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            // End a process first: closing its pipe can otherwise wait on the blocked reader.
+            if (process != null) cleanup(failure, process::destroyForcibly);
+            if (started != null) cleanup(failure, () -> started.cancel(true));
+            cleanup(failure, executor::shutdownNow);
+            cleanup(failure, in::close);
+            cleanup(failure, out::close);
+            cleanup(failure, () -> {
+                if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
+                    throw new IOException("language server initialization executor did not terminate");
+                }
+            });
+            if (process != null) cleanup(failure, () -> {
+                if (!process.waitFor(2, TimeUnit.SECONDS)) {
+                    throw new IOException("language server process did not terminate after failed initialization");
+                }
+            });
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    @FunctionalInterface
+    private interface Cleanup {
+        void run() throws Exception;
+    }
+
+    /** Keep the original handshake failure even if one cleanup operation fails. */
+    private static void cleanup(Throwable failure, Cleanup action) {
+        try {
+            action.run();
+        } catch (Exception secondary) {
+            if (secondary instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (secondary != failure) failure.addSuppressed(secondary);
+        }
     }
 
     /** Workspace folders, plus the root URI (deprecated in LSP 3.16) for servers that predate workspace folders. */
@@ -114,13 +160,17 @@ final class LspSession implements AutoCloseable {
                 .redirectError(ProcessBuilder.Redirect.DISCARD).start();
         try {
             return new LspSession(process, process.getInputStream(), process.getOutputStream(), root, timeout);
-        } catch (IOException | RuntimeException e) {
-            process.destroyForcibly();
-            throw e;
+        } catch (IOException | RuntimeException | Error failure) {
+            // Also cover an exception before the constructor can enter its cleanup block.
+            if (process.isAlive()) cleanup(failure, process::destroyForcibly);
+            throw failure;
         }
     }
 
-    /** Connects to a server over the given streams, for example a socket. */
+    /**
+     * Connects to a server over the given streams, for example a socket. If initialization fails, both streams
+     * are closed; for a successful connection the caller still owns the underlying transport.
+     */
     static LspSession connect(InputStream in, OutputStream out, Path root, Duration timeout) throws IOException {
         return new LspSession(null, in, out, root, timeout);
     }
