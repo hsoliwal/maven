@@ -41,7 +41,20 @@ limitations under the License.
       <executions><execution><id>descriptor</id><goals><goal>descriptor</goal></goals></execution></executions>
     </plugin>
     <plugin><groupId>org.codehaus.mojo</groupId><artifactId>exec-maven-plugin</artifactId><version>3.5.0</version>
-      <executions><execution><id>core-offline-tests</id><phase>verify</phase><goals><goal>java</goal></goals>
+      <executions>
+      <!-- Fork a real JVM: child-process and intentional halt/restart proofs cannot run in Maven's JVM. -->
+      <execution><id>mop-admission-fixture-tests</id><phase>verify</phase><goals><goal>exec</goal></goals>
+        <configuration>
+          <executable>${java.home}/bin/java</executable>
+          <classpathScope>test</classpathScope>
+          <arguments>
+            <argument>-classpath</argument><classpath/>
+            <argument>io.synexia.maven.smart.MopAdmissionVerifyMain</argument>
+            <argument>${project.basedir}</argument><argument>${project.build.directory}</argument>
+          </arguments>
+        </configuration>
+      </execution>
+      <execution><id>core-offline-tests</id><phase>verify</phase><goals><goal>java</goal></goals>
         <configuration>
           <mainClass>io.synexia.maven.smart.SmartBuilderTest</mainClass><classpathScope>test</classpathScope>
           <systemProperties><systemProperty><key>m3.smart.testRoot</key><value>${project.build.directory}</value></systemProperty></systemProperties>

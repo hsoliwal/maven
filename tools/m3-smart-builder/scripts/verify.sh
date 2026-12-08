@@ -12,26 +12,56 @@ if ! command -v jar >/dev/null 2>&1; then
 fi
 # Class path separator of the JDK in use: a Windows JDK under Git Bash wants ';'.
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) sep=';' ;; *) sep=':' ;; esac
+# The pinned admission closure is shared by full and scoped verification; no Maven API stubs.
+mop_admission_sources() {
+  cat <<'MOP_SOURCES'
+src/main/java/com/synexia/ai/m3/M3LlmInvocationLedger.java
+src/main/java/io/synexia/maven/smart/AtomPatternEvidence.java
+src/main/java/io/synexia/maven/smart/BuildHookMain.java
+src/main/java/io/synexia/maven/smart/BuildLogFacts.java
+src/main/java/io/synexia/maven/smart/CanonicalPreparationEvidence.java
+src/main/java/io/synexia/maven/smart/CpuSummarizer.java
+src/main/java/io/synexia/maven/smart/DiagnoseEngine.java
+src/main/java/io/synexia/maven/smart/DurableObservedMavenReceiver.java
+src/main/java/io/synexia/maven/smart/Hashes.java
+src/main/java/io/synexia/maven/smart/M3LlmInvocationGate.java
+src/main/java/io/synexia/maven/smart/MavenDispatchAuthority.java
+src/main/java/io/synexia/maven/smart/MavenInvocationObservation.java
+src/main/java/io/synexia/maven/smart/McpAdviser.java
+src/main/java/io/synexia/maven/smart/ObservedMavenReceiver.java
+src/main/java/io/synexia/maven/smart/PomFacts.java
+src/main/java/io/synexia/maven/smart/SafeBuildOutput.java
+src/main/java/io/synexia/maven/smart/SourceInventory.java
+src/main/java/io/synexia/maven/smart/TinyJson.java
+src/test/java/io/synexia/maven/smart/AtomPatternEvidenceTest.java
+src/test/java/io/synexia/maven/smart/AuthorityProbe.java
+src/test/java/io/synexia/maven/smart/BuildHookAdmissionTestMain.java
+src/test/java/io/synexia/maven/smart/BuildHookTest.java
+src/test/java/io/synexia/maven/smart/CanonicalPreparationEvidenceTestMain.java
+src/test/java/io/synexia/maven/smart/DurableCustodyProbe.java
+src/test/java/io/synexia/maven/smart/RawDispatchProbe.java
+src/test/java/io/synexia/maven/smart/TestAdmission.java
+src/test/java/io/synexia/maven/smart/MopAdmissionVerifyMain.java
+MOP_SOURCES
+}
+# Explicit bounded entry for admission checks only; the default retains every existing suite.
+if [ "${1:-}" = '--mop-admission' ]; then
+  mkdir -p target
+  classes=$(mktemp -d target/mop-admission-jdk.XXXXXX)
+  trap 'rm -rf "$classes"' EXIT HUP INT TERM
+  javac --release 21 -encoding UTF-8 -Xlint:all -Werror -d "$classes" $(mop_admission_sources)
+  java -cp "$classes" io.synexia.maven.smart.MopAdmissionVerifyMain "$(pwd)" "$(pwd)/target"
+  exit 0
+fi
 mkdir -p target/jdk-only
 javac -encoding UTF-8 -Xlint:all -Werror -d target/jdk-only \
-  src/main/java/io/synexia/maven/smart/Hashes.java \
+  $(mop_admission_sources) \
   src/main/java/io/synexia/maven/smart/ArtifactManifest.java \
   src/main/java/io/synexia/maven/smart/ArtifactStore.java \
-  src/main/java/io/synexia/maven/smart/TinyJson.java \
-  src/main/java/io/synexia/maven/smart/PomFacts.java \
   src/main/java/io/synexia/maven/smart/PlanEngine.java \
-  src/main/java/io/synexia/maven/smart/McpAdviser.java \
-  src/main/java/io/synexia/maven/smart/BuildLogFacts.java \
-  src/main/java/io/synexia/maven/smart/SourceInventory.java \
-  src/main/java/io/synexia/maven/smart/AtomPatternEvidence.java \
-  src/main/java/io/synexia/maven/smart/CanonicalPreparationEvidence.java \
-  src/main/java/io/synexia/maven/smart/SafeBuildOutput.java \
   src/main/java/io/synexia/maven/smart/AllSourceSelection.java \
   src/main/java/io/synexia/maven/smart/AllSourceLint.java \
   src/main/java/io/synexia/maven/smart/AllSourceTriage.java \
-  src/main/java/io/synexia/maven/smart/DiagnoseEngine.java \
-  src/main/java/io/synexia/maven/smart/BuildHookMain.java \
-  src/main/java/io/synexia/maven/smart/CpuSummarizer.java \
   src/main/java/io/synexia/maven/smart/RecipeCatalog.java \
   src/main/java/io/synexia/maven/smart/MachineEvidence.java \
   src/main/java/io/synexia/maven/smart/MachineOperatorCatalog.java \
@@ -48,9 +78,6 @@ javac -encoding UTF-8 -Xlint:all -Werror -d target/jdk-only \
   src/test/java/io/synexia/maven/smart/SmartBuilderTest.java \
   src/test/java/io/synexia/maven/smart/AllSourceLintTest.java \
   src/test/java/io/synexia/maven/smart/GlobEquivalenceTest.java \
-  src/test/java/io/synexia/maven/smart/BuildHookTest.java \
-  src/test/java/io/synexia/maven/smart/AtomPatternEvidenceTest.java \
-  src/test/java/io/synexia/maven/smart/CanonicalPreparationEvidenceTestMain.java \
   src/test/java/io/synexia/maven/smart/CodeAgentTest.java \
   src/test/java/io/synexia/maven/smart/CodeAgentVerifyTest.java \
   src/test/java/io/synexia/maven/smart/MachineFingerprintTest.java \
@@ -94,6 +121,7 @@ javac -encoding UTF-8 -Xlint:all -Werror -d target/mcp-fixture \
   src/test/fixture/io/synexia/chromellm/standalone/StandaloneMain.java
 jar --create --file target/mcp-fixture.jar -C target/mcp-fixture .
 # Compiler and all test fixtures are complete before executing tests.
+java -cp target/jdk-only io.synexia.maven.smart.MopAdmissionVerifyMain "$(pwd)" "$(pwd)/target"
 java -cp target/jdk-only io.synexia.maven.smart.SmartBuilderTest
 java -cp target/jdk-only io.synexia.maven.smart.AllSourceLintTest
 java -cp target/jdk-only io.synexia.maven.smart.GlobEquivalenceTest
