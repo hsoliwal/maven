@@ -18,8 +18,12 @@
  */
 package org.apache.maven.plugins.clustering.lsp;
 
+import java.io.Closeable;
+import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -28,8 +32,15 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import org.apache.maven.plugins.clustering.AtomFrontEnd;
 import org.apache.maven.plugins.clustering.AtomPlanes;
@@ -64,17 +75,10 @@ public final class LspFrontEndTest {
         Files.createDirectories(src);
         Files.writeString(src.resolve("a.js"), JS, StandardCharsets.UTF_8);
         FakeLanguageServer fake = new FakeLanguageServer();
-        ExecutorService serverThreads = Executors.newCachedThreadPool(r -> {
-            Thread t = new Thread(r, "fake-server");
-            t.setDaemon(true);
-            return t;
-        });
-        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
-            serverThreads.submit(() -> serve(socket, fake, serverThreads));
-            LspFrontEnd lsp = new LspFrontEnd(Map.of("js", List.of("fake")), Duration.ofSeconds(20), (cmd, root, timeout) -> {
-                Socket client = new Socket(InetAddress.getLoopbackAddress(), socket.getLocalPort());
-                return LspSession.connect(client.getInputStream(), client.getOutputStream(), root, timeout);
-            });
+        LoopbackFixture transport = new LoopbackFixture(fake);
+        try (transport) {
+            LspFrontEnd lsp = new LspFrontEnd(Map.of("js", List.of("fake")), Duration.ofSeconds(20),
+                    transport::connect);
             List<Atom> atoms = AtomPlanes.scan(List.of(src), List.of(lsp));
             String names = atoms.stream().map(a -> a.kind() + "#" + a.symbol()).sorted().collect(Collectors.joining(" "));
             check("hierarchical symbols requested", fake.initialized && fake.symbolRequests == 1);
@@ -87,7 +91,7 @@ public final class LspFrontEndTest {
             check("lines from the server's ranges: Bag 1-5, Bag.size 2-4, sum 6-10", bag.line() == 1 && bag.endLine() == 5
                     && size.line() == 2 && size.endLine() == 4 && sum.line() == 6 && sum.endLine() == 10);
         }
-        serverThreads.shutdownNow();
+        check("in-process socket reader and server workers terminated", transport.stopped());
         LspFrontEnd broken = new LspFrontEnd(Map.of("js", List.of("no-such-language-server-binary")), Duration.ofSeconds(5),
                 LspSession::start);
         List<Atom> fallback = AtomPlanes.scan(List.of(src), List.of(broken));
@@ -102,15 +106,124 @@ public final class LspFrontEndTest {
         System.err.println("lsp front end: all checks passed");
     }
 
-    private static void serve(ServerSocket socket, FakeLanguageServer fake, ExecutorService threads) {
-        try {
-            Socket connection = socket.accept();
-            Launcher<LanguageClient> launcher = new LSPLauncher.Builder<LanguageClient>().setLocalService(fake)
-                    .setRemoteInterface(LanguageClient.class).setInput(connection.getInputStream())
-                    .setOutput(connection.getOutputStream()).setExecutorService(threads).create();
-            launcher.startListening();
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
+    /**
+     * Owns only this test's loopback transport. Synchronous connect/accept prevents a connection from racing
+     * past cleanup. The successful LspSession still owns its executor; this fixture closes its sockets and
+     * observes the exact reader/worker threads after that session has closed.
+     */
+    private static final class LoopbackFixture implements AutoCloseable {
+        private static final int CONNECT_MILLIS = 20_000;
+        private static final int CLEANUP_SECONDS = 5;
+        private final List<Thread> workers = new CopyOnWriteArrayList<>();
+        private final AtomicReference<Thread> clientReader = new AtomicReference<>();
+        private final ExecutorService threads = Executors.newCachedThreadPool(r -> {
+            Thread thread = new Thread(r, "fake-server");
+            thread.setDaemon(true);
+            workers.add(thread);
+            return thread;
+        });
+        private ServerSocket listener;
+        private Socket client;
+        private Socket connection;
+        private Future<Void> listening;
+
+        private LoopbackFixture(FakeLanguageServer fake) throws IOException {
+            try {
+                listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+                listener.setSoTimeout(CONNECT_MILLIS);
+                client = new Socket();
+                client.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), listener.getLocalPort()),
+                        CONNECT_MILLIS);
+                connection = listener.accept();
+                Launcher<LanguageClient> launcher = new LSPLauncher.Builder<LanguageClient>().setLocalService(fake)
+                        .setRemoteInterface(LanguageClient.class).setInput(connection.getInputStream())
+                        .setOutput(connection.getOutputStream()).setExecutorService(threads).create();
+                listening = launcher.startListening();
+            } catch (IOException | RuntimeException | Error failure) {
+                try {
+                    close();
+                } catch (IOException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+                throw failure;
+            }
+        }
+
+        private LspSession connect(List<String> command, Path root, Duration timeout) throws IOException {
+            InputStream input = new FilterInputStream(client.getInputStream()) {
+                @Override public int read() throws IOException {
+                    recordReader();
+                    return super.read();
+                }
+
+                @Override public int read(byte[] bytes, int offset, int length) throws IOException {
+                    recordReader();
+                    return super.read(bytes, offset, length);
+                }
+            };
+            return LspSession.connect(input, client.getOutputStream(), root, timeout);
+        }
+
+        private void recordReader() throws IOException {
+            Thread current = Thread.currentThread();
+            clientReader.compareAndSet(null, current);
+            if (clientReader.get() != current) throw new IOException("test socket has more than one client reader");
+        }
+
+        @Override public void close() throws IOException {
+            IOException failure = closeSocket(client, null);
+            try {
+                if (listening != null) listening.get(CLEANUP_SECONDS, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                failure = append(failure, e);
+            } catch (CancellationException | ExecutionException | TimeoutException e) {
+                failure = append(failure, e);
+            }
+            failure = closeSocket(connection, failure);
+            failure = closeSocket(listener, failure);
+            threads.shutdownNow();
+            try {
+                if (!threads.awaitTermination(CLEANUP_SECONDS, TimeUnit.SECONDS)) {
+                    throw new IOException("test server executor did not terminate");
+                }
+                for (Thread worker : workers) awaitStopped(worker);
+                Thread reader = clientReader.get();
+                if (reader != null) awaitStopped(reader);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                failure = append(failure, e);
+            } catch (IOException e) {
+                failure = append(failure, e);
+            }
+            if (failure != null) throw failure;
+        }
+
+        private boolean stopped() {
+            Thread reader = clientReader.get();
+            return reader != null && !reader.isAlive() && threads.isTerminated()
+                    && workers.stream().noneMatch(Thread::isAlive);
+        }
+
+        private static void awaitStopped(Thread thread) throws InterruptedException, IOException {
+            TimeUnit.SECONDS.timedJoin(thread, CLEANUP_SECONDS);
+            if (thread.isAlive()) throw new IOException("test transport thread did not terminate: " + thread.getName());
+        }
+
+        private static IOException closeSocket(Closeable socket, IOException failure) {
+            try {
+                if (socket != null) socket.close();
+            } catch (IOException e) {
+                return append(failure, e);
+            }
+            return failure;
+        }
+
+        private static IOException append(IOException failure, Exception next) {
+            IOException recorded = next instanceof IOException io ? io : new IOException("test transport cleanup failed", next);
+            if (failure == null) return recorded;
+            failure.addSuppressed(recorded);
+            return failure;
         }
     }
 
