@@ -304,6 +304,7 @@ public final class AtomPatternEvidenceTest {
             args.addAll(List.of("--phase", phase, "--require-atom-pattern", Boolean.toString(required)));
             if (includeManifest) args.addAll(List.of("--atom-pattern-manifest", "manifest.tsv"));
             if (phase.equals("post-build")) args.addAll(List.of("--build-outcome", "failure", "--log-file", "build.log"));
+            if (hasProvider()) return TestAdmission.hook(args);
             try (PrintStream messages = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8)) {
                 return BuildHookMain.run(args.toArray(String[]::new), messages, messages);
             }

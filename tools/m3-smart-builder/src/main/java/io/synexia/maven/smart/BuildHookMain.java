@@ -180,8 +180,9 @@ public final class BuildHookMain {
                 errorType = failure.getClass().getSimpleName();
                 exit = 2;
             }
-            if (exit == 0) {
-                // Reuse the same source-bound parsers after inference, as CodeAgentMain does.
+            if (exit == 0 || (!admissionRejected && exit == 2)) {
+                // A provider can change source/receipts before a refused reply. Recheck even
+                // on non-interrupted failure; never publish a stale validation as current.
                 evidenceError = changedAtomPattern(options, base, evidence);
                 preparationError = preparationRequired ? changedPreparation(options, base, preparationFacts) : "";
                 if (!evidenceError.isEmpty() || !preparationError.isEmpty()) {
