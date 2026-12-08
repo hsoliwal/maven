@@ -201,16 +201,16 @@ public final class BuildHookTest {
             Path executable = Files.writeString(root.resolve("llama executable"), "fixture only");
             Path valid = Files.writeString(root.resolve("mcp-valid.gguf"), "fixture model");
             McpAdviser.Config cli = new McpAdviser.Config(module, "cli", executable, valid, 7);
-            String advice = McpAdviser.propose(cli, "fixture cli argument check");
+            String advice = TestAdmission.transport(cli, "fixture cli argument check");
             require(advice.contains("backend=cli"), "cli selected explicitly");
             require(advice.contains("timeout=7"), "configured timeout reaches inference");
             McpAdviser.Config nativeConfig = new McpAdviser.Config(module, "jni", executable, executable, 7);
-            require(McpAdviser.propose(nativeConfig, "legacy").contains("fake MCP advisory"), "legacy native API preserved");
+            require(TestAdmission.transport(nativeConfig, "legacy").contains("fake MCP advisory"), "admitted native API preserved");
 
             List<String> live = new ArrayList<>(base);
-            live.addAll(List.of("--backend", "cli", "--chrome-llm-jar", module.toString(),
+            live.addAll(List.of("--source-root", "src", "--backend", "cli", "--chrome-llm-jar", module.toString(),
                     "--llama-bin", executable.toString(), "--model", valid.toString(), "--timeout-seconds", "7"));
-            require(run(live, "--phase", "post-build", "--build-outcome", "failure", "--log-file", "build.log") == 0,
+            require(runAdmitted(live, "--phase", "post-build", "--build-outcome", "failure", "--log-file", "build.log") == 0,
                     "actual subprocess boundary completes post-build report");
             post = report(project, "post-build");
             require("available".equals(post.get("adviceStatus")), "completed fixture advice recorded");
@@ -219,19 +219,19 @@ public final class BuildHookTest {
 
             Files.writeString(project.resolve("pom.xml"), "<project><modelVersion>4.0.0</modelVersion>"
                     + "<groupId>test</groupId><artifactId>fixture-provider-error</artifactId><version>1</version></project>");
-            require(run(live, "--phase", "post-build", "--build-outcome", "failure", "--log-file", "build.log") == 2,
+            require(runAdmitted(live, "--phase", "post-build", "--build-outcome", "failure", "--log-file", "build.log") == 2,
                     "provider refusal is visible");
             post = report(project, "post-build");
             require("failed".equals(post.get("adviceStatus")), "failed advice still leaves diagnostic facts");
             require("failure".equals(post.get("buildOutcome")), "provider failure cannot clear Maven failure");
             require("".equals(post.get("llmCandidate")), "failed reply must not become candidate text");
-            expectFailure(() -> McpAdviser.propose(cli, "fixture wrong reply id"));
-            expectFailure(() -> McpAdviser.propose(cli, "fixture invalid content"));
+            expectFailure(() -> TestAdmission.transport(cli, "fixture wrong reply id"));
+            expectFailure(() -> TestAdmission.transport(cli, "fixture invalid content"));
             Path badHello = Files.writeString(root.resolve("mcp-init-wrong-id.gguf"), "fixture model");
-            expectFailure(() -> McpAdviser.propose(new McpAdviser.Config(module, "cli", executable, badHello, 7),
+            expectFailure(() -> TestAdmission.transport(new McpAdviser.Config(module, "cli", executable, badHello, 7),
                     "hello validation"));
             long start = System.nanoTime();
-            expectFailure(() -> McpAdviser.propose(new McpAdviser.Config(module, "cli", executable, valid, 1),
+            expectFailure(() -> TestAdmission.transport(new McpAdviser.Config(module, "cli", executable, valid, 1),
                     "fixture timeout"));
             require(java.time.Duration.ofNanos(System.nanoTime() - start).toSeconds() < 8,
                     "deadline must retire the waiting provider process");
@@ -280,7 +280,8 @@ public final class BuildHookTest {
                 + " \"" + project + "\""));
         Path model = project.resolve(stage.equals("provider")
                 ? "mcp-hook-drift-" + mutation + ".gguf" : "mcp-evidence-observer.gguf");
-        if (fixture != null) {
+        boolean providerRequested = fixture != null && !stage.equals("summary");
+        if (providerRequested) {
             Files.writeString(model, "synthetic fixture only");
             Path executable = Files.writeString(project.resolve("llama fixture"), "synthetic fixture only");
             options.addAll(List.of("--backend", "cli", "--chrome-llm-jar", fixture,
@@ -288,7 +289,9 @@ public final class BuildHookTest {
         }
         long originalSize = Files.size(javaSource);
         var originalModified = Files.getLastModifiedTime(javaSource);
-        int status = run(options, "--phase", "post-build", "--build-outcome", "failure");
+        int status = stage.equals("provider")
+                ? runAdmitted(options, "--phase", "post-build", "--build-outcome", "failure")
+                : run(options, "--phase", "post-build", "--build-outcome", "failure");
         Map<String, Object> observed = report(project, "post-build");
         boolean blocked = !kind.equals("none") && !mutation.equals("unchanged");
         if (stage.equals("rejected")) {
@@ -319,9 +322,9 @@ public final class BuildHookTest {
             if (!stage.equals("provider")) require(!Files.exists(Path.of(model + ".started")),
                     scenario + " must refuse before starting the provider");
         } else {
-            require((fixture == null ? "disabled" : "available").equals(observed.get("adviceStatus")),
+            require((!providerRequested ? "disabled" : "available").equals(observed.get("adviceStatus")),
                     scenario + " preserves unrequested and unchanged admission behavior");
-            if (fixture != null) require(((String) observed.get("llmCandidate")).contains("fake MCP advisory"),
+            if (providerRequested) require(((String) observed.get("llmCandidate")).contains("fake MCP advisory"),
                     scenario + " retains the successful synthetic response");
         }
     }
@@ -577,8 +580,8 @@ public final class BuildHookTest {
         var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
         Thread caller = new Thread(() -> {
             try {
-                // Maximum admitted UTF-8 input; JSON escaping also fills the provider's input pipe.
-                McpAdviser.propose(new McpAdviser.Config(module, "cli", executable, model, 1), "\"".repeat(65_536));
+                // Escaped role frame fits the admitted byte bound but fills the provider's input pipe.
+                TestAdmission.transport(new McpAdviser.Config(module, "cli", executable, model, 1), "\"".repeat(24_000));
             } catch (Throwable observed) { failure.set(observed); }
         }, "build-hook-blocked-writer-probe");
         caller.setDaemon(true);
@@ -614,6 +617,12 @@ public final class BuildHookTest {
         } finally {
             if (caller.isAlive()) { caller.interrupt(); caller.join(1_000); }
         }
+    }
+
+    private static int runAdmitted(List<String> base, String... extra) throws Exception {
+        List<String> args = new ArrayList<>(base);
+        args.addAll(List.of(extra));
+        return TestAdmission.hook(args);
     }
 
     private static int run(List<String> base, String... extra) {
