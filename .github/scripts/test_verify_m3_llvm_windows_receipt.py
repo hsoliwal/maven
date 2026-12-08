@@ -40,7 +40,7 @@ class WindowsReceiptTests(unittest.TestCase):
 
     def _lines(self) -> list[str]:
         return ["host_toolchain\tLLVM " + GATE.VERSION,
-                "upstream_installer_sha256\t" + GATE.INSTALLER_SHA256,
+                "upstream_archive_sha256\t" + GATE.ARCHIVE_SHA256,
                 *("\t".join((tool, hashlib.sha256(self.binary[tool].read_bytes()).hexdigest(),
                               str(self.binary[tool]))) for tool in GATE.TOOLS),
                 "windows_msvc_stl_cpp20_compile_link_run\tPASS"]
@@ -60,6 +60,18 @@ class WindowsReceiptTests(unittest.TestCase):
         self.assertEqual(set(result), set(GATE.TOOLS))
         self._write(newline="\r\n")
         self.assertEqual(result, GATE.verify(self.receipt, self.home))
+
+    def test_legacy_installer_receipt_refused(self) -> None:
+        lines = self._lines()
+        lines[1] = "upstream_installer_sha256\t" + GATE.ARCHIVE_SHA256
+        self._write(lines)
+        with self.assertRaisesRegex(ValueError, "native receipt records"):
+            GATE.verify(self.receipt, self.home)
+
+    def test_wrong_distribution_archive_digest_refused(self) -> None:
+        self._replace(1, "upstream_archive_sha256\t" + "0" * 64)
+        with self.assertRaisesRegex(ValueError, "archive SHA-256 is not pinned"):
+            GATE.verify(self.receipt, self.home)
 
     def test_read_only_and_replay_fixed_point(self) -> None:
         before = {p: (p.read_bytes(), p.stat().st_mtime_ns)
@@ -101,7 +113,7 @@ class WindowsReceiptTests(unittest.TestCase):
 
     def test_wrong_version_and_installer_refused(self) -> None:
         for index, value in ((0, "host_toolchain\tLLVM 22.1.9"),
-                             (1, "upstream_installer_sha256\t" + "f" * 64)):
+                             (1, "upstream_archive_sha256\t" + "f" * 64)):
             with self.subTest(index=index):
                 self._replace(index, value)
                 with self.assertRaisesRegex(ValueError, "not pinned"):

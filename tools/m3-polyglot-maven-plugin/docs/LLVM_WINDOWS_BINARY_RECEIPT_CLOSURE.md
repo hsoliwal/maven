@@ -21,7 +21,7 @@ an **evidence closure gap**, not proof of an actual binary replacement.
 The canonical receipt has exactly nine records, in this order:
 
 1. `host_toolchain<TAB>LLVM 22.1.8`;
-2. `upstream_installer_sha256<TAB>16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c`;
+2. `upstream_archive_sha256<TAB>d96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234`;
 3. six `tool<TAB>lowercase-sha256<TAB>absolute-selected-executable` lines for
    `clang`, `clang++`, `llc`, `opt`, `llvm-as`, `llvm-link`;
 4. `windows_msvc_stl_cpp20_compile_link_run<TAB>PASS`.
@@ -31,7 +31,7 @@ requires this exact ordered receipt, a real absolute installation home and
 all six files at their expected `bin/<tool>.exe` paths. It hashes current
 bytes in bounded chunks, rejects duplicate/malformed/incomplete records,
 missing tools, unexpected paths, symlinks escaping the selected installation,
-version/installer changes and missing real C++20 proof. It accepts canonical
+version/archive changes and missing real C++20 proof. It accepts canonical
 LF or CRLF text, and an in-installation `clang++` symlink to `clang` when the
 recorded digest matches. It never rewrites the receipt or binaries.
 
@@ -88,7 +88,7 @@ C++20/MSVC STL compile/link/run, Maven native tests, Windows post-build hashes,
 full Java CI and actual optional provider ABI remain **NOT_RUN** until Actions
 resumes. The previous November 25 Linux JDK 17/21 exact-source proof built
 LLVM from `hsoliwal/llvm-project@591f3d1edf0a9ee718d17a0ee70dd013b3c01908`
-and stays separate from upstream Chocolatey Windows LLVM 22.1.8. None of these
+and stays separate from upstream former package manager Windows LLVM 22.1.8. None of these
 receipts authorizes native task output caching, M3DB reuse, a source/binary
 ABI equivalence claim, Fortran runtime qualification or cross-SDK validation.
 
@@ -354,3 +354,29 @@ and must not be mistaken for a second independent compiler defect.
 The prior Linux Python 37/37 pass does not qualify Windows.
 Real Windows reexecution, original ABI/TaskRunner test and
 canonical OpenRewrite Java21 SDK are still **HOLD/NOT_QUALIFIED**.
+
+## Full Windows distribution archive correction (8 December 2026)
+
+The December 4 Windows qualification exposed a concrete tool-inventory mismatch:
+the pinned LLVM-22.1.8-win64.exe package installation completed, but
+C:\\Program Files\\LLVM\\bin\\llc.exe was absent. The native receipt
+therefore correctly failed closed before Maven TaskRunner execution. This was
+not repaired by relaxing the six-tool receipt contract.
+
+The receiver now uses the official full upstream Windows archive
+[clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz](https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/clang%2Bllvm-22.1.8-x86_64-pc-windows-msvc.tar.xz).
+Its pinned SHA-256 is
+d96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234. The workflow downloads the archive, verifies its digest
+before extraction, checks the expected extracted directory and all six
+executables, then performs the original real C++20/MSVC STL compile/link/run.
+The receipt records upstream_archive_sha256; the verifier rejects the old
+installer record and any archive digest other than the pinned release value.
+
+The selected extracted home is exported as both M3_LLVM_WINDOWS_HOME (for
+post-native receipt verification) and M3_POLYGLOT_LLVM_TEST_HOME (for the
+original Maven native TaskRunner). The receipt verifier remains read-only and
+continues checking exact ordered records, absolute selected paths, hashes,
+path aliases, file identities and the C++20 execution witness. A synthetic
+pass or archive digest alone is not Windows native qualification; the hosted
+Windows job must still complete the real native tests and post-native receipt
+closure.

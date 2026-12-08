@@ -11,38 +11,54 @@ if (-not $IsWindows) {
 }
 
 $expectedVersion = '22.1.8'
-$expectedInstallerSha256 = '16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c'
-$installerUrlSuffix = "llvmorg-$expectedVersion/LLVM-$expectedVersion-win64.exe"
+$expectedArchiveSha256 = 'd96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234'
+$archiveName = "clang+llvm-$expectedVersion-x86_64-pc-windows-msvc.tar.xz"
+$archiveUrl = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$expectedVersion/$archiveName"
+$distributionRootName = "clang+llvm-$expectedVersion-x86_64-pc-windows-msvc"
 
-# Chocolatey's pinned package obtains the official upstream LLVM installer and
-# verifies its SHA-256. Do not accept the runner's original LLVM 20 on VS 2026,
-# or use _ALLOW_COMPILER_AND_STL_VERSION_MISMATCH to disable the STL guard.
-& choco upgrade llvm --yes --no-progress "--version=$expectedVersion" --allow-downgrade
+# The compact LLVM-*.exe installer used by Chocolatey does not contain the
+# complete native tool set required by Maven (notably llc, opt, llvm-as and
+# llvm-link). Use the official full upstream distribution archive instead.
+# Its immutable release digest is checked before extraction; do not accept the
+# runner's preinstalled LLVM or disable the compiler/MSVC STL ABI guard.
+if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
+    throw 'RUNNER_TEMP is required for the pinned LLVM distribution proof.'
+}
+$proofDir = Join-Path $env:RUNNER_TEMP 'm3-llvm-windows-stl-proof'
+[void](New-Item -ItemType Directory -Force -Path $proofDir)
+$installRoot = Join-Path $env:RUNNER_TEMP 'm3-llvm-22.1.8-full-distribution'
+if (Test-Path -LiteralPath $installRoot) {
+    throw "Pinned LLVM extraction root must be fresh: $installRoot"
+}
+[void](New-Item -ItemType Directory -Path $installRoot)
+$archivePath = Join-Path $installRoot $archiveName
+$extractRoot = Join-Path $installRoot 'extracted'
+[void](New-Item -ItemType Directory -Path $extractRoot)
+
+Write-Output "Downloading official LLVM $expectedVersion full Windows distribution."
+Invoke-WebRequest -Uri $archiveUrl -OutFile $archivePath
+$actualArchiveSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $archivePath).Hash.ToLowerInvariant()
+if ($actualArchiveSha256 -ne $expectedArchiveSha256) {
+    throw "Pinned LLVM distribution archive SHA-256 mismatch: $actualArchiveSha256"
+}
+
+$tar = (Get-Command tar.exe -ErrorAction Stop).Source
+& $tar -xJf $archivePath -C $extractRoot
 if ($LASTEXITCODE -ne 0) {
-    throw "Pinned Chocolatey LLVM $expectedVersion installation failed: $LASTEXITCODE"
+    throw "Pinned LLVM distribution extraction failed: $LASTEXITCODE"
 }
-$chocolateyRoot = $env:ChocolateyInstall
-if ([string]::IsNullOrWhiteSpace($chocolateyRoot)) {
-    $chocolateyRoot = Join-Path $env:ProgramData 'chocolatey'
-}
-$installerScript = Join-Path $chocolateyRoot 'lib/llvm/tools/chocolateyinstall.ps1'
-if (-not (Test-Path -LiteralPath $installerScript -PathType Leaf)) {
-    throw "Cannot inspect Chocolatey LLVM installer provenance: $installerScript"
-}
-$recipe = Get-Content -Raw -LiteralPath $installerScript
-if (-not $recipe.Contains($installerUrlSuffix) -or
-        -not $recipe.Contains($expectedInstallerSha256)) {
-    throw 'Pinned LLVM package does not contain the expected official installer URL and SHA-256.'
+$llvmHome = Join-Path $extractRoot $distributionRootName
+$llvmBin = Join-Path $llvmHome 'bin'
+if (-not (Test-Path -LiteralPath $llvmBin -PathType Container)) {
+    throw "Official LLVM distribution did not produce its expected bin directory: $llvmBin"
 }
 
-$llvmHome = Join-Path $env:ProgramFiles 'LLVM'
-$llvmBin = Join-Path $llvmHome 'bin'
 $tools = @('clang', 'clang++', 'llc', 'opt', 'llvm-as', 'llvm-link')
-$receipt = @("host_toolchain`tLLVM $expectedVersion", "upstream_installer_sha256`t$expectedInstallerSha256")
+$receipt = @("host_toolchain`tLLVM $expectedVersion", "upstream_archive_sha256`t$expectedArchiveSha256")
 foreach ($tool in $tools) {
     $file = Join-Path $llvmBin "$tool.exe"
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
-        throw "Required LLVM tool is absent: $file"
+        throw "Required LLVM tool is absent from the pinned full distribution: $file"
     }
     $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
     $receipt += "$tool`t$digest`t$file"
@@ -55,12 +71,10 @@ foreach ($compiler in @('clang', 'clang++')) {
     if ($LASTEXITCODE -ne 0 -or ($banner | Select-Object -First 1) -notmatch 'clang version 22[.]1[.]8') {
         throw "Installed $compiler does not match the pinned host release: $banner"
     }
-    Write-Output "$compiler ($($banner | Select-Object -First 1))"
+    Write-Output "$compiler ($($banner | Select-Object -First 1))
 }
 $clangxx = Join-Path $llvmBin 'clang++.exe'
 
-$proofDir = Join-Path $env:RUNNER_TEMP 'm3-llvm-windows-stl-proof'
-[void](New-Item -ItemType Directory -Force -Path $proofDir)
 $source = Join-Path $proofDir 'stl-compat.cpp'
 $output = Join-Path $proofDir 'stl-compat.exe'
 $cpp20 = @'
@@ -74,15 +88,16 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $output -PathType Leaf)
     throw 'LLVM/Windows MSVC STL C++20 compile/link proof failed.'
 }
 $actual = & $output
-if ($LASTEXITCODE -ne 0 -or [string]::Join('', $actual).Trim() -ne '42') {
+if ($LASTEXITCODE -ne 0 -or [System.String]::Join('', $actual).Trim() -ne '42') {
     throw "LLVM/Windows C++20 executable gave the wrong result: $actual"
 }
 $receipt += 'windows_msvc_stl_cpp20_compile_link_run' + "`tPASS"
 [System.IO.File]::WriteAllLines((Join-Path $proofDir 'host-binary-receipt.tsv'), $receipt,
         [System.Text.UTF8Encoding]::new($false))
 
-# GitHub prepends GITHUB_PATH entries for subsequent steps. Native integration
-# sees this exact home; other tools retain their normal independent selectors.
+# Share the exact selected full-distribution home with the original Maven
+# TaskRunner and with the always-run post-native receipt verifier.
 Add-Content -LiteralPath $env:GITHUB_PATH -Value $llvmBin -Encoding utf8
+Add-Content -LiteralPath $env:GITHUB_ENV -Value "M3_LLVM_WINDOWS_HOME=$llvmHome" -Encoding utf8
 Add-Content -LiteralPath $env:GITHUB_ENV -Value "M3_POLYGLOT_LLVM_TEST_HOME=$llvmHome" -Encoding utf8
-Write-Output 'PASS: pinned LLVM 22.1.8 compiles, links and runs C++20 against the real MSVC STL'
+Write-Output 'PASS: pinned LLVM 22.1.8 full distribution compiles, links and runs C++20 against the real MSVC STL'
