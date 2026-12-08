@@ -272,6 +272,7 @@ public final class LintAllReport {
         final List<Row> rows = new ArrayList<>();
         boolean linted;
         boolean invalidReceipt;
+        boolean ambiguousIdentity;
         boolean otherToolProblem;
         // Legacy v1 records carry no invocation ID or source/context seal.
         String custody = "MISSING";
@@ -305,7 +306,8 @@ public final class LintAllReport {
     }
 
     static Report analyse(List<ModuleInput> inputs, Path root, List<String> filters) {
-        Map<String, ModuleResult> byId = new LinkedHashMap<>();
+        List<ModuleResult> modules = new ArrayList<>();
+        Map<String, ModuleResult> firstById = new HashMap<>();
         for (ModuleInput input : inputs) {
             ModuleResult module = new ModuleResult(input);
             if (input.buildDirectory() != null) {
@@ -327,18 +329,37 @@ public final class LintAllReport {
                     module.other++;
                 }
             }
-            module.status = status(module);
-            byId.put(input.id(), module);
+            // Legacy compiler receipts identify GA, while Maven's reactor identifies GAV.
+            // Do not silently replace a previous module or certify ambiguous attribution.
+            ModuleResult first = firstById.putIfAbsent(input.id(), module);
+            if (first != null) {
+                markAmbiguous(first);
+                markAmbiguous(module);
+            }
+            modules.add(module);
         }
-        for (ModuleResult module : byId.values()) {
+        Set<String> problemIds = new LinkedHashSet<>();
+        for (ModuleResult module : modules) {
+            module.status = status(module);
+            if (module.problem()) {
+                problemIds.add(module.input.id());
+            }
+        }
+        for (ModuleResult module : modules) {
+            // The V1 upstream coordinate is also GA; conservatively retain any problem.
             for (String upstream : module.input.upstream()) {
-                ModuleResult other = byId.get(upstream);
-                if (other != null && other.problem()) {
+                if (problemIds.contains(upstream)) {
                     module.upstreamWithProblems.add(upstream);
                 }
             }
         }
-        return new Report(new ArrayList<>(byId.values()), root, filters);
+        return new Report(modules, root, filters);
+    }
+
+    private static void markAmbiguous(ModuleResult module) {
+        module.ambiguousIdentity = true;
+        module.invalidReceipt = true;
+        module.custody = "INVALID";
     }
 
     private static String status(ModuleResult module) {
@@ -732,10 +753,10 @@ public final class LintAllReport {
         final List<ModuleResult> modules;
         final Path root;
         final List<String> filters;
-        final int errors;
-        final int warnings;
-        final int other;
-        final int notRecorded;
+        final long errors;
+        final long warnings;
+        final long other;
+        final long notRecorded;
         final int failures;
         final int withErrors;
 
@@ -743,11 +764,11 @@ public final class LintAllReport {
             this.modules = modules;
             this.root = root;
             this.filters = filters;
-            this.errors = modules.stream().mapToInt(m -> m.errors).sum();
-            this.warnings = modules.stream().mapToInt(m -> m.warnings).sum();
-            this.other = modules.stream().mapToInt(m -> m.other).sum();
+            this.errors = modules.stream().mapToLong(m -> m.errors).sum();
+            this.warnings = modules.stream().mapToLong(m -> m.warnings).sum();
+            this.other = modules.stream().mapToLong(m -> m.other).sum();
             this.notRecorded = modules.stream()
-                    .mapToInt(m -> Math.max(0, m.seen - m.recorded))
+                    .mapToLong(m -> Math.max(0, m.seen - m.recorded))
                     .sum();
             this.failures = (int) modules.stream().filter(ModuleResult::failed).count();
             this.withErrors = (int) modules.stream().filter(m -> m.errors > 0).count();
@@ -885,6 +906,9 @@ public final class LintAllReport {
                 if (m.errors == 0 && m.failed()) {
                     sb.append("; the build failed without compiler diagnostics, see the Maven error summary");
                 }
+                if (m.ambiguousIdentity) {
+                    sb.append("; ambiguous groupId:artifactId in legacy v1 receipts");
+                }
                 if (!m.upstreamWithProblems.isEmpty()) {
                     sb.append("; possible cascade: upstream ");
                     sb.append(String.join(
@@ -999,6 +1023,9 @@ public final class LintAllReport {
                         .append(m.warnings);
                 if (m.failed()) {
                     sb.append(" build=FAILURE");
+                }
+                if (m.ambiguousIdentity) {
+                    sb.append(" (ambiguous legacy v1 module identity)");
                 }
                 if (!m.upstreamWithProblems.isEmpty()) {
                     sb.append(" (possible cascade; fix upstream first: ")
