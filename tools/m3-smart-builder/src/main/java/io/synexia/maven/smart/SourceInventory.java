@@ -64,6 +64,7 @@ public record SourceInventory(String digest, int files, int javaFiles, int nativ
         Path realRoot = lexicalRoot.toRealPath();
         if (!realRoot.startsWith(realBase) || !Files.isDirectory(realRoot, LinkOption.NOFOLLOW_LINKS)
                 || Files.isSymbolicLink(realRoot)) throw new IOException("source root must be an approved ordinary directory");
+        if (allFiles) safeRelative(realBase.relativize(realRoot));
         List<Path> eligible = new ArrayList<>();
         final int[] visitedDirectories = {0};
         Files.walkFileTree(realRoot, new SimpleFileVisitor<>() {
@@ -118,10 +119,20 @@ public record SourceInventory(String digest, int files, int javaFiles, int nativ
     }
 
     private static void safeRelative(Path path) throws IOException {
+        var encoder = StandardCharsets.UTF_8.newEncoder();
         for (Path part : path) {
             String name = part.toString();
-            if (name.indexOf('\\') >= 0 || name.indexOf(':') >= 0 || name.chars().anyMatch(c -> c < 32 || c == 127))
+            if (name.indexOf('\\') >= 0 || name.indexOf(':') >= 0 || name.chars().anyMatch(c -> c < 32 || c == 127)
+                    || !encoder.canEncode(name))
                 throw new IOException("ambiguous selected source path");
+            // A provider may expose malformed native path bytes as replacement characters.
+            // Reject lossy coordinates before sorting or hashing; keep the valid-path digest ABI.
+            try {
+                if (!part.getFileSystem().getPath(name).equals(part))
+                    throw new IOException("ambiguous selected source path: lossy native coordinate");
+            } catch (java.nio.file.InvalidPathException invalid) {
+                throw new IOException("ambiguous selected source path", invalid);
+            }
         }
     }
     private static int countLiteral(String s, String needle) {
