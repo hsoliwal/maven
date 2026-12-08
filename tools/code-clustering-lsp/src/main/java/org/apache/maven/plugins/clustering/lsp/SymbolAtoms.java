@@ -137,7 +137,15 @@ final class SymbolAtoms {
 
     private int offset(Position position) {
         int line = Math.min(position.getLine(), lineStarts.length - 1);
-        return Math.min(lineStarts[line] + position.getCharacter(), text.length());
+        int start = lineStarts[line];
+        int end = text.length();
+        if (line + 1 < lineStarts.length) {
+            end = lineStarts[line + 1] - 1; // Exclude LF and the CR in CRLF.
+            if (end > start && text.charAt(end - 1) == '\r') end--;
+        }
+        // LSP columns are UTF-16 offsets on this line, not offsets into following lines.
+        // Clamp before addition, also preventing overflow for a very large column.
+        return start + Math.min(position.getCharacter(), end - start);
     }
 
     private static int[] starts(String text) {
