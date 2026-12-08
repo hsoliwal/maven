@@ -398,6 +398,21 @@ class ReceiptAuditTests(unittest.TestCase):
         self.f.change("llvm-lld-jdk17-binaries-after.sha256", self.f.digest["lld-link"], "f" * 64)
         self.refuses("cross-JDK mismatch", archived=True)
 
+    def test_jdk17_base_receipt_producer_matches_audited_stage(self) -> None:
+        workflow_path = Path(__file__).resolve().parents[3] / ".github/workflows/m3-llvm-fork-source-proof.yml"
+        workflow = workflow_path.read_text(encoding="utf-8")
+
+        def receipt_tools(name: str) -> list[str]:
+            marker = f'done > "$evidence/{name}"'
+            end = workflow.index(marker)
+            start = workflow.rfind("for tool in", 0, end)
+            self.assertGreaterEqual(start, 0, "receipt hash loop exists: " + name)
+            loop_end = workflow.index("; do", start)
+            return workflow[start + len("for tool in"):loop_end].split()
+
+        self.assertEqual(list(V.STAGES["jdk17"]), receipt_tools("jdk17-binaries-before.sha256"))
+        self.assertEqual(list(V.STAGES["jdk17"]), receipt_tools("jdk17-binaries-after.sha256"))
+
     def test_wrong_stage_coverage_refused(self) -> None:
         path = self.f.evidence / "llvm-lld-jdk17-binaries-before.sha256"
         path.write_text("".join(path.read_text().splitlines(keepends=True)[:-1]))

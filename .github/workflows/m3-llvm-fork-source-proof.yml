@@ -256,7 +256,7 @@ jobs:
           for tool in clang clang++ llc opt llvm-as llvm-link ld.lld wasm-ld lld-link; do
             test -x "$build/bin/$tool"
           done
-          for tool in clang clang++ llc opt llvm-as llvm-link ld.lld wasm-ld lld-link; do
+          for tool in clang clang++ llc; do
             sha256sum "$build/bin/$tool"
           done > "$evidence/jdk17-binaries-before.sha256"
           mvn -B -ntp -f "$project/pom.xml" clean test-compile \
@@ -278,7 +278,7 @@ jobs:
               exit 68
             }
           done
-          for tool in clang clang++ llc opt llvm-as llvm-link ld.lld wasm-ld lld-link; do
+          for tool in clang clang++ llc; do
             sha256sum "$build/bin/$tool"
           done > "$evidence/jdk17-binaries-after.sha256"
           cmp "$evidence/jdk17-binaries-before.sha256" \

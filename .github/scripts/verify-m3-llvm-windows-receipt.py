@@ -17,9 +17,9 @@ from pathlib import Path
 import re
 
 VERSION = "22.1.8"
-INSTALLER_SHA256 = "16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c"
+ARCHIVE_SHA256 = "d96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234"
 TOOLS = ("clang", "clang++", "llc", "opt", "llvm-as", "llvm-link")
-ORDER = ("host_toolchain", "upstream_installer_sha256", *TOOLS,
+ORDER = ("host_toolchain", "upstream_archive_sha256", *TOOLS,
          "windows_msvc_stl_cpp20_compile_link_run")
 MAX_RECEIPT_BYTES = 32 * 1024
 HEX_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
@@ -83,8 +83,8 @@ def verify(receipt: Path, llvm_home: Path) -> dict[str, str]:
         raise ValueError("missing, extra, duplicated or reordered native receipt records")
     if records[0] != ["host_toolchain", "LLVM " + VERSION]:
         raise ValueError("native host-toolchain version is not pinned")
-    if records[1] != ["upstream_installer_sha256", INSTALLER_SHA256]:
-        raise ValueError("native host installer SHA-256 is not pinned")
+    if records[1] != ["upstream_archive_sha256", ARCHIVE_SHA256]:
+        raise ValueError("native host archive SHA-256 is not pinned")
     if records[-1] != ["windows_msvc_stl_cpp20_compile_link_run", "PASS"]:
         raise ValueError("real C++20 MSVC STL smoke proof is absent")
     if not llvm_home.is_absolute() or not llvm_home.is_dir():
@@ -157,10 +157,14 @@ def main() -> None:
     args = parser.parse_args()
     home = args.llvm_home
     if home is None:
-        program_files = os.environ.get("ProgramFiles")
-        if not program_files:
-            raise ValueError("ProgramFiles unavailable: a Windows host is required")
-        home = Path(program_files) / "LLVM"
+        selected_home = os.environ.get("M3_LLVM_WINDOWS_HOME")
+        if selected_home:
+            home = Path(selected_home)
+        else:
+            program_files = os.environ.get("ProgramFiles")
+            if not program_files:
+                raise ValueError("M3_LLVM_WINDOWS_HOME or ProgramFiles is required for a Windows host")
+            home = Path(program_files) / "LLVM"
     receipt = args.receipt
     if receipt is None:
         temp = os.environ.get("RUNNER_TEMP")
