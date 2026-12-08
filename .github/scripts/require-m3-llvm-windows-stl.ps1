@@ -71,7 +71,7 @@ foreach ($compiler in @('clang', 'clang++')) {
     if ($LASTEXITCODE -ne 0 -or ($banner | Select-Object -First 1) -notmatch 'clang version 22[.]1[.]8') {
         throw "Installed $compiler does not match the pinned host release: $banner"
     }
-    Write-Output "$compiler ($($banner | Select-Object -First 1))
+    Write-Output "$compiler ($($banner | Select-Object -First 1))"
 }
 $clangxx = Join-Path $llvmBin 'clang++.exe'
 

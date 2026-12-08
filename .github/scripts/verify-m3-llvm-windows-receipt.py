@@ -17,7 +17,7 @@ from pathlib import Path
 import re
 
 VERSION = "22.1.8"
-ARCHIVE_SHA256 = "16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c"
+ARCHIVE_SHA256 = "d96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234"
 TOOLS = ("clang", "clang++", "llc", "opt", "llvm-as", "llvm-link")
 ORDER = ("host_toolchain", "upstream_archive_sha256", *TOOLS,
          "windows_msvc_stl_cpp20_compile_link_run")
