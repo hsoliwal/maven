@@ -29,6 +29,21 @@ public final class BuildHookMain {
 
     /** Returns the hook status, never the supplied Maven build outcome. */
     static int run(String[] args, PrintStream out, PrintStream error) {
+        return run(args, out, error, null);
+    }
+
+    /** Trusted in-process host supplies the existing durable receiver and pre-issued work authority. */
+    record Admission(DurableObservedMavenReceiver receiver, M3LlmInvocationGate.Permit permit,
+            String workKey, String residue) {
+        Admission {
+            java.util.Objects.requireNonNull(receiver, "receiver");
+            java.util.Objects.requireNonNull(permit, "permit");
+            java.util.Objects.requireNonNull(workKey, "workKey");
+            java.util.Objects.requireNonNull(residue, "residue");
+        }
+    }
+
+    static int run(String[] args, PrintStream out, PrintStream error, Admission admission) {
         try {
             Map<String, String> options = parse(args);
             String phase = required(options, "--phase");
@@ -84,7 +99,12 @@ public final class BuildHookMain {
                 }
             }
             boolean preparationRejected = preparationRequired && !preparationError.isEmpty();
-            boolean admissionRejected = evidenceRejected || preparationRejected;
+            // Acquisition and arbitrary configured summarizers need their own admitted process protocol.
+            // The legacy CPU-only hook remains unchanged; no unknown subprocess joins a model-enabled hook.
+            boolean mopBlocked = !provider.equals("none") && (admission == null
+                    || !options.containsKey("--source-root") || options.containsKey("--summarizer")
+                    || McpAdviser.MODEL_ARTIFACT_OPTIONS.stream().anyMatch(options::containsKey));
+            boolean admissionRejected = evidenceRejected || preparationRejected || mopBlocked;
 
             PomFacts pom = null;
             try { pom = PomFacts.inspect(base.resolve("pom.xml")); }
@@ -108,7 +128,7 @@ public final class BuildHookMain {
                 preparationError = preparationRequired ? changedPreparation(options, base, preparationFacts) : "";
                 evidenceRejected = !evidenceError.isEmpty();
                 preparationRejected = !preparationError.isEmpty();
-                admissionRejected = evidenceRejected || preparationRejected;
+                admissionRejected = evidenceRejected || preparationRejected || mopBlocked;
             }
             String observedFacts = "\"phase\":" + TinyJson.quote(phase)
                     + ",\"buildOutcome\":" + TinyJson.quote(outcome)
@@ -133,9 +153,10 @@ public final class BuildHookMain {
             String candidate = "";
             String adviceStatus = evidenceRejected ? "blocked-evidence"
                     : preparationRejected ? "blocked-preparation"
-                    : provider.equals("none") ? "disabled" : "available";
+                    : mopBlocked ? "blocked-mop-admission" : provider.equals("none") ? "disabled" : "available";
             String errorType = evidenceRejected ? "AtomPatternEvidenceRejected"
-                    : preparationRejected ? "CanonicalPreparationEvidenceRejected" : "";
+                    : preparationRejected ? "CanonicalPreparationEvidenceRejected"
+                    : mopBlocked ? "MopAdmissionRequired" : "";
             int exit = admissionRejected ? 2 : 0;
             try {
                 // Complete source/receipt admission before provider construction or inference.
@@ -143,13 +164,11 @@ public final class BuildHookMain {
                 if (!admissionRejected && Set.of("cli", "jni").contains(provider)) {
                     Path module = path(base, required(options, "--chrome-llm-jar"));
                     Path binary = path(base, required(options, provider.equals("jni") ? "--jni-lib" : "--llama-bin"));
-                    if (McpAdviser.MODEL_ARTIFACT_OPTIONS.stream().anyMatch(options::containsKey)) {
-                        candidate = McpAdviser.proposePinnedModel(module, provider, binary, options, timeout, prompt);
-                    } else {
-                        McpAdviser.Config nativeProvider = new McpAdviser.Config(module, provider, binary,
-                                path(base, required(options, "--model")), timeout);
-                        candidate = McpAdviser.propose(nativeProvider, prompt);
-                    }
+                    McpAdviser.Config nativeProvider = new McpAdviser.Config(module, provider, binary,
+                            path(base, required(options, "--model")), timeout);
+                    candidate = admission.receiver().invokeBuildHook(base,
+                            path(base, required(options, "--source-root")), nativeProvider,
+                            admission.permit(), admission.workKey(), admission.residue(), prompt).candidate().text();
                 }
             } catch (InterruptedException interrupted) {
                 adviceStatus = "failed";
