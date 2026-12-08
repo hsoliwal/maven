@@ -84,6 +84,7 @@ public final class ReportConservationRegressionTest {
             receiptDirectoryAdmission(root);
             boundedReceiptReading(root);
             publicationBoundaries(root);
+            reactorConservation(root);
             System.out.println("PASS: " + passed + " report conservation and path cases; no full Maven invocation or producer freshness proof");
         } finally {
             try (var walk = Files.walk(root)) {
@@ -436,7 +437,60 @@ public final class ReportConservationRegressionTest {
         Files.delete(directory);
     }
 
-    /** Original report conservation fixture helper. */
+    /** Maven distinguishes GAV projects, while legacy V1 receipts use GA. */
+    private static void reactorConservation(Path root) throws Exception {
+        Path base = root.resolve("reactor-identities");
+        MavenProject first = project(base.resolve("first"), "same", "target");
+        MavenProject second = project(base.resolve("second"), "same", "target");
+        second.setVersion("2");
+        var graph = new org.apache.maven.graph.DefaultProjectDependencyGraph(List.of(first, second));
+        check(graph.getSortedProjects().size() == 2, "real Maven graph accepts separate GAV projects");
+        check(!org.apache.maven.project.ProjectSorter.getId(first).equals(
+                org.apache.maven.project.ProjectSorter.getId(second)), "real Maven GAV identities differ");
+        Path firstBuild = first.getBaseDirectory().resolve("target");
+        Path secondBuild = second.getBaseDirectory().resolve("target");
+        projectEvidence(firstBuild, "m:same", true);
+        projectEvidence(secondBuild, "m:same", false);
+        List<String> warnings = new ArrayList<>();
+        check(runReport(first, List.of(first, second), warnings), "GA collision cannot erase first version error");
+        String tsv = Files.readString(firstBuild.resolve("lint-all/REPORT.tsv"));
+        check(tsv.contains("modules=2\twith_errors=1\terrors=1"), "both reactor versions counted exactly");
+        check(tsv.lines().filter(l -> l.startsWith("m:same\tINVALID_RECEIPT\t")).count() == 2,
+                "both ambiguous module rows retained and refused");
+        check(tsv.lines().filter(l -> l.startsWith("m:same\t")).allMatch(l -> l.endsWith("\tINVALID\ttrue")),
+                "both ambiguous identities carry invalid custody");
+        check(warnings.isEmpty(), "valid destinations still publish diagnostic observations");
+        String md = Files.readString(firstBuild.resolve("lint-all/REPORT.md"));
+        check(md.contains("ambiguous groupId:artifactId in legacy v1 receipts"), "ambiguity explained in Markdown");
+        var inputs = List.of(new LintAllReport.ModuleInput("m:same", firstBuild, List.of(), "SUCCESS"),
+                new LintAllReport.ModuleInput("m:same", secondBuild, List.of(), "SUCCESS"),
+                new LintAllReport.ModuleInput("m:dependent", null, List.of("m:same"), "SUCCESS"));
+        var report = LintAllReport.analyse(inputs, base, List.of());
+        check(report.modules.size() == 3 && report.errors == 1 && report.hasProblems(), "reactor rows conserved");
+        check(report.modules.get(2).upstreamWithProblems.equals(List.of("m:same")), "ambiguous upstream problem retained");
+        check(String.join("\n", report.console(null)).contains("ambiguous legacy v1 module identity"),
+                "ambiguity explained on console");
+        report = LintAllReport.analyse(List.of(inputs.get(1), inputs.get(0), inputs.get(2)), base, List.of());
+        check(report.modules.size() == 3 && report.errors == 1 && report.hasProblems(), "reverse order conserves errors");
+        check(report.modules.get(0).input.buildDirectory().equals(secondBuild), "reactor order retained");
+        // Valid per-module counters can sum above the signed 32-bit range.
+        Path hugeA = Files.createDirectories(base.resolve("huge-a/lint-all"));
+        Path hugeB = Files.createDirectories(base.resolve("huge-b/lint-all"));
+        Files.writeString(hugeA.resolve(LintAllReport.SUMMARY_FILE), SUMMARY + "m:huge-a\tmain\t1\t1\t2147483647\t0\tjavax.tools\n");
+        Files.writeString(hugeB.resolve(LintAllReport.SUMMARY_FILE), SUMMARY + "m:huge-b\tmain\t1\t1\t2147483647\t0\tjavax.tools\n");
+        Files.writeString(hugeA.resolve(LintAllReport.DIAGNOSTICS_FILE), HEAD);
+        Files.writeString(hugeB.resolve(LintAllReport.DIAGNOSTICS_FILE), HEAD);
+        report = LintAllReport.analyse(List.of(
+                new LintAllReport.ModuleInput("m:huge-a", hugeA.getParent(), List.of(), "SUCCESS"),
+                new LintAllReport.ModuleInput("m:huge-b", hugeB.getParent(), List.of(), "SUCCESS")), base, List.of());
+        check(report.notRecorded == 4294967294L, "reactor unrecorded diagnostic total does not overflow");
+        check(report.tsv().contains("not_recorded=4294967294"), "exact unsigned-range count in TSV");
+        check(report.markdown().contains("4294967294 diagnostics"), "large unrecorded total explained in Markdown");
+        check(report.hasProblems() && report.modules.stream().allMatch(m -> "PARTIAL_FILTERED".equals(m.status)),
+                "partial evidence remains a problem");
+    }
+
+    /** Original report conservation fixture helper (unchanged contract). */
     private static void check(
             Path root, Path lint, String label, String summary, String findings,
                               String build, String status, boolean problem) throws Exception {
