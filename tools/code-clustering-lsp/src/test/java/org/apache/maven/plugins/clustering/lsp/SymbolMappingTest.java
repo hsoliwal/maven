@@ -22,6 +22,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import org.apache.maven.plugins.clustering.AtomPlanes.Atom;
+import org.apache.maven.plugins.clustering.LexicalAtoms;
 import org.eclipse.lsp4j.DocumentSymbol;
 import org.eclipse.lsp4j.Location;
 import org.eclipse.lsp4j.Position;
@@ -49,6 +50,7 @@ public final class SymbolMappingTest {
         markup();
         style();
         data();
+        lineBounds();
         CHECKS.finish();
     }
 
@@ -193,6 +195,49 @@ public final class SymbolMappingTest {
                 sym("dependencies", SymbolKind.Module, 8, 2, 10, 3, sym("left-pad", SymbolKind.String, 9, 4, 9, 23)),
                 sym("files", SymbolKind.Array, 11, 2, 11, 26, sym("0", SymbolKind.String, 11, 12, 11, 18)));
         CHECKS.check("wtp json: objects with members " + json, json.equals(List.of("TYPE#scripts", "TYPE#dependencies")));
+    }
+
+    /** The original lexical owner supplies an independent exact-range oracle. */
+    private static void lineBounds() {
+        String first = "int one() { return 1; }";
+        String second = "int two() { return 2; }";
+        int large = Integer.MAX_VALUE;
+        for (String ending : List.of("\n", "\r\n")) {
+            String label = ending.length() == 1 ? "LF" : "CRLF";
+            String text = first + ending + second + ending;
+            int next = first.length() + ending.length();
+            Atom one = LexicalAtoms.rangeAtom("f", text, 0, first.length(), "METHOD", "one", "", false);
+            Atom two = LexicalAtoms.rangeAtom("f", text, next, next + second.length(), "METHOD", "two", "", false);
+            exactRange(label + " first line exact", text, sym("one", SymbolKind.Function, 1, 0, 1, first.length()), List.of(one));
+            exactRange(label + " first line oversized end cannot include next line", text,
+                    sym("one", SymbolKind.Function, 1, 0, 1, first.length() + 6), List.of(one));
+            exactRange(label + " second line max-int end cannot overflow", text,
+                    sym("two", SymbolKind.Function, 2, 0, 2, large), List.of(two));
+            exactRange(label + " overlong same-line range is empty", text,
+                    sym("one", SymbolKind.Function, 1, first.length() + 2, 1, first.length() + 10), List.of());
+            exactRange(label + " next line exclusive start", text,
+                    sym("one", SymbolKind.Function, 1, 0, 2, 0), List.of(one));
+            exactRange(label + " trailing empty line remains empty", text,
+                    sym("empty", SymbolKind.Function, 3, 0, 3, large), List.of());
+            String blank = ending + first;
+            exactRange(label + " blank first line does not acquire next line tokens", blank,
+                    sym("empty", SymbolKind.Function, 1, 0, 1, large), List.of());
+            String prefix = "/* \ud83d\ude00 */ ";
+            String unicode = prefix + first + ending + second;
+            Atom utf16 = LexicalAtoms.rangeAtom("f", unicode, prefix.length(), prefix.length() + first.length(),
+                    "METHOD", "one", "", false);
+            exactRange(label + " UTF-16 start and clamped end", unicode,
+                    sym("one", SymbolKind.Function, 1, prefix.length(), 1, large), List.of(utf16));
+        }
+    }
+
+    private static void exactRange(String label, String text, DocumentSymbol symbol, List<Atom> expected) {
+        try {
+            CHECKS.check("LSP range: " + label, SymbolAtoms.atoms(List.of(Either.forRight(symbol)),
+                    "f", text, false, SymbolMapping.CODE).equals(expected));
+        } catch (RuntimeException failure) {
+            CHECKS.check("LSP range: " + label + " (" + failure.getClass().getSimpleName() + ")", false);
+        }
     }
 
     private static List<String> names(String text, SymbolMapping mapping, DocumentSymbol... symbols) {
