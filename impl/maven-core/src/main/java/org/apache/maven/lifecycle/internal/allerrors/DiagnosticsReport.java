@@ -579,6 +579,27 @@ final class DiagnosticsReport {
         return out.toString();
     }
 
+    /** {@return the value of a cell {@link #cell} escaped: the escapes undone, an unknown one kept as it is} */
+    static String uncell(String cell) {
+        StringBuilder out = new StringBuilder(cell.length());
+        for (int i = 0; i < cell.length(); i++) {
+            char c = cell.charAt(i);
+            if (c != '\\' || i + 1 == cell.length()) {
+                out.append(c);
+                continue;
+            }
+            char next = cell.charAt(++i);
+            switch (next) {
+                case '\\' -> out.append('\\');
+                case 't' -> out.append('\t');
+                case 'r' -> out.append('\r');
+                case 'n' -> out.append('\n');
+                default -> out.append(c).append(next);
+            }
+        }
+        return out.toString();
+    }
+
     /** {@return a JSON string literal} */
     static String string(String value) {
         StringBuilder out = new StringBuilder(value.length() + 2).append('"');

@@ -32,6 +32,7 @@ import java.util.stream.Collectors;
  * Replaces the absolute path of the checkout root in message text with {@value #TOKEN}, so that a report row does
  * not depend on where the tree is checked out (file columns are already relative to the root). Both separators
  * match, as does the {@code /} before a drive letter in {@code file:/D:/...}; on Windows case is ignored.
+ * {@link RowNormalizer} uses it with another token for the local repository directories of a comparison.
  */
 final class CheckoutRoot {
     static final String TOKEN = "${rootDirectory}";
@@ -39,6 +40,8 @@ final class CheckoutRoot {
     private final Pattern pattern;
 
     private final boolean ignoreCase;
+
+    private final String token;
 
     /**
      * @param root the absolute checkout root; a file system root (no name element) replaces nothing
@@ -48,7 +51,17 @@ final class CheckoutRoot {
     }
 
     CheckoutRoot(Path root, boolean ignoreCase) {
+        this(root, ignoreCase, TOKEN);
+    }
+
+    /**
+     * @param root the absolute directory to replace; a file system root (no name element) replaces nothing
+     * @param ignoreCase whether case is ignored
+     * @param token the replacement
+     */
+    CheckoutRoot(Path root, boolean ignoreCase, String token) {
         this.ignoreCase = ignoreCase;
+        this.token = token;
         if (root == null || root.getNameCount() == 0) {
             this.pattern = null;
             return;
@@ -66,7 +79,7 @@ final class CheckoutRoot {
      * {@code ,ignoreCase} on Windows, or {@code none} for a file system root}
      */
     String describe() {
-        return pattern == null ? "none" : ignoreCase ? TOKEN + ",ignoreCase" : TOKEN;
+        return pattern == null ? "none" : ignoreCase ? token + ",ignoreCase" : token;
     }
 
     /** {@return the text with every occurrence of the root replaced, or the text itself} */
@@ -74,6 +87,6 @@ final class CheckoutRoot {
         if (pattern == null || text == null || text.isEmpty()) {
             return text;
         }
-        return pattern.matcher(text).replaceAll(Matcher.quoteReplacement(TOKEN));
+        return pattern.matcher(text).replaceAll(Matcher.quoteReplacement(token));
     }
 }

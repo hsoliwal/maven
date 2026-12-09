@@ -43,7 +43,7 @@ import java.util.stream.Collectors;
  * refuses a mixed comparison:
  *
  * <pre>java -cp maven-core.jar org.apache.maven.lifecycle.internal.allerrors.DiagnosticsCompare
- *     [--per-module] [--allow-legacy] A B</pre>
+ *     [--per-module [--normalize [--repo=DIR]...]] [--allow-legacy] A B</pre>
  *
  * <p>A and B each name a report file or the directory of a {@code DIAGNOSTICS.tsv}. It refuses when a report has no
  * {@link ReportIdentity} (written before it existed), when a commit is not known ({@code unknown} or
@@ -64,8 +64,11 @@ import java.util.stream.Collectors;
  * from {@code DIAGNOSTICS.tsv} only. Then the column header {@value #COLUMNS}, one row per module (those of A in
  * report order, then those only in B) and a {@value #TOTAL} row. Deltas are B minus A; a root is an error record not
  * marked cascade. With {@value #PER_MODULE} it reads two {@code DIAGNOSTICS.tsv}, A the base and B the head, and
- * prints after the notes the verdict of each module instead ({@link ModuleVerdicts}). Error messages and refusals go
- * to standard error.
+ * prints after the notes the verdict of each module instead ({@link ModuleVerdicts}). {@value #NORMALIZE} (with
+ * {@value #PER_MODULE} only) keys the rows by a normalised message ({@link RowNormalizer}): each
+ * {@value #REPOSITORY}{@code DIR} local repository directory, the checkout root, and the exception details of a crash
+ * row; it prints a {@code # --normalize:} line after the identity and the rows that differ after the table. Without it
+ * the output is that of round 8. Error messages and refusals go to standard error.
  *
  * <p>Exit status: {@value #SAME} same counts (with {@value #PER_MODULE}: every verdict {@code SAME}),
  * {@value #DIFFERENT} counts differ, {@value #REFUSED} refused, {@value #FAILED} usage, read or format error.
@@ -77,11 +80,14 @@ public final class DiagnosticsCompare {
     static final int FAILED = 3;
     static final String PER_MODULE = "--per-module";
     static final String ALLOW_LEGACY = "--allow-legacy";
+    static final String NORMALIZE = "--normalize";
+    static final String REPOSITORY = "--repo=";
     static final String COLUMNS = "module\troots_a\troots_b\troots_delta\tcascades_a\tcascades_b\tcascades_delta"
             + "\twarnings_a\twarnings_b\twarnings_delta";
     static final String TOTAL = "(total)";
     private static final String USAGE = "usage: DiagnosticsCompare [" + PER_MODULE + "] [" + ALLOW_LEGACY + "]"
-            + " <A/DIAGNOSTICS.tsv|COUNTS.tsv|A> <B/DIAGNOSTICS.tsv|COUNTS.tsv|B>";
+            + " <A/DIAGNOSTICS.tsv|COUNTS.tsv|A> <B/DIAGNOSTICS.tsv|COUNTS.tsv|B>; with " + PER_MODULE + " also ["
+            + NORMALIZE + " [" + REPOSITORY + "DIR]...]";
     private static final int COUNT_COLUMNS = DiagnosticsReport.COUNTS_HEADER.split("\t").length;
 
     /**
@@ -169,10 +175,19 @@ public final class DiagnosticsCompare {
     static int run(String[] args, PrintStream out, PrintStream err) {
         Set<String> options = new LinkedHashSet<>();
         List<String> files = new ArrayList<>();
+        List<String> repositories = new ArrayList<>();
         for (String arg : args) {
-            (arg.startsWith("--") ? options : files).add(arg);
+            if (arg.startsWith(REPOSITORY) && arg.length() > REPOSITORY.length()) {
+                repositories.add(arg.substring(REPOSITORY.length()));
+            } else {
+                (arg.startsWith("--") ? options : files).add(arg);
+            }
         }
-        if (files.size() != 2 || !Set.of(PER_MODULE, ALLOW_LEGACY).containsAll(options)) {
+        boolean normalize = options.contains(NORMALIZE);
+        if (files.size() != 2
+                || !Set.of(PER_MODULE, ALLOW_LEGACY, NORMALIZE).containsAll(options)
+                || (normalize && !options.contains(PER_MODULE))
+                || (!normalize && !repositories.isEmpty())) {
             err.println(USAGE);
             return FAILED;
         }
@@ -183,12 +198,21 @@ public final class DiagnosticsCompare {
             Path a = report(files.get(0));
             Path b = report(files.get(1));
             if (options.contains(PER_MODULE)) {
-                ModuleVerdicts.Side sideA = ModuleVerdicts.Side.read(a);
-                ModuleVerdicts.Side sideB = ModuleVerdicts.Side.read(b);
+                ModuleVerdicts.Side sideA = ModuleVerdicts.Side.read(a, normalize ? repositories : null);
+                ModuleVerdicts.Side sideB = ModuleVerdicts.Side.read(b, normalize ? repositories : null);
                 if (refused(sideA.pairs(), sideB.pairs(), waived, err)) {
                     return REFUSED;
                 }
                 head("per-module", sideA.pairs(), sideB.pairs(), waived, table);
+                if (normalize) {
+                    table.append("# ")
+                            .append(NORMALIZE)
+                            .append(": on, ")
+                            .append(RowNormalizer.REPOSITORY)
+                            .append(" = ")
+                            .append(repositories.isEmpty() ? "none given" : String.join("; ", repositories))
+                            .append('\n');
+                }
                 same = ModuleVerdicts.compare(sideA, sideB, table);
             } else {
                 Report reportA = Report.read(a);

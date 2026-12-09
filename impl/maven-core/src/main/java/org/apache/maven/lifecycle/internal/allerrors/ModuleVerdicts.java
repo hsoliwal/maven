@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -48,6 +49,12 @@ import java.util.stream.Collectors;
  * {@code FAILED}, {@code SKIPPED} or {@code NOT_REACHED}); when it has no {@code status} column (a report written
  * before it had one), from a {@value #REACTOR} beside it (columns {@code module}, {@code reactor_status}, as lanes
  * derive it from the reactor summary); else it is {@code -}. Statuses of one module name are joined with {@code +}.
+ *
+ * <p>With {@code --normalize} ({@link RowNormalizer}) the message of the key is normalised, so {@code new_rows},
+ * {@code gone_rows} and the verdicts that depend on new rows count a row as new only when its normalised key is. The
+ * table is followed by the rows that differ under that key, {@code compiler.crash} rows included (keyed without
+ * exception details): a line {@code -} per row of A that B has not and {@code +} per row of B that A has not, each with
+ * the module, file, line, column and code as written and the normalised message. The counts do not change with it.
  *
  * <p>A count is up when B has more than A, the status is up when A is {@code SUCCESS} and B another known status, and
  * down the reverse. The verdict, first match:
@@ -75,24 +82,46 @@ final class ModuleVerdicts {
     private static final List<String> VERDICTS = List.of(BETTER, WORSE, SAME, MIXED, UNMASKED);
     private static final String REACTOR_HEADER = "module\treactor_status";
 
+    /** Key order of the --normalize listing: file, line and column as numbers ({@code -} first), code, message. */
+    private static final Comparator<List<String>> LISTING = Comparator.<List<String>, String>comparing(k -> k.get(0))
+            .thenComparingLong(k -> position(k.get(1)))
+            .thenComparingLong(k -> position(k.get(2)))
+            .thenComparing(k -> k.get(3))
+            .thenComparing(k -> k.get(4));
+
     /**
      * One report.
      *
      * @param pairs the {@code key=value} pairs of line 1: selectors, identity and info
      * @param counts per module with a row: its javac error roots, cascades and {@code compiler.crash} rows
      * @param rows per module: the number of javac error roots and cascades per file, line, column, code and message
+     * @param crashRows per module: the number of {@code compiler.crash} rows per file, line, column, code and message;
+     *     read only when normalising, else empty
      * @param status per module: its status
      * @param statusFrom the file the statuses come from, {@code -} for none
+     * @param normalized whether the messages of the keys are normalised ({@link RowNormalizer})
      */
     record Side(
             Map<String, String> pairs,
             Map<String, long[]> counts,
             Map<String, Map<List<String>, Long>> rows,
+            Map<String, Map<List<String>, Long>> crashRows,
             Map<String, String> status,
-            String statusFrom) {
+            String statusFrom,
+            boolean normalized) {
         static Side read(Path file) throws IOException {
+            return read(file, null);
+        }
+
+        /**
+         * @param repositories with {@code --normalize}, the local repository directories to replace (possibly none);
+         *     {@code null} to key the rows by their messages as written
+         */
+        static Side read(Path file, List<String> repositories) throws IOException {
             Map<String, long[]> counts = new HashMap<>();
             Map<String, Map<List<String>, Long>> rows = new HashMap<>();
+            Map<String, Map<List<String>, Long>> crashRows = new HashMap<>();
+            RowNormalizer normalizer = null;
             String first;
             try (BufferedReader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
                 first = in.readLine();
@@ -104,15 +133,20 @@ final class ModuleVerdicts {
                     throw new IOException(file + ": line 2 is not the DIAGNOSTICS.tsv header" + " ("
                             + DiagnosticsCompare.PER_MODULE + " reads rows, not counts)");
                 }
+                if (repositories != null) {
+                    normalizer = new RowNormalizer(
+                            repositories, DiagnosticsCompare.checkoutPath(DiagnosticsCompare.pairs(first)));
+                }
                 int number = 2;
                 for (String line = in.readLine(); line != null; line = in.readLine()) {
                     number++;
-                    add(line.split("\t", -1), columns, counts, rows, file + ":" + number);
+                    add(line.split("\t", -1), columns, counts, rows, crashRows, normalizer, file + ":" + number);
                 }
             }
             Map<String, String> status = new LinkedHashMap<>();
             String statusFrom = statuses(file, first, status);
-            return new Side(DiagnosticsCompare.pairs(first), counts, rows, status, statusFrom);
+            return new Side(
+                    DiagnosticsCompare.pairs(first), counts, rows, crashRows, status, statusFrom, normalizer != null);
         }
 
         private static void add(
@@ -120,6 +154,8 @@ final class ModuleVerdicts {
                 int columns,
                 Map<String, long[]> counts,
                 Map<String, Map<List<String>, Long>> rows,
+                Map<String, Map<List<String>, Long>> crashRows,
+                RowNormalizer normalizer,
                 String where)
                 throws IOException {
             if (cells.length != columns) {
@@ -132,12 +168,17 @@ final class ModuleVerdicts {
             if (!"javac".equals(cells[3]) || !DiagnosticRecord.ERROR.equals(cells[7])) {
                 return;
             }
-            if (CompilerCrash.CODE.equals(cells[8])) {
+            boolean crash = CompilerCrash.CODE.equals(cells[8]);
+            String message = normalizer == null ? cells[9] : normalizer.message(cells[9], crash);
+            List<String> key = List.of(cells[4], cells[5], cells[6], cells[8], message);
+            if (crash) {
                 count[2]++;
+                if (normalizer != null) {
+                    crashRows.computeIfAbsent(cells[0], k -> new HashMap<>()).merge(key, 1L, Long::sum);
+                }
             } else {
                 count[Boolean.parseBoolean(cells[10]) ? 1 : 0]++;
-                rows.computeIfAbsent(cells[0], k -> new HashMap<>())
-                        .merge(List.of(cells[4], cells[5], cells[6], cells[8], cells[9]), 1L, Long::sum);
+                rows.computeIfAbsent(cells[0], k -> new HashMap<>()).merge(key, 1L, Long::sum);
             }
         }
 
@@ -234,7 +275,59 @@ final class ModuleVerdicts {
             out.append('\t').append(total[i]);
         }
         out.append("\t-\t-\t-\t").append(total[6]).append('\t').append(total[7]).append('\n');
+        if (a.normalized() && b.normalized()) {
+            differences(a, b, modules, out);
+        }
         return verdicts.get(SAME) == modules.size();
+    }
+
+    /** Appends the rows that differ under the normalised key, crash rows included: {@code -} of A, {@code +} of B. */
+    private static void differences(Side a, Side b, Set<String> modules, StringBuilder out) {
+        StringBuilder lines = new StringBuilder();
+        long count = 0;
+        for (String module : modules) {
+            count += missing("-", module, a.rows(), b.rows(), lines);
+            count += missing("+", module, b.rows(), a.rows(), lines);
+            count += missing("-", module, a.crashRows(), b.crashRows(), lines);
+            count += missing("+", module, b.crashRows(), a.crashRows(), lines);
+        }
+        out.append("# normalized: ")
+                .append(count)
+                .append(" rows differ with messages keyed by ")
+                .append(RowNormalizer.REPOSITORY)
+                .append(" for the --repo directories, ")
+                .append(CheckoutRoot.TOKEN)
+                .append(" for each checkout root and ")
+                .append(CompilerCrash.CODE)
+                .append(" exception parts without detail (- of A not in B, + of B not in A)\n")
+                .append(lines);
+    }
+
+    /** {@return a line or column cell as a number, -1 for {@code -}} */
+    private static long position(String cell) {
+        return cell.matches("\\d{1,18}") ? Long.parseLong(cell) : -1;
+    }
+
+    /** Appends a line per row of the module in {@code fromAll} that {@code otherAll} has not; {@return their number} */
+    private static long missing(
+            String sign,
+            String module,
+            Map<String, Map<List<String>, Long>> fromAll,
+            Map<String, Map<List<String>, Long>> otherAll,
+            StringBuilder out) {
+        Map<List<String>, Long> from = fromAll.getOrDefault(module, Map.of());
+        Map<List<String>, Long> other = otherAll.getOrDefault(module, Map.of());
+        long rows = 0;
+        List<List<String>> keys = from.keySet().stream().sorted(LISTING).toList();
+        for (List<String> key : keys) {
+            for (long i = other.getOrDefault(key, 0L); i < from.get(key); i++) {
+                rows++;
+                out.append(sign).append('\t').append(module);
+                key.subList(0, 4).forEach(cell -> out.append('\t').append(cell));
+                out.append('\t').append(DiagnosticsReport.cell(key.get(4))).append('\n');
+            }
+        }
+        return rows;
     }
 
     /** {@return the verdict of a module} from its counts (roots, cascades, crash rows), statuses and new rows */

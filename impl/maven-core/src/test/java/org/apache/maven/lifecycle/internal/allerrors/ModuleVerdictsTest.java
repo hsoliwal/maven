@@ -28,6 +28,7 @@ import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Round 8: the verdict per module of a base and a head report ({@code DiagnosticsCompare --per-module}). */
@@ -328,12 +330,124 @@ class ModuleVerdictsTest {
                 waived.out());
     }
 
+    private static DiagnosticRecord row(String module, int line, String code, String message) {
+        return new DiagnosticRecord(
+                module,
+                module,
+                "compile",
+                "javac",
+                "F.java",
+                line,
+                1,
+                DiagnosticRecord.ERROR,
+                code,
+                message,
+                false,
+                null,
+                null);
+    }
+
+    /** Round 9 (D): one tree, two lanes; rows that differ only in their local repository or crash details. */
+    private Path lane(String name, String repository, String detail, DiagnosticRecord... more) throws IOException {
+        String jar = "\\io\\x\\api\\1\\api-1.jar(/p/C.class)";
+        List<DiagnosticRecord> rows = new ArrayList<>(List.of(
+                row(
+                        "crashy",
+                        0,
+                        CompilerCrash.CODE,
+                        "javac crashed | caused by: java.lang.NullPointerException" + detail),
+                row("rooted", 2, "compiler.err.cant.access", "cannot access D:\\w\\" + name + "\\m\\C.class"),
+                row("tornado", 3, "compiler.err.preview.feature.disabled.classfile", "class " + repository + jar)));
+        rows.addAll(List.of(more));
+        ReportIdentity identity = new ReportIdentity(
+                COMMIT,
+                "5eed",
+                true,
+                false,
+                "simple",
+                "FLOW",
+                "off",
+                "sorted",
+                CheckoutRoot.TOKEN,
+                null,
+                "D:/w/" + name);
+        return report(
+                name,
+                identity,
+                statuses("crashy", "FAILED", "rooted", "FAILED", "rop", "FAILED", "tornado", "FAILED"),
+                rows.toArray(DiagnosticRecord[]::new));
+    }
+
+    @Test
+    void normalizeKeysRowsWithoutLocalRepositoryCheckoutRootOrCrashDetail() throws IOException {
+        Path a = lane(
+                "a",
+                "D:\\lab\\R3F\\m2repo",
+                "",
+                javac("rop", 10, false),
+                javac("rop", 2, false),
+                javac("rop", 1, false));
+        Path b = lane("b", "d:/lab/r3a/m2repo", ": Cannot load from object array because \"this.hashes\" is null");
+
+        Result plain = run(DiagnosticsCompare.PER_MODULE, a.toString(), b.toString());
+        assertEquals(DiagnosticsCompare.DIFFERENT, plain.status(), plain.err());
+        assertTrue(plain.out().contains("\nrooted\t1\t0\t0\t1\t0\t0\tFAILED\tFAILED\tSAME\t1\t1\n"), plain.out());
+        assertTrue(plain.out().contains("\ntornado\t1\t0\t0\t1\t0\t0\tFAILED\tFAILED\tSAME\t1\t1\n"), plain.out());
+        assertFalse(plain.out().contains("normaliz"), "without --normalize the output is that of round 8");
+
+        Result normalized = run(
+                DiagnosticsCompare.PER_MODULE,
+                DiagnosticsCompare.NORMALIZE,
+                DiagnosticsCompare.REPOSITORY + "D:/lab/R3F/m2repo",
+                DiagnosticsCompare.REPOSITORY + "D:\\lab\\R3A\\m2repo",
+                a.toString(),
+                b.toString());
+        assertEquals(DiagnosticsCompare.DIFFERENT, normalized.status(), "rop: " + normalized.err());
+        List<String> lines = normalized.out().lines().toList();
+        assertEquals(plain.out().lines().findFirst(), lines.stream().findFirst(), "the identity line");
+        assertTrue(
+                lines.contains("# --normalize: on, ${repo} = D:/lab/R3F/m2repo; D:\\lab\\R3A\\m2repo"),
+                normalized.out());
+        int table = lines.indexOf(ModuleVerdicts.COLUMNS);
+        assertEquals(
+                List.of(
+                        ModuleVerdicts.COLUMNS,
+                        "crashy\t0\t0\t1\t0\t0\t1\tFAILED\tFAILED\tSAME\t0\t0",
+                        "rooted\t1\t0\t0\t1\t0\t0\tFAILED\tFAILED\tSAME\t0\t0",
+                        "rop\t3\t0\t0\t0\t0\t0\tFAILED\tFAILED\tBETTER\t0\t3",
+                        "tornado\t1\t0\t0\t1\t0\t0\tFAILED\tFAILED\tSAME\t0\t0",
+                        "(total)\t5\t0\t1\t2\t0\t1\t-\t-\t-\t0\t3",
+                        "# normalized: 3 rows differ with messages keyed by ${repo} for the --repo directories,"
+                                + " ${rootDirectory} for each checkout root and compiler.crash exception parts without"
+                                + " detail (- of A not in B, + of B not in A)",
+                        "-\trop\tF.java\t1\t1\tcompiler.err.cant.resolve\tm1",
+                        "-\trop\tF.java\t2\t1\tcompiler.err.cant.resolve\tm2",
+                        "-\trop\tF.java\t10\t1\tcompiler.err.cant.resolve\tm10"),
+                lines.subList(table, lines.size()));
+
+        Result none = run(DiagnosticsCompare.PER_MODULE, DiagnosticsCompare.NORMALIZE, a.toString(), b.toString());
+        assertTrue(none.out().contains("# --normalize: on, ${repo} = none given\n"), none.out());
+        assertTrue(none.out().contains("\n+\ttornado\tF.java\t3\t1\t"), "a repository not given stays: " + none.out());
+    }
+
     @Test
     void failsOnUsageAndOnCounts() throws IOException {
         Path a = report("a", R8, statuses("core", "FAILED"), javac("core", 1, false));
         Result option = run("--per-modul", a.toString(), a.toString());
         assertEquals(DiagnosticsCompare.FAILED, option.status());
         assertTrue(option.err().startsWith("usage: DiagnosticsCompare [--per-module] [--allow-legacy] "));
+        for (List<String> usage : List.of(
+                List.of(DiagnosticsCompare.NORMALIZE),
+                List.of(DiagnosticsCompare.PER_MODULE, DiagnosticsCompare.REPOSITORY + "D:/r"),
+                List.of(DiagnosticsCompare.PER_MODULE, DiagnosticsCompare.NORMALIZE, DiagnosticsCompare.REPOSITORY))) {
+            List<String> args = new ArrayList<>(usage);
+            args.addAll(List.of(a.toString(), a.toString()));
+            Result result = run(args.toArray(String[]::new));
+            assertEquals(DiagnosticsCompare.FAILED, result.status(), usage.toString());
+            assertTrue(
+                    result.err().endsWith("also [--normalize [--repo=DIR]...]" + System.lineSeparator()),
+                    usage + ": " + result.err());
+        }
         Result counts = run(
                 DiagnosticsCompare.PER_MODULE,
                 a.resolve(DiagnosticsReport.COUNTS).toString(),

@@ -218,6 +218,26 @@ javac stopped early in A), else `WORSE`. Header lines give the identity, the `--
 the status source per side and the number of modules per verdict. Exit status as above: 0 when every verdict is
 `SAME`.
 
+`DiagnosticsCompare --per-module --normalize [--repo=DIR]... A B` (round 9, opt-in) compares runs of one tree whose
+rows differ only in text that depends on the machine or the JVM. The reports are not changed; only the comparison key
+of a row message is normalised:
+
+- each `--repo=DIR` (the local repository of a run, as passed with `-Dmaven.repo.local`; repeat it for each run)
+  becomes `${repo}`, with either separator, case ignored for a path with a drive letter. A message that names a
+  dependency jar, such as `compiler.err.preview.feature.disabled.classfile`, names it under the repository of its run;
+- the checkout root of each report (`info.checkoutPath`) becomes `${rootDirectory}`;
+- in a `compiler.crash` row each exception part (`caused by: a.b.SomeException: detail`) keeps only its class. HotSpot
+  drops the helpful `NullPointerException` text at a throw site it has optimised (`OmitStackTraceInFastThrow`), so
+  the same crash can read `caused by: java.lang.NullPointerException` in one run and add `: Cannot load from object
+  array because "this.hashes" is null` in the next.
+
+`new_rows`, `gone_rows` and the verdicts that depend on new rows then use the normalised key; counts do not change.
+After the identity a line `# --normalize: on, ${repo} = <dirs>` records the directories, and after the table a line
+`# normalized: N rows differ ...` is followed by one line per differing row, crash rows included: `-` for a row of A
+not in B, `+` for a row of B not in A, then module, file, line, column, code and the normalised message. `--normalize`
+needs `--per-module`, and `--repo` needs `--normalize` (exit 3 otherwise). Without `--normalize` the output is that of
+round 8.
+
 A PMD `ProcessingError` row (a PMD type-resolution failure inside a file) names the first failing location PMD met,
 which can change from run to run; counts are not affected.
 
