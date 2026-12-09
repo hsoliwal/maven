@@ -26,6 +26,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -34,6 +36,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import org.apache.maven.plugins.clustering.AtomFrontEnd;
+import org.apache.maven.plugins.clustering.AtomPlanes.Atom;
 import org.eclipse.lsp4j.DidChangeTextDocumentParams;
 import org.eclipse.lsp4j.DidCloseTextDocumentParams;
 import org.eclipse.lsp4j.DidOpenTextDocumentParams;
@@ -68,6 +72,9 @@ public final class LspRequestCancellationTest {
         scenario(root, checks, "interrupt", InterruptedException.class);
         scenario(root, checks, "timeout", TimeoutException.class);
         scenario(root, checks, "success", null);
+        frontEndScenario(root.resolve("frontend-interrupt"), checks, true);
+        frontEndScenario(root.resolve("frontend-timeout"), checks, false);
+        interruptedBeforeStart(root, checks);
         checks.finish();
     }
 
@@ -137,6 +144,98 @@ public final class LspRequestCancellationTest {
                 }
             }
         }
+    }
+
+    /** Exercise the original receiving frontend, not just the individual request future. */
+    private static void frontEndScenario(Path root, Checks checks, boolean interrupt) throws Exception {
+        Files.createDirectories(root);
+        Path file = root.resolve("fixture.c");
+        Files.writeString(file, "int value() { return 1; }\n");
+        List<Atom> lexical = new AtomFrontEnd.LexicalFrontEnd().atoms(root, List.of(file));
+        if (lexical.isEmpty()) throw new AssertionError("fallback fixture must contain an atom");
+        try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+                Socket client = new Socket(InetAddress.getLoopbackAddress(), listener.getLocalPort());
+                Socket peer = listener.accept()) {
+            ExecutorService workers = Executors.newCachedThreadPool(r -> {
+                Thread thread = new Thread(r, "frontend-cancellation-server");
+                thread.setDaemon(true);
+                return thread;
+            });
+            PendingServer fake = new PendingServer();
+            Launcher<LanguageClient> launcher = new LSPLauncher.Builder<LanguageClient>().setLocalService(fake)
+                    .setRemoteInterface(LanguageClient.class).setInput(peer.getInputStream())
+                    .setOutput(peer.getOutputStream()).setExecutorService(workers).create();
+            var listening = launcher.startListening();
+            var outcomes = new CopyOnWriteArrayList<LspFrontEnd.Outcome>();
+            Duration timeout = Duration.ofSeconds(interrupt ? 20 : 2);
+            LspFrontEnd frontend = new LspFrontEnd(LspConfiguration.explicit(Map.of("c", List.of("fake")), timeout),
+                    (command, dir, limit) -> LspSession.connect(client.getInputStream(), client.getOutputStream(), dir, limit),
+                    outcomes::add);
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            AtomicReference<List<Atom>> result = new AtomicReference<>();
+            AtomicBoolean interrupted = new AtomicBoolean();
+            Thread caller = new Thread(() -> {
+                try {
+                    result.set(frontend.atoms(root, List.of(file)));
+                } catch (Throwable rejected) {
+                    failure.set(rejected);
+                } finally {
+                    interrupted.set(Thread.currentThread().isInterrupted());
+                }
+            }, "frontend-cancellation-caller");
+            caller.setDaemon(true);
+            String label = interrupt ? "frontend interrupt" : "frontend timeout";
+            try {
+                caller.start();
+                if (!fake.request.await(WAIT, TimeUnit.SECONDS)) throw new IOException("missing frontend symbol request");
+                if (interrupt) caller.interrupt();
+                caller.join(TimeUnit.SECONDS.toMillis(WAIT));
+                if (caller.isAlive()) throw new IOException("frontend call did not return");
+                if (interrupt) {
+                    Throwable error = failure.get();
+                    checks.check(label + " original cancellation propagated", error instanceof IOException
+                            && error.getCause() instanceof InterruptedException && result.get() == null);
+                    checks.check(label + " no ordinary fallback outcome", outcomes.isEmpty());
+                } else {
+                    checks.check(label + " ordinary fallback atoms conserved", failure.get() == null && lexical.equals(result.get()));
+                    checks.check(label + " ordinary fallback outcome", outcomes.size() == 1 && !outcomes.get(0).ok());
+                }
+                checks.check(label + " remote request cancelled", fake.cancelled.await(2, TimeUnit.SECONDS) && fake.answer.isCancelled());
+                checks.check(label + " document closed", fake.closed.await(WAIT, TimeUnit.SECONDS));
+                checks.check(label + " caller interrupt state conserved", interrupted.get() == interrupt);
+            } finally {
+                fake.answer.complete(List.of());
+                if (caller.isAlive()) caller.interrupt();
+                disconnect(client, peer);
+                listening.cancel(true);
+                workers.shutdownNow();
+                caller.join(TimeUnit.SECONDS.toMillis(WAIT));
+                if (!workers.awaitTermination(WAIT, TimeUnit.SECONDS)) throw new IOException("frontend fixture workers did not terminate");
+            }
+        }
+    }
+
+    private static void interruptedBeforeStart(Path root, Checks checks) throws Exception {
+        Path file = root.resolve("pre-interrupted.c");
+        Files.writeString(file, "int value() { return 1; }\n");
+        AtomicBoolean started = new AtomicBoolean();
+        var outcomes = new CopyOnWriteArrayList<LspFrontEnd.Outcome>();
+        LspFrontEnd frontend = new LspFrontEnd(LspConfiguration.explicit(Map.of("c", List.of("fake")), Duration.ofSeconds(2)),
+                (command, dir, limit) -> {
+                    started.set(true);
+                    throw new IOException("unwanted server start");
+                }, outcomes::add);
+        Throwable error = null;
+        Thread.currentThread().interrupt();
+        try {
+            frontend.atoms(root, List.of(file));
+        } catch (IOException rejected) {
+            error = rejected;
+        } finally {
+            checks.check("frontend pre-interrupt flag conserved", Thread.interrupted());
+        }
+        checks.check("frontend pre-interrupt propagated", error instanceof IOException && error.getCause() instanceof InterruptedException);
+        checks.check("frontend pre-interrupt no server or fallback", !started.get() && outcomes.isEmpty());
     }
 
     private static void disconnect(Socket client, Socket peer) throws IOException {
