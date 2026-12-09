@@ -150,3 +150,14 @@ The workflow explicitly provisions Temurin Java 21 and runs Maven with `-Dtest=M
 ## Google Drive deposit status
 
 The Google Drive connector was discovered but is **DISABLED_BY_ADMIN / NOT_AVAILABLE** in this workspace. No Drive upload or permission change was possible. This report is published to GitHub only; it must not be represented as deposited in Google Drive.
+
+
+## Follow-up verification — 2026-12-09
+
+The report file was fetched again from the default branch and its content/blob identity verified. The four referenced PRs remain closed/merged; their merge commits are unchanged. The reviewed PR heads remain the exact SHAs recorded above; merge state is not a qualification signal.
+
+Publishing this report created a documentation-only Maven commit `ae16216f2edd47b0df73b8fd3c0289c4e534e9ff`. Its Java CI workflow is [run 48089034014](https://github.com/hsoliwal/maven/actions/runs/48089034014), head SHA `ae16216f2edd47b0df73b8fd3c0289c4e534e9ff`. On the latest check (2026-12-09), workflow status is **pending** and job `initial-build` (ID `147557309172`) is **queued**. It has no conclusion yet: not passed, not failed, not skipped, not cancelled, and no build assertions have executed. This is documentation-commit CI, not a source repair or native qualification run.
+
+Google Drive plugin discovery was repeated. The canonical Google Drive integration reports `DISABLED_BY_ADMIN`, `NOT_AVAILABLE`, and `installed=false`. No Drive upload can be performed from this workspace; no Drive deposit is claimed. No alternative cloud provider was substituted.
+
+No source changes, PR changes, workflow dispatches/reruns, M3DB eligibility changes, or native-cache eligibility changes were made in this follow-up.
