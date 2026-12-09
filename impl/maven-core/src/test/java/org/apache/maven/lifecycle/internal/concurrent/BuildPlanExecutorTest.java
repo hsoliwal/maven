@@ -21,6 +21,7 @@ package org.apache.maven.lifecycle.internal.concurrent;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -45,6 +46,8 @@ import org.apache.maven.lifecycle.internal.ReactorContext;
 import org.apache.maven.lifecycle.internal.TaskSegment;
 import org.apache.maven.lifecycle.internal.stub.ExecutionEventCatapultStub;
 import org.apache.maven.model.Plugin;
+import org.apache.maven.model.PluginExecution;
+import org.apache.maven.plugin.MavenPluginManager;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.descriptor.MojoDescriptor;
 import org.apache.maven.plugin.descriptor.PluginDescriptor;
@@ -61,6 +64,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.same;
@@ -398,6 +402,73 @@ class BuildPlanExecutorTest {
         assertEquals(List.of(), session.getResult().getExceptions());
     }
 
+    /**
+     * A forking mojo bound to an early phase ({@code pmd:check} at {@code validate}) waits for its upstream projects
+     * to be packaged, as a mojo that resolves dependencies does: its fork ({@code pmd:pmd}) resolves them, but is
+     * calculated only when the mojo runs. It used to run before them and fail to resolve the upstream jars.
+     */
+    @Test
+    void forkingMojoBoundToAPhaseWaitsForItsUpstreamProjects() throws Exception {
+        assertTrue(boundMojoWaitsForUpstreamPackage(true), "a forking mojo waits for its upstream projects");
+        assertFalse(boundMojoWaitsForUpstreamPackage(false), "a mojo that neither forks nor resolves does not");
+    }
+
+    private boolean boundMojoWaitsForUpstreamPackage(boolean forking) throws Exception {
+        MavenProject upstream = newProject();
+        MavenProject project = newProject();
+        project.setArtifactId("b");
+        Plugin plugin = new Plugin();
+        plugin.setGroupId("test");
+        plugin.setArtifactId("example-plugin");
+        plugin.setVersion("1");
+        PluginExecution execution = new PluginExecution();
+        execution.setId("check");
+        execution.setPhase("validate");
+        execution.addGoal("check");
+        plugin.addExecution(execution);
+        project.getBuild().addPlugin(plugin);
+        MavenSession session = newSession(project);
+        Map<MavenProject, List<MavenProject>> graph = new LinkedHashMap<>();
+        graph.put(upstream, List.of());
+        graph.put(project, List.of(upstream));
+        session.setProjectDependencyGraph(new UpstreamDependencyGraph(graph));
+        session.setProjects(List.of(upstream, project));
+
+        PluginDescriptor pluginDescriptor = new PluginDescriptor();
+        pluginDescriptor.setPlugin(plugin);
+        MojoDescriptor descriptor = new MojoDescriptor();
+        descriptor.setGoal("check");
+        descriptor.setExecuteGoal(forking ? "pmd" : null);
+        descriptor.setPluginDescriptor(pluginDescriptor);
+        descriptor.setMojoConfiguration(new XmlPlexusConfiguration("configuration"));
+        MavenPluginManager pluginManager = mock(MavenPluginManager.class);
+        when(pluginManager.getMojoDescriptor(any(), any(), any(), any())).thenReturn(descriptor);
+
+        try (BuildPlanExecutor.BuildContext context = newBoundMojoExecutor(pluginManager)
+        .new BuildContext(session, newReactorContext(session), List.of(newTaskSegment()))) {
+            context.execute();
+            assertEquals(List.of(), session.getResult().getExceptions());
+            return context.plan
+                    .requiredStep(project, "validate")
+                    .isSuccessorOf(context.plan.requiredStep(upstream, Lifecycle.AFTER + "package"));
+        }
+    }
+
+    private BuildPlanExecutor newBoundMojoExecutor(MavenPluginManager pluginManager) {
+        return new BuildPlanExecutor(
+                mock(MojoExecutor.class),
+                new ExecutionEventCatapultStub(),
+                List.of(),
+                new NoopTransformerManager(),
+                new BuildPlanLogger(),
+                Map.of("default", (buildProject, mojoExecution, usePluginConfig) -> {}),
+                pluginManager,
+                null,
+                new DefaultLifecycleRegistry(Collections.emptyList()),
+                Collections.emptyList(),
+                mock(LifecycleExecutionPlanCalculator.class));
+    }
+
     private BuildPlanExecutor newDirectGoalExecutor(MojoExecutor mojoExecutor, MojoDescriptorCreator descriptors) {
         return newDirectGoalExecutor(mojoExecutor, descriptors, null);
     }
@@ -697,6 +768,38 @@ class BuildPlanExecutorTest {
         @Override
         public List<MavenProject> getUpstreamProjects(MavenProject project, boolean transitive) {
             return List.of();
+        }
+    }
+
+    /** Projects in the map's order; each maps to its direct upstream projects. */
+    private static final class UpstreamDependencyGraph implements ProjectDependencyGraph {
+
+        private final Map<MavenProject, List<MavenProject>> upstream;
+
+        private UpstreamDependencyGraph(Map<MavenProject, List<MavenProject>> upstream) {
+            this.upstream = upstream;
+        }
+
+        @Override
+        public List<MavenProject> getAllProjects() {
+            return List.copyOf(upstream.keySet());
+        }
+
+        @Override
+        public List<MavenProject> getSortedProjects() {
+            return List.copyOf(upstream.keySet());
+        }
+
+        @Override
+        public List<MavenProject> getDownstreamProjects(MavenProject project, boolean transitive) {
+            return upstream.keySet().stream()
+                    .filter(p -> upstream.get(p).contains(project))
+                    .toList();
+        }
+
+        @Override
+        public List<MavenProject> getUpstreamProjects(MavenProject project, boolean transitive) {
+            return upstream.getOrDefault(project, List.of());
         }
     }
 
