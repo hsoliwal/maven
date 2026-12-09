@@ -242,7 +242,11 @@ selector set is the first line of `DIAGNOSTICS.tsv`, and out-of-scope counts are
 
 ## Builders and compilers
 
-`singlethreaded`, `multithreaded` (`-T`) and `concurrent` (`-b concurrent`) are covered. With `-b concurrent` a
+`singlethreaded`, `multithreaded` (`-T`) and `concurrent` (`-b concurrent`) are covered. A mojo that forks
+(`@Execute(goal)`, e.g. maven-pmd-plugin `check`/`cpd-check`; `@Execute(phase)`, e.g. maven-source-plugin `jar`) used to
+end a `-b concurrent` build with BUILD SUCCESS after the forked goal alone, or after nothing, in Maven 4 as of 177cc4a9;
+the concurrent builder now calculates the forked executions when the mojo runs and the mojo executor runs them, as the
+default builder does (`experiments/r8-concurrent-fork` in lane MV2). With `-b concurrent` a
 failed step would skip the dependants' steps, so compiler failures are realised like gate failures (before
 `install`/`deploy` or when the project tears down); tests of a module that did not compile then find no classes.
 Compiler output is captured from Maven-3-API compiler mojos (maven-compiler-plugin 3.x) and from the Maven-4-API

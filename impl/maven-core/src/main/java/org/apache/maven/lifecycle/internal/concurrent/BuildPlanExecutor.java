@@ -20,7 +20,6 @@ package org.apache.maven.lifecycle.internal.concurrent;
 
 import javax.inject.Inject;
 import javax.inject.Named;
-import javax.xml.stream.XMLStreamException;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -34,7 +33,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -65,13 +63,13 @@ import org.apache.maven.internal.MultilineMessageHelper;
 import org.apache.maven.internal.impl.DefaultLifecycleRegistry;
 import org.apache.maven.internal.transformation.TransformerManager;
 import org.apache.maven.lifecycle.LifecycleExecutionException;
-import org.apache.maven.lifecycle.LifecycleNotFoundException;
 import org.apache.maven.lifecycle.LifecyclePhaseNotFoundException;
 import org.apache.maven.lifecycle.MojoExecutionConfigurator;
 import org.apache.maven.lifecycle.internal.BuildThreadFactory;
 import org.apache.maven.lifecycle.internal.CompoundProjectExecutionListener;
 import org.apache.maven.lifecycle.internal.ExecutionEventCatapult;
 import org.apache.maven.lifecycle.internal.GoalTask;
+import org.apache.maven.lifecycle.internal.LifecycleExecutionPlanCalculator;
 import org.apache.maven.lifecycle.internal.LifecycleTask;
 import org.apache.maven.lifecycle.internal.MojoDescriptorCreator;
 import org.apache.maven.lifecycle.internal.MojoExecutor;
@@ -89,11 +87,8 @@ import org.apache.maven.model.PluginExecution;
 import org.apache.maven.model.Profile;
 import org.apache.maven.plugin.MavenPluginManager;
 import org.apache.maven.plugin.MojoExecution;
-import org.apache.maven.plugin.MojoNotFoundException;
-import org.apache.maven.plugin.PluginDescriptorParsingException;
 import org.apache.maven.plugin.descriptor.MojoDescriptor;
 import org.apache.maven.plugin.descriptor.Parameter;
-import org.apache.maven.plugin.descriptor.PluginDescriptor;
 import org.apache.maven.project.MavenProject;
 import org.codehaus.plexus.classworlds.realm.ClassRealm;
 import org.eclipse.aether.repository.RemoteRepository;
@@ -124,7 +119,8 @@ import static org.apache.maven.lifecycle.internal.concurrent.BuildStep.TEARDOWN;
  * <ul>
  *   <li>Concurrent execution of compatible build steps across projects</li>
  *   <li>Thread-safety validation for plugins</li>
- *   <li>Support for forked executions and lifecycle phases</li>
+ *   <li>Support for forked executions ({@code @Execute}): computed when the forking mojo runs and run by the
+ *       {@link MojoExecutor} on a copy of the project, as in the default builder</li>
  *   <li>Dynamic build plan adjustment during execution</li>
  * </ul>
  *
@@ -133,7 +129,7 @@ import static org.apache.maven.lifecycle.internal.concurrent.BuildStep.TEARDOWN;
  * <ol>
  *   <li>Initial plan creation based on project dependencies and task segments</li>
  *   <li>Concurrent execution of build steps while maintaining dependency order</li>
- *   <li>Dynamic replanning when necessary (e.g., for forked executions)</li>
+ *   <li>Dynamic replanning when necessary (e.g., for aggregator goals)</li>
  *   <li>Project setup, execution, and teardown phases management</li>
  * </ol>
  *
@@ -176,6 +172,8 @@ public class BuildPlanExecutor {
 
     private final List<LifecycleProcessor> lifecycleProcessors;
 
+    private final LifecycleExecutionPlanCalculator lifecycleExecutionPlanCalculator;
+
     private volatile List<Lifecycle> processedLifecyclesCache;
 
     @Inject
@@ -190,7 +188,8 @@ public class BuildPlanExecutor {
             MavenPluginManager mavenPluginManager,
             MojoDescriptorCreator mojoDescriptorCreator,
             LifecycleRegistry lifecycles,
-            List<LifecycleProcessor> lifecycleProcessors) {
+            List<LifecycleProcessor> lifecycleProcessors,
+            LifecycleExecutionPlanCalculator lifecycleExecutionPlanCalculator) {
         this.mojoExecutor = mojoExecutor;
         this.eventCatapult = eventCatapult;
         this.projectExecutionListener = new CompoundProjectExecutionListener(listeners);
@@ -201,6 +200,7 @@ public class BuildPlanExecutor {
         this.mojoDescriptorCreator = mojoDescriptorCreator;
         this.lifecycles = lifecycles;
         this.lifecycleProcessors = lifecycleProcessors != null ? lifecycleProcessors : Collections.emptyList();
+        this.lifecycleExecutionPlanCalculator = lifecycleExecutionPlanCalculator;
     }
 
     private Lifecycle applyProcessors(Lifecycle lifecycle) {
@@ -326,6 +326,7 @@ public class BuildPlanExecutor {
                 finalizeMojoConfiguration(mojoExecution);
                 AllErrorsMojoConfigurer.configure(session, project, mojoExecution);
             });
+            calculateForkedExecutions(project, executions);
             mojoExecutor.execute(session, executions);
         }
 
@@ -776,6 +777,7 @@ public class BuildPlanExecutor {
                                 // all-errors mode only: compiler keeps going, lint-all widens linters (no-op else)
                                 AllErrorsMojoConfigurer.configure(session, step.project, mojoExecution);
                             });
+                            calculateForkedExecutions(step.project, executions);
                             mojoExecutor.execute(session, executions);
                         } finally {
                             clock.stop();
@@ -840,14 +842,6 @@ public class BuildPlanExecutor {
                 }
                 linkAggregatorSteps();
 
-                BuildPlan buildPlan = plan;
-                for (BuildStep step :
-                        planSteps.stream().flatMap(p -> plan.steps(p.project)).toList()) {
-                    for (MojoExecution execution : step.executions().toList()) {
-                        buildPlan = computeForkPlan(step, execution, buildPlan);
-                    }
-                }
-
                 for (BuildStep step : planSteps) {
                     MavenProject project = step.project;
                     buildPlanLogger.writePlan(plan, project);
@@ -892,14 +886,30 @@ public class BuildPlanExecutor {
                 }
             }
 
-            // Compute fork plans
-            BuildPlan buildPlan = plan;
-            for (BuildStep step : plan.steps(project).toList()) {
-                for (MojoExecution execution : step.executions().toList()) {
-                    buildPlan = computeForkPlan(step, execution, buildPlan);
+            // A forking mojo (@Execute) gets its forked executions when it runs: calculateForkedExecutions
+        }
+
+        /**
+         * Calculates the executions each forking mojo ({@code @Execute(goal)} or {@code @Execute(phase)}) runs before
+         * itself, as the default builder does; the {@link MojoExecutor} then runs them on a copy of the project when it
+         * runs the mojo. Forks are not planned as build steps: a forked goal used to replace the whole build plan, and
+         * a forked phase left every step waiting for steps no longer in it, so the build ended with BUILD SUCCESS
+         * after the forked goal alone, or after nothing.
+         */
+        private void calculateForkedExecutions(MavenProject project, List<MojoExecution> executions)
+                throws LifecycleExecutionException {
+            for (MojoExecution execution : executions) {
+                if (execution.getMojoDescriptor().isForking()
+                        && execution.getForkedExecutions().isEmpty()) {
+                    try {
+                        lifecycleExecutionPlanCalculator.calculateForkedExecutions(execution, session);
+                    } catch (RuntimeException e) {
+                        throw e;
+                    } catch (Exception e) {
+                        throw new LifecycleExecutionException(execution, project, e);
+                    }
                 }
             }
-            plan = buildPlan;
         }
 
         private boolean requiresAggregation(BuildStep step, MojoExecution execution) {
@@ -1194,102 +1204,6 @@ public class BuildPlanExecutor {
                 case "test-only" -> Set.of("test");
                 default -> Set.of(scope);
             };
-        }
-
-        protected BuildPlan computeForkPlan(BuildStep step, MojoExecution execution, BuildPlan buildPlan) {
-            MojoDescriptor mojoDescriptor = execution.getMojoDescriptor();
-            PluginDescriptor pluginDescriptor = mojoDescriptor.getPluginDescriptor();
-            String forkedGoal = mojoDescriptor.getExecuteGoal();
-            String phase = mojoDescriptor.getExecutePhase();
-            // We have a fork goal
-            if (forkedGoal != null && !forkedGoal.isEmpty()) {
-                MojoDescriptor forkedMojoDescriptor = pluginDescriptor.getMojo(forkedGoal);
-                if (forkedMojoDescriptor == null) {
-                    throw new MavenException(new MojoNotFoundException(forkedGoal, pluginDescriptor));
-                }
-
-                List<MavenProject> toFork = new ArrayList<>();
-                toFork.add(step.project);
-                if (mojoDescriptor.isAggregator() && step.project.getCollectedProjects() != null) {
-                    toFork.addAll(step.project.getCollectedProjects());
-                }
-
-                BuildPlan plan = new BuildPlan();
-                for (MavenProject project : toFork) {
-                    BuildStep st = new BuildStep(forkedGoal, project, null);
-                    MojoExecution mojoExecution = new MojoExecution(forkedMojoDescriptor, forkedGoal);
-                    st.addMojo(mojoExecution, 0);
-                    Map<String, BuildStep> n = new HashMap<>();
-                    n.put(forkedGoal, st);
-                    plan.addProject(project, n);
-                }
-
-                for (BuildStep astep : plan.allSteps().toList()) {
-                    for (MojoExecution aexecution : astep.executions().toList()) {
-                        plan = computeForkPlan(astep, aexecution, plan);
-                    }
-                }
-
-                return plan;
-
-            } else if (phase != null && !phase.isEmpty()) {
-                String forkedLifecycle = mojoDescriptor.getExecuteLifecycle();
-                Lifecycle lifecycle;
-                if (forkedLifecycle != null && !forkedLifecycle.isEmpty()) {
-                    org.apache.maven.api.plugin.descriptor.lifecycle.Lifecycle lifecycleOverlay;
-                    try {
-                        lifecycleOverlay = pluginDescriptor.getLifecycleMapping(forkedLifecycle);
-                    } catch (IOException | XMLStreamException e) {
-                        throw new MavenException(new PluginDescriptorParsingException(
-                                pluginDescriptor.getPlugin(), pluginDescriptor.getSource(), e));
-                    }
-                    if (lifecycleOverlay == null) {
-                        Optional<Lifecycle> lf =
-                                lifecycles.lookup(forkedLifecycle).map(BuildPlanExecutor.this::applyProcessors);
-                        if (lf.isPresent()) {
-                            lifecycle = lf.get();
-                        } else {
-                            throw new MavenException(new LifecycleNotFoundException(forkedLifecycle));
-                        }
-                    } else {
-                        lifecycle = new PluginLifecycle(lifecycleOverlay, pluginDescriptor);
-                    }
-                } else {
-                    if (execution.getLifecyclePhase() != null) {
-                        String n = execution.getLifecyclePhase();
-                        String phaseName = n.startsWith(BEFORE)
-                                ? n.substring(BEFORE.length())
-                                : n.startsWith(AFTER) ? n.substring(AFTER.length()) : n;
-                        lifecycle = BuildPlanExecutor.this.processedLifecycles().stream()
-                                .filter(l -> l.allPhases().anyMatch(p -> phaseName.equals(p.name())))
-                                .findFirst()
-                                .orElse(null);
-                        if (lifecycle == null) {
-                            throw new IllegalStateException();
-                        }
-                    } else {
-                        lifecycle = BuildPlanExecutor.this.applyProcessors(lifecycles.require(Lifecycle.DEFAULT));
-                    }
-                }
-
-                String resolvedPhase = getResolvedPhase(lifecycle, phase);
-
-                Map<MavenProject, List<MavenProject>> map = Collections.singletonMap(
-                        step.project, plan.getAllProjects().get(step.project));
-                BuildPlan forkedPlan = calculateLifecycleMappings(map, lifecycle, resolvedPhase);
-                forkedPlan.then(buildPlan);
-                return forkedPlan;
-            } else {
-                return buildPlan;
-            }
-        }
-
-        private String getResolvedPhase(Lifecycle lifecycle, String phase) {
-            return lifecycle.aliases().stream()
-                    .filter(a -> phase.equals(a.v3Phase()))
-                    .findFirst()
-                    .map(Lifecycle.Alias::v4Phase)
-                    .orElse(phase);
         }
 
         private String getResolvedPhase(String phase) {
