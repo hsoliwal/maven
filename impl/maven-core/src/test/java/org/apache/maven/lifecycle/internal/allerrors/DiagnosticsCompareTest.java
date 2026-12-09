@@ -358,7 +358,7 @@ class DiagnosticsCompareTest {
         assertEquals(
                 List.of(
                         "refused: A has no identity.distId pair (written before the distribution had a DIST_ID)",
-                        "refused: identity.sourceOrder only in B=sorted (A was written before it existed)"),
+                        "refused: identity.sourceOrder only in B=sorted (A has no such pair)"),
                 result.err().lines().toList());
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -372,8 +372,7 @@ class DiagnosticsCompareTest {
                         "# --allow-legacy: on, 2 waived",
                         "# --allow-legacy: waived: A has no identity.distId pair (written before the distribution had"
                                 + " a DIST_ID)",
-                        "# --allow-legacy: waived: identity.sourceOrder only in B=sorted (A was written before it"
-                                + " existed)"),
+                        "# --allow-legacy: waived: identity.sourceOrder only in B=sorted (A has no such pair)"),
                 out.toString(StandardCharsets.UTF_8).lines().toList().subList(1, 4));
     }
 

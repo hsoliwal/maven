@@ -269,7 +269,7 @@ public final class DiagnosticsCompare {
             if (valueA == null || valueB == null) {
                 if (!ReportIdentity.COMMIT.equals(key) && !ReportIdentity.DIST_ID.equals(key)) {
                     legacy.add(key + " only in " + (valueA == null ? "B=" + valueB : "A=" + valueA) + " ("
-                            + (valueA == null ? "A" : "B") + " was written before it existed)");
+                            + (valueA == null ? "A" : "B") + " has no such pair)");
                 }
             } else if (!valueA.equals(valueB)) {
                 refusals.add((ReportIdentity.CHECKOUT_ROOT.equals(key)
