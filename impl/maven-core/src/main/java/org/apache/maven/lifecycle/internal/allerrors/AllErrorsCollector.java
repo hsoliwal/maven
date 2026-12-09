@@ -114,6 +114,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
     /** Per-session state, shared by the per-project session clones through {@link SessionData}. */
     static final class State {
         final Path root;
+        final CheckoutRoot checkoutRoot;
         final Path reportDirectory;
         final Set<String> duplicateArtifactIds;
         final Queue<DiagnosticRecord> records = new ConcurrentLinkedQueue<>();
@@ -146,6 +147,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                                     ? session.getRequest().getBaseDirectory()
                                     : System.getProperty("user.dir"));
             this.root = base.toAbsolutePath().normalize();
+            this.checkoutRoot = new CheckoutRoot(root);
             Path build = top != null && top.getBuild() != null && top.getBuild().getDirectory() != null
                     ? Paths.get(top.getBuild().getDirectory())
                     : root.resolve("target");
@@ -162,7 +164,12 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
 
         /** Adds a record that does not by itself fail its module (lint rows, test reports, recorded failures). */
         void add(DiagnosticRecord record) {
-            records.add(record);
+            records.add(portable(record));
+        }
+
+        /** {@return the record with the checkout root in its message replaced ({@link CheckoutRoot})} */
+        DiagnosticRecord portable(DiagnosticRecord record) {
+            return record.withMessage(checkoutRoot.strip(record.message()));
         }
 
         /**
@@ -170,7 +177,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
          * also means the module's main output is broken (a cascade suspect for its dependants).
          */
         void addCompiler(DiagnosticRecord record) {
-            records.add(record);
+            records.add(portable(record));
             if (record.isError()) {
                 pending.computeIfAbsent(record.projectKey(), k -> new AtomicInteger())
                         .incrementAndGet();

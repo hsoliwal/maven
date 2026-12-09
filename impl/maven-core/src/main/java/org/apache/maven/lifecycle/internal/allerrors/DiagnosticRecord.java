@@ -99,6 +99,26 @@ public record DiagnosticRecord(
                         patterns);
     }
 
+    /** {@return a copy with the given message, or this record when the message is unchanged} */
+    DiagnosticRecord withMessage(String newMessage) {
+        return Objects.equals(newMessage, message)
+                ? this
+                : new DiagnosticRecord(
+                        projectKey,
+                        module,
+                        phase,
+                        tool,
+                        file,
+                        line,
+                        column,
+                        severity,
+                        code,
+                        newMessage,
+                        cascade,
+                        packageName,
+                        patterns);
+    }
+
     /** {@return a copy with the given code, package and pattern ids} */
     DiagnosticRecord withFacts(String newCode, String newPackage, List<String> newPatterns) {
         return new DiagnosticRecord(
