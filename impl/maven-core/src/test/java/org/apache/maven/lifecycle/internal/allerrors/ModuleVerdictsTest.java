@@ -430,6 +430,108 @@ class ModuleVerdictsTest {
         assertTrue(none.out().contains("\n+\ttornado\tF.java\t3\t1\t"), "a repository not given stays: " + none.out());
     }
 
+    private static DiagnosticRecord at(String module, String file, int line, String message, boolean cascade) {
+        return new DiagnosticRecord(
+                module,
+                module,
+                "compile",
+                "javac",
+                file,
+                line,
+                1,
+                DiagnosticRecord.ERROR,
+                "compiler.err.cant.resolve",
+                message,
+                cascade,
+                null,
+                null);
+    }
+
+    /** Round 9 addendum: edits that move the lines of a file move its rows; --line-tolerant counts those as shifts. */
+    @Test
+    void lineTolerantCountsLineShiftsAsRelabels() throws IOException {
+        Map<String, String> failed = statuses("genuine", "FAILED", "moved", "FAILED", "shift", "FAILED");
+        Path a = report(
+                "a",
+                R8,
+                failed,
+                at("shift", "F.java", 10, "x", false),
+                at("shift", "F.java", 20, "y", true),
+                at("shift", "F.java", 30, "z", false),
+                at("genuine", "F.java", 10, "x", false),
+                at("genuine", "F.java", 20, "y", true),
+                at("moved", "F.java", 10, "x", false),
+                at("moved", "F.java", 20, "y", false));
+        Path b = report(
+                "b",
+                R8,
+                failed,
+                at("shift", "F.java", 12, "x", false),
+                at("shift", "F.java", 22, "y", true),
+                at("shift", "F.java", 30, "z", true),
+                at("genuine", "F.java", 12, "x", false),
+                at("genuine", "F.java", 22, "y", true),
+                at("genuine", "F.java", 40, "w", false),
+                at("moved", "G.java", 10, "x", false),
+                at("moved", "F.java", 20, "y", true));
+
+        Result plain = run(DiagnosticsCompare.PER_MODULE, a.toString(), b.toString());
+        assertEquals(DiagnosticsCompare.DIFFERENT, plain.status(), plain.err());
+        List<String> lines = plain.out().lines().toList();
+        assertEquals(
+                List.of(
+                        "# verdicts: BETTER=0; WORSE=3; SAME=0; MIXED=0; UNMASKED=0",
+                        ModuleVerdicts.COLUMNS,
+                        "genuine\t1\t1\t0\t2\t1\t0\tFAILED\tFAILED\tWORSE\t3\t2",
+                        "moved\t2\t0\t0\t1\t1\t0\tFAILED\tFAILED\tWORSE\t1\t1",
+                        "shift\t2\t1\t0\t1\t2\t0\tFAILED\tFAILED\tWORSE\t2\t2",
+                        "(total)\t5\t2\t0\t4\t4\t0\t-\t-\t-\t6\t5"),
+                lines.subList(3, lines.size()),
+                "without --line-tolerant the output is that of round 8");
+
+        Result tolerant =
+                run(DiagnosticsCompare.PER_MODULE, DiagnosticsCompare.LINE_TOLERANT, a.toString(), b.toString());
+        assertEquals(DiagnosticsCompare.DIFFERENT, tolerant.status(), tolerant.err());
+        List<String> tolerantLines = tolerant.out().lines().toList();
+        assertEquals(lines.get(0), tolerantLines.get(0), "the identity line");
+        assertEquals(
+                List.of(
+                        "# --line-tolerant: on, relabel_rows = new rows that a gone row of the module matches at"
+                                + " another line or column by file, code, message and cascade flag; the verdicts count"
+                                + " only the other new rows",
+                        lines.get(1),
+                        lines.get(2),
+                        "# verdicts: BETTER=0; WORSE=2; SAME=0; MIXED=1; UNMASKED=0",
+                        ModuleVerdicts.COLUMNS + "\t" + ModuleVerdicts.RELABEL_COLUMN,
+                        "genuine\t1\t1\t0\t2\t1\t0\tFAILED\tFAILED\tWORSE\t3\t2\t2",
+                        "moved\t2\t0\t0\t1\t1\t0\tFAILED\tFAILED\tWORSE\t1\t1\t0",
+                        "shift\t2\t1\t0\t1\t2\t0\tFAILED\tFAILED\tMIXED\t2\t2\t2",
+                        "(total)\t5\t2\t0\t4\t4\t0\t-\t-\t-\t6\t5\t4"),
+                tolerantLines.subList(1, tolerantLines.size()));
+
+        Result normalized = run(
+                DiagnosticsCompare.PER_MODULE,
+                DiagnosticsCompare.NORMALIZE,
+                DiagnosticsCompare.LINE_TOLERANT,
+                a.toString(),
+                b.toString());
+        assertTrue(
+                normalized.out().contains("\nshift\t2\t1\t0\t1\t2\t0\tFAILED\tFAILED\tMIXED\t2\t2\t2\n"),
+                normalized.out());
+    }
+
+    @Test
+    void relabelsPairFlagFlipsAtOnePositionBeforeShifts() {
+        Map<List<String>, Long> a = Map.of(
+                List.of("F.java", "1", "1", "c", "m", "false"), 2L, List.of("F.java", "5", "1", "c", "m", "true"), 1L);
+        Map<List<String>, Long> b = Map.of(
+                List.of("F.java", "1", "1", "c", "m", "true"), 1L, List.of("F.java", "9", "1", "c", "m", "false"), 2L);
+        // position 1: one row stays false->gone, one flips to true (pairs off); 5 true gone; 9 false x2 new.
+        assertEquals(1, ModuleVerdicts.relabels(a, b), "one gone false row at line 1 matches one new row at line 9");
+        assertEquals(0, ModuleVerdicts.relabels(a, a));
+        assertEquals(0, ModuleVerdicts.relabels(Map.of(), b), "nothing gone, nothing relabelled");
+    }
+
     @Test
     void failsOnUsageAndOnCounts() throws IOException {
         Path a = report("a", R8, statuses("core", "FAILED"), javac("core", 1, false));
@@ -438,6 +540,7 @@ class ModuleVerdictsTest {
         assertTrue(option.err().startsWith("usage: DiagnosticsCompare [--per-module] [--allow-legacy] "));
         for (List<String> usage : List.of(
                 List.of(DiagnosticsCompare.NORMALIZE),
+                List.of(DiagnosticsCompare.LINE_TOLERANT),
                 List.of(DiagnosticsCompare.PER_MODULE, DiagnosticsCompare.REPOSITORY + "D:/r"),
                 List.of(DiagnosticsCompare.PER_MODULE, DiagnosticsCompare.NORMALIZE, DiagnosticsCompare.REPOSITORY))) {
             List<String> args = new ArrayList<>(usage);
@@ -445,7 +548,8 @@ class ModuleVerdictsTest {
             Result result = run(args.toArray(String[]::new));
             assertEquals(DiagnosticsCompare.FAILED, result.status(), usage.toString());
             assertTrue(
-                    result.err().endsWith("also [--normalize [--repo=DIR]...]" + System.lineSeparator()),
+                    result.err()
+                            .endsWith("also [--normalize [--repo=DIR]...] [--line-tolerant]" + System.lineSeparator()),
                     usage + ": " + result.err());
         }
         Result counts = run(

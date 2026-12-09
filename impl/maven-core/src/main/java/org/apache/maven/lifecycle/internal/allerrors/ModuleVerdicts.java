@@ -56,6 +56,15 @@ import java.util.stream.Collectors;
  * exception details): a line {@code -} per row of A that B has not and {@code +} per row of B that A has not, each with
  * the module, file, line, column and code as written and the normalised message. The counts do not change with it.
  *
+ * <p>With {@code --line-tolerant} a column {@value #RELABEL_COLUMN} follows {@code gone_rows}: the new rows that a gone
+ * row of the module matches at another line or column, by file, code, message (normalised with {@code --normalize})
+ * and cascade flag, counted as a multiset; first a new row and a gone row at one position that differ only in the
+ * cascade flag pair off (under the key without the flag neither is new or gone). Where the verdict below asks for new
+ * rows it then counts only {@code new_rows - relabel_rows}: a module whose new rows are all such line shifts, with no
+ * more crash rows and no status up, is {@value #MIXED} instead of {@value #WORSE} (edits that move the lines of a
+ * file move its rows). A shift to another file, or a new row whose message or cascade flag no gone row has, stays new.
+ * Without the option the output is that of round 8.
+ *
  * <p>A count is up when B has more than A, the status is up when A is {@code SUCCESS} and B another known status, and
  * down the reverse. The verdict, first match:
  *
@@ -64,7 +73,8 @@ import java.util.stream.Collectors;
  *       {@code SUCCESS} (the module failed before javac ran, as on a dependency resolution failure, or was skipped);
  *   <li>{@value #SAME}: no count and no status up or down;
  *   <li>{@value #BETTER}: something down, nothing up;
- *   <li>{@value #MIXED}: up only by relabelling: no new row, crash and status not up (a cascade of A is a root of B);
+ *   <li>{@value #MIXED}: up only by relabelling: no new row, crash and status not up (a cascade of A is a root of B;
+ *       with {@code --line-tolerant} new rows that are line shifts do not count);
  *   <li>{@value #UNMASKED}: B has new rows where A has more {@code compiler.crash} rows (javac stopped early in A);
  *   <li>{@value #WORSE}: otherwise: new rows, more crashes or a status that left {@code SUCCESS}.
  * </ul>
@@ -77,6 +87,7 @@ final class ModuleVerdicts {
     static final String SAME = "SAME";
     static final String MIXED = "MIXED";
     static final String UNMASKED = "UNMASKED";
+    static final String RELABEL_COLUMN = "relabel_rows";
     static final String REACTOR = "REACTOR.tsv";
     static final String SUCCESS = "SUCCESS";
     private static final List<String> VERDICTS = List.of(BETTER, WORSE, SAME, MIXED, UNMASKED);
@@ -97,6 +108,8 @@ final class ModuleVerdicts {
      * @param rows per module: the number of javac error roots and cascades per file, line, column, code and message
      * @param crashRows per module: the number of {@code compiler.crash} rows per file, line, column, code and message;
      *     read only when normalising, else empty
+     * @param flagged per module: the number of javac error roots and cascades per file, line, column, code, message
+     *     and cascade flag; read only with {@code --line-tolerant}, else empty
      * @param status per module: its status
      * @param statusFrom the file the statuses come from, {@code -} for none
      * @param normalized whether the messages of the keys are normalised ({@link RowNormalizer})
@@ -106,21 +119,24 @@ final class ModuleVerdicts {
             Map<String, long[]> counts,
             Map<String, Map<List<String>, Long>> rows,
             Map<String, Map<List<String>, Long>> crashRows,
+            Map<String, Map<List<String>, Long>> flagged,
             Map<String, String> status,
             String statusFrom,
             boolean normalized) {
         static Side read(Path file) throws IOException {
-            return read(file, null);
+            return read(file, null, false);
         }
 
         /**
          * @param repositories with {@code --normalize}, the local repository directories to replace (possibly none);
          *     {@code null} to key the rows by their messages as written
+         * @param lineTolerant whether to read {@code flagged} ({@code --line-tolerant})
          */
-        static Side read(Path file, List<String> repositories) throws IOException {
+        static Side read(Path file, List<String> repositories, boolean lineTolerant) throws IOException {
             Map<String, long[]> counts = new HashMap<>();
             Map<String, Map<List<String>, Long>> rows = new HashMap<>();
             Map<String, Map<List<String>, Long>> crashRows = new HashMap<>();
+            Map<String, Map<List<String>, Long>> flagged = new HashMap<>();
             RowNormalizer normalizer = null;
             String first;
             try (BufferedReader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
@@ -140,27 +156,36 @@ final class ModuleVerdicts {
                 int number = 2;
                 for (String line = in.readLine(); line != null; line = in.readLine()) {
                     number++;
-                    add(line.split("\t", -1), columns, counts, rows, crashRows, normalizer, file + ":" + number);
+                    String[] cells = line.split("\t", -1);
+                    if (cells.length != columns) {
+                        throw new IOException(file + ":" + number + ": " + cells.length + " columns");
+                    }
+                    add(cells, counts, rows, crashRows, lineTolerant ? flagged : null, normalizer, file + ":" + number);
                 }
             }
             Map<String, String> status = new LinkedHashMap<>();
             String statusFrom = statuses(file, first, status);
             return new Side(
-                    DiagnosticsCompare.pairs(first), counts, rows, crashRows, status, statusFrom, normalizer != null);
+                    DiagnosticsCompare.pairs(first),
+                    counts,
+                    rows,
+                    crashRows,
+                    flagged,
+                    status,
+                    statusFrom,
+                    normalizer != null);
         }
 
+        /** Adds a row; {@code flagged} is {@code null} without {@code --line-tolerant}. */
         private static void add(
                 String[] cells,
-                int columns,
                 Map<String, long[]> counts,
                 Map<String, Map<List<String>, Long>> rows,
                 Map<String, Map<List<String>, Long>> crashRows,
+                Map<String, Map<List<String>, Long>> flagged,
                 RowNormalizer normalizer,
                 String where)
                 throws IOException {
-            if (cells.length != columns) {
-                throw new IOException(where + ": " + cells.length + " columns");
-            }
             if (!"true".equals(cells[10]) && !"false".equals(cells[10])) {
                 throw new IOException(where + ": cascade is '" + cells[10] + "'");
             }
@@ -179,6 +204,10 @@ final class ModuleVerdicts {
             } else {
                 count[Boolean.parseBoolean(cells[10]) ? 1 : 0]++;
                 rows.computeIfAbsent(cells[0], k -> new HashMap<>()).merge(key, 1L, Long::sum);
+                if (flagged != null) {
+                    List<String> withFlag = List.of(cells[4], cells[5], cells[6], cells[8], message, cells[10]);
+                    flagged.computeIfAbsent(cells[0], k -> new HashMap<>()).merge(withFlag, 1L, Long::sum);
+                }
             }
         }
 
@@ -222,6 +251,14 @@ final class ModuleVerdicts {
 
     /** Appends the table of two reports that may be compared; {@return whether every verdict is {@value #SAME}} */
     static boolean compare(Side a, Side b, StringBuilder out) {
+        return compare(a, b, false, out);
+    }
+
+    /**
+     * Appends the table of two reports that may be compared, with {@code lineTolerant} the {@value #RELABEL_COLUMN}
+     * column and verdicts that do not count line shifts as new rows; {@return whether every verdict is {@value #SAME}}
+     */
+    static boolean compare(Side a, Side b, boolean lineTolerant, StringBuilder out) {
         Set<String> modules = new TreeSet<>(a.counts().keySet());
         modules.addAll(b.counts().keySet());
         modules.addAll(a.status().keySet());
@@ -229,7 +266,8 @@ final class ModuleVerdicts {
         Map<String, Long> verdicts = new LinkedHashMap<>();
         VERDICTS.forEach(v -> verdicts.put(v, 0L));
         StringBuilder rows = new StringBuilder();
-        long[] total = new long[8];
+        long[] total = new long[9];
+        int columns = lineTolerant ? 9 : 8;
         for (String module : modules) {
             long[] countA = a.counts().getOrDefault(module, new long[3]);
             long[] countB = b.counts().getOrDefault(module, new long[3]);
@@ -238,8 +276,15 @@ final class ModuleVerdicts {
             Map<List<String>, Long> rowsA = a.rows().getOrDefault(module, Map.of());
             Map<List<String>, Long> rowsB = b.rows().getOrDefault(module, Map.of());
             long added = minus(rowsB, rowsA);
-            long[] row = {countA[0], countA[1], countA[2], countB[0], countB[1], countB[2], added, minus(rowsA, rowsB)};
-            String verdict = verdict(countA, countB, statusA, statusB, added);
+            long relabels = lineTolerant
+                    ? relabels(
+                            a.flagged().getOrDefault(module, Map.of()),
+                            b.flagged().getOrDefault(module, Map.of()))
+                    : 0;
+            long[] row = {
+                countA[0], countA[1], countA[2], countB[0], countB[1], countB[2], added, minus(rowsA, rowsB), relabels
+            };
+            String verdict = verdict(countA, countB, statusA, statusB, added - relabels);
             verdicts.merge(verdict, 1L, Long::sum);
             rows.append(module);
             for (int i = 0; i < 6; i++) {
@@ -251,7 +296,10 @@ final class ModuleVerdicts {
                     .append(statusB)
                     .append('\t')
                     .append(verdict);
-            rows.append('\t').append(row[6]).append('\t').append(row[7]).append('\n');
+            for (int i = 6; i < columns; i++) {
+                rows.append('\t').append(row[i]);
+            }
+            rows.append('\n');
             for (int i = 0; i < row.length; i++) {
                 total[i] += row[i];
             }
@@ -270,11 +318,19 @@ final class ModuleVerdicts {
                         .map(e -> e.getKey() + '=' + e.getValue())
                         .collect(Collectors.joining("; ")))
                 .append('\n');
-        out.append(COLUMNS).append('\n').append(rows).append(DiagnosticsCompare.TOTAL);
+        out.append(COLUMNS)
+                .append(lineTolerant ? "\t" + RELABEL_COLUMN : "")
+                .append('\n')
+                .append(rows)
+                .append(DiagnosticsCompare.TOTAL);
         for (int i = 0; i < 6; i++) {
             out.append('\t').append(total[i]);
         }
-        out.append("\t-\t-\t-\t").append(total[6]).append('\t').append(total[7]).append('\n');
+        out.append("\t-\t-\t-");
+        for (int i = 6; i < columns; i++) {
+            out.append('\t').append(total[i]);
+        }
+        out.append('\n');
         if (a.normalized() && b.normalized()) {
             differences(a, b, modules, out);
         }
@@ -352,6 +408,50 @@ final class ModuleVerdicts {
             return MIXED;
         }
         return b[2] < a[2] && !statusUp ? UNMASKED : WORSE;
+    }
+
+    /**
+     * {@return the new rows of B that a gone row of A matches at another line or column} Keys of both maps: file, line,
+     * column, code, message, cascade flag. A new and a gone row at one position that differ only in the flag pair off
+     * first (they are neither new nor gone without the flag); the others match by file, code, message and flag.
+     */
+    static long relabels(Map<List<String>, Long> flaggedA, Map<List<String>, Long> flaggedB) {
+        Map<List<String>, Long> added = difference(flaggedB, flaggedA);
+        Map<List<String>, Long> gone = difference(flaggedA, flaggedB);
+        for (Map.Entry<List<String>, Long> e : added.entrySet()) {
+            List<String> k = e.getKey();
+            List<String> flipped = List.of(k.get(0), k.get(1), k.get(2), k.get(3), k.get(4), flip(k.get(5)));
+            long pair = Math.min(e.getValue(), gone.getOrDefault(flipped, 0L));
+            e.setValue(e.getValue() - pair);
+            gone.merge(flipped, -pair, Long::sum);
+        }
+        Map<List<String>, Long> goneShifted = shifted(gone);
+        return shifted(added).entrySet().stream()
+                .mapToLong(e -> Math.min(e.getValue(), goneShifted.getOrDefault(e.getKey(), 0L)))
+                .sum();
+    }
+
+    private static String flip(String cascade) {
+        return Boolean.toString(!Boolean.parseBoolean(cascade));
+    }
+
+    /** {@return the rows of {@code from} that {@code other} has not, per key} */
+    private static Map<List<String>, Long> difference(Map<List<String>, Long> from, Map<List<String>, Long> other) {
+        Map<List<String>, Long> rows = new HashMap<>();
+        from.forEach((key, n) -> {
+            long excess = n - other.getOrDefault(key, 0L);
+            if (excess > 0) {
+                rows.put(key, excess);
+            }
+        });
+        return rows;
+    }
+
+    /** {@return the rows per file, code, message and cascade flag} (the key without line and column) */
+    private static Map<List<String>, Long> shifted(Map<List<String>, Long> rows) {
+        Map<List<String>, Long> byKey = new HashMap<>();
+        rows.forEach((k, n) -> byKey.merge(List.of(k.get(0), k.get(3), k.get(4), k.get(5)), n, Long::sum));
+        return byKey;
     }
 
     /** {@return the number of rows of {@code from} that {@code other} has not} */

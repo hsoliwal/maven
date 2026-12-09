@@ -263,6 +263,18 @@ not in B, `+` for a row of B not in A, then module, file, line, column, code and
 needs `--per-module`, and `--repo` needs `--normalize` (exit 3 otherwise). Without `--normalize` the output is that of
 round 8.
 
+`DiagnosticsCompare --per-module --line-tolerant A B` (round 9, opt-in, combines with `--normalize`) is for a head
+that edited files: an edit moves the lines below it, so every row below it is new and gone under the key (file, line,
+column, code, message), and a module whose counts go up by a relabelling turns `WORSE`. With the option the table has
+a last column `relabel_rows`: the new rows that a gone row of the same module matches at another line or column by
+file, code, message and cascade flag, counted as a multiset. A new row and a gone row at the same position that
+differ only in the cascade flag pair off first (without the flag neither is new). The verdicts then count only
+`new_rows - relabel_rows` as new, so a module whose new rows are all line shifts, with no more crash rows and no
+status up, is `MIXED`. A row that moved to another file, or a new row whose message or flag no gone row of its file
+has, stays new. The matching cannot tell a shifted row from a fixed one plus a new one with the same message in the
+same file; that is why it is opt-in. A line `# --line-tolerant: on, ...` follows the identity. Without the option the
+output is that of round 8.
+
 A PMD `ProcessingError` row (a PMD type-resolution failure inside a file) names the first failing location PMD met,
 which can change from run to run; counts are not affected.
 

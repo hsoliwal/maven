@@ -43,7 +43,7 @@ import java.util.stream.Collectors;
  * refuses a mixed comparison:
  *
  * <pre>java -cp maven-core.jar org.apache.maven.lifecycle.internal.allerrors.DiagnosticsCompare
- *     [--per-module [--normalize [--repo=DIR]...]] [--allow-legacy] A B</pre>
+ *     [--per-module [--normalize [--repo=DIR]...] [--line-tolerant]] [--allow-legacy] A B</pre>
  *
  * <p>A and B each name a report file or the directory of a {@code DIAGNOSTICS.tsv}. It refuses when a report has no
  * {@link ReportIdentity} (written before it existed), when a commit is not known ({@code unknown} or
@@ -69,8 +69,11 @@ import java.util.stream.Collectors;
  * prints after the notes the verdict of each module instead ({@link ModuleVerdicts}). {@value #NORMALIZE} (with
  * {@value #PER_MODULE} only) keys the rows by a normalised message ({@link RowNormalizer}): each
  * {@value #REPOSITORY}{@code DIR} local repository directory, the checkout root, and the exception details of a crash
- * row; it prints a {@code # --normalize:} line after the identity and the rows that differ after the table. Without it
- * the output is that of round 8. Error messages and refusals go to standard error.
+ * row; it prints a {@code # --normalize:} line after the identity and the rows that differ after the table.
+ * {@value #LINE_TOLERANT} (with {@value #PER_MODULE} only) adds the column {@code relabel_rows} and does not count a
+ * new row that a gone row matches at another line as new in the verdicts; it prints a {@code # --line-tolerant:} line
+ * after the identity. Without these options the output is that of round 8. Error messages and refusals go to standard
+ * error.
  *
  * <p>Exit status: {@value #SAME} same counts (with {@value #PER_MODULE}: every verdict {@code SAME}),
  * {@value #DIFFERENT} counts differ, {@value #REFUSED} refused, {@value #FAILED} usage, read or format error.
@@ -84,12 +87,13 @@ public final class DiagnosticsCompare {
     static final String ALLOW_LEGACY = "--allow-legacy";
     static final String NORMALIZE = "--normalize";
     static final String REPOSITORY = "--repo=";
+    static final String LINE_TOLERANT = "--line-tolerant";
     static final String COLUMNS = "module\troots_a\troots_b\troots_delta\tcascades_a\tcascades_b\tcascades_delta"
             + "\twarnings_a\twarnings_b\twarnings_delta";
     static final String TOTAL = "(total)";
     private static final String USAGE = "usage: DiagnosticsCompare [" + PER_MODULE + "] [" + ALLOW_LEGACY + "]"
             + " <A/DIAGNOSTICS.tsv|COUNTS.tsv|A> <B/DIAGNOSTICS.tsv|COUNTS.tsv|B>; with " + PER_MODULE + " also ["
-            + NORMALIZE + " [" + REPOSITORY + "DIR]...]";
+            + NORMALIZE + " [" + REPOSITORY + "DIR]...] [" + LINE_TOLERANT + "]";
     private static final int COUNT_COLUMNS = DiagnosticsReport.COUNTS_HEADER.split("\t").length;
 
     /**
@@ -186,9 +190,10 @@ public final class DiagnosticsCompare {
             }
         }
         boolean normalize = options.contains(NORMALIZE);
+        boolean lineTolerant = options.contains(LINE_TOLERANT);
         if (files.size() != 2
-                || !Set.of(PER_MODULE, ALLOW_LEGACY, NORMALIZE).containsAll(options)
-                || (normalize && !options.contains(PER_MODULE))
+                || !Set.of(PER_MODULE, ALLOW_LEGACY, NORMALIZE, LINE_TOLERANT).containsAll(options)
+                || ((normalize || lineTolerant) && !options.contains(PER_MODULE))
                 || (!normalize && !repositories.isEmpty())) {
             err.println(USAGE);
             return FAILED;
@@ -200,8 +205,8 @@ public final class DiagnosticsCompare {
             Path a = report(files.get(0));
             Path b = report(files.get(1));
             if (options.contains(PER_MODULE)) {
-                ModuleVerdicts.Side sideA = ModuleVerdicts.Side.read(a, normalize ? repositories : null);
-                ModuleVerdicts.Side sideB = ModuleVerdicts.Side.read(b, normalize ? repositories : null);
+                ModuleVerdicts.Side sideA = ModuleVerdicts.Side.read(a, normalize ? repositories : null, lineTolerant);
+                ModuleVerdicts.Side sideB = ModuleVerdicts.Side.read(b, normalize ? repositories : null, lineTolerant);
                 if (refused(sideA.pairs(), sideB.pairs(), waived, err)) {
                     return REFUSED;
                 }
@@ -215,7 +220,17 @@ public final class DiagnosticsCompare {
                             .append(repositories.isEmpty() ? "none given" : String.join("; ", repositories))
                             .append('\n');
                 }
-                same = ModuleVerdicts.compare(sideA, sideB, table);
+                if (lineTolerant) {
+                    table.append("# ")
+                            .append(LINE_TOLERANT)
+                            .append(": on, ")
+                            .append(ModuleVerdicts.RELABEL_COLUMN)
+                            .append(" = new rows that a gone row of the module matches at another line or column by"
+                                    + " file, code, message and cascade flag; the verdicts count only the other new"
+                                    + " rows")
+                            .append('\n');
+                }
+                same = ModuleVerdicts.compare(sideA, sideB, lineTolerant, table);
             } else {
                 Report reportA = Report.read(a);
                 Report reportB = Report.read(b);
