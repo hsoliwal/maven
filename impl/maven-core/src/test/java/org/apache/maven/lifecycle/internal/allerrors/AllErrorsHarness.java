@@ -46,6 +46,7 @@ import org.apache.maven.model.Plugin;
 import org.apache.maven.plugin.Mojo;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.project.MavenProject;
+import org.eclipse.aether.RepositorySystemSession;
 
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -98,8 +99,7 @@ final class AllErrorsHarness {
         MavenExecutionRequest request = new DefaultMavenExecutionRequest();
         request.getUserProperties().setProperty(AllErrorsMode.ENABLED, "true");
         properties.forEach(request.getUserProperties()::setProperty);
-        request.setBaseDirectory(root.toFile());
-        session = new MavenSession(null, null, request, result);
+        session = new MavenSession(mock(RepositorySystemSession.class), request, result);
         Session api = mock(Session.class);
         SessionData data = new Memory();
         when(api.getData()).thenReturn(data);
