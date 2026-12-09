@@ -80,6 +80,7 @@ import org.apache.maven.internal.impl.MessageBuilderBindingStyler;
 import org.apache.maven.internal.impl.SisuDiBridgeModule;
 import org.apache.maven.internal.xml.XmlPlexusConfiguration;
 import org.apache.maven.lifecycle.internal.allerrors.AllErrorsCollector;
+import org.apache.maven.lifecycle.internal.allerrors.SourceOrder;
 import org.apache.maven.logging.ProjectBuildLogAppender;
 import org.apache.maven.logging.impl.DefaultLogger;
 import org.apache.maven.model.Plugin;
@@ -386,9 +387,10 @@ public class DefaultMavenPluginManager implements MavenPluginManager {
         } else {
             boolean v4api = pluginDescriptor.getMojos().stream().anyMatch(MojoDescriptor::isV4Api);
             Map<String, ClassLoader> foreignImports = calcImports(project, parent, imports, v4api);
+            Plugin realmPlugin = SourceOrder.realmPlugin(session, plugin);
 
             PluginRealmCache.Key cacheKey = pluginRealmCache.createKey(
-                    plugin,
+                    realmPlugin,
                     parent,
                     foreignImports,
                     filter,
@@ -396,7 +398,7 @@ public class DefaultMavenPluginManager implements MavenPluginManager {
                     session.getRepositorySession());
 
             PluginRealmCache.CacheRecord cacheRecord = pluginRealmCache.get(cacheKey, () -> {
-                createPluginRealm(pluginDescriptor, session, parent, foreignImports, filter);
+                createPluginRealm(pluginDescriptor, realmPlugin, session, parent, foreignImports, filter);
 
                 return new PluginRealmCache.CacheRecord(
                         pluginDescriptor.getClassRealm(),
@@ -424,6 +426,7 @@ public class DefaultMavenPluginManager implements MavenPluginManager {
 
     private void createPluginRealm(
             PluginDescriptor pluginDescriptor,
+            Plugin realmPlugin,
             MavenSession session,
             ClassLoader parent,
             Map<String, ClassLoader> foreignImports,
@@ -443,12 +446,27 @@ public class DefaultMavenPluginManager implements MavenPluginManager {
         DependencyFilter dependencyFilter = project.getExtensionDependencyFilter();
         dependencyFilter = AndDependencyFilter.newInstance(dependencyFilter, filter);
 
-        DependencyResult result = pluginDependenciesResolver.resolvePluginAndFlatten(
-                plugin,
-                RepositoryUtils.toArtifact(pluginArtifact),
-                dependencyFilter,
-                project.getRemotePluginRepositories(),
-                repositorySession);
+        DependencyResult result;
+        try {
+            result = pluginDependenciesResolver.resolvePluginAndFlatten(
+                    realmPlugin,
+                    RepositoryUtils.toArtifact(pluginArtifact),
+                    dependencyFilter,
+                    project.getRemotePluginRepositories(),
+                    repositorySession);
+        } catch (PluginResolutionException e) {
+            if (realmPlugin == plugin) {
+                throw e;
+            }
+            // all-errors: the sorting plexus-compiler is not resolvable; the plugin keeps its own
+            SourceOrder.unresolved(plugin, e);
+            result = pluginDependenciesResolver.resolvePluginAndFlatten(
+                    plugin,
+                    RepositoryUtils.toArtifact(pluginArtifact),
+                    dependencyFilter,
+                    project.getRemotePluginRepositories(),
+                    repositorySession);
+        }
 
         pluginArtifacts = toMavenArtifacts(result);
 

@@ -565,6 +565,9 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
             return;
         }
         boolean compiler = AllErrorsMojoConfigurer.isCompiler(execution);
+        if (compiler) {
+            sourceOrder(state, project, execution);
+        }
         if (compiler && compilerCrashed(state, project, execution, failure)) {
             return;
         }
@@ -601,6 +604,28 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
             state.broken.add(key);
         }
         state.toolRecorded.add(key);
+    }
+
+    /**
+     * Records one {@link SourceOrder#CODE} warning for a compiler execution whose plugin passes the sources to javac
+     * in an order that follows the checkout directory ({@link SourceOrder#unsorted(MojoExecution)}).
+     */
+    private static void sourceOrder(State state, MavenProject project, MojoExecution execution) {
+        SourceOrder.unsorted(execution)
+                .ifPresent(message -> state.add(new DiagnosticRecord(
+                        key(project),
+                        state.module(project),
+                        phase(execution),
+                        "maven",
+                        null,
+                        0,
+                        0,
+                        DiagnosticRecord.WARNING,
+                        SourceOrder.CODE,
+                        message,
+                        false,
+                        null,
+                        null)));
     }
 
     /** {@return whether a phase is at or before {@code compile}; a goal run outside the lifecycle counts too} */

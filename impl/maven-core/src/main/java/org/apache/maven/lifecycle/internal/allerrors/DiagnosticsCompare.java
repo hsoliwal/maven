@@ -50,8 +50,10 @@ import java.util.stream.Collectors;
  * their checkout-root normalisation ({@code identity.checkoutRoot}) differs. The informational {@code info.*} pairs
  * never refuse: two copies of one distribution under different directory names compare. Otherwise it prints the
  * shared identity ({@code # maven-all-errors/2 compare: ...}), a {@code # note:} line per selector that differs, one
- * when the checkout directories differ ({@code info.checkoutPath}) and one per module with a {@code compiler.crash}
- * record (read from {@code DIAGNOSTICS.tsv} only: its counts are partial), the column header {@value #COLUMNS}, one
+ * when the checkout directories differ ({@code info.checkoutPath}), one per module with a {@code compiler.crash}
+ * record (its counts are partial) and one per module with a {@code source.order} record (its plugin passed the sources
+ * to javac in an order that follows the checkout directory, {@link SourceOrder}); both read from
+ * {@code DIAGNOSTICS.tsv} only. Then the column header {@value #COLUMNS}, one
  * row per module (those of A in report order, then those only in B) and a {@value #TOTAL} row. Deltas are B minus A;
  * a root is an error record not marked cascade. Error messages and refusals go to standard error.
  *
@@ -75,8 +77,9 @@ public final class DiagnosticsCompare {
      * @param pairs the {@code key=value} pairs of line 1: selectors, identity and info
      * @param counts per module: error roots, error cascades, warnings
      * @param crashed the modules with a {@code compiler.crash} record (none read from {@code COUNTS.tsv})
+     * @param unsorted the modules with a {@code source.order} record (none read from {@code COUNTS.tsv})
      */
-    record Report(Map<String, String> pairs, Map<String, long[]> counts, Set<String> crashed) {
+    record Report(Map<String, String> pairs, Map<String, long[]> counts, Set<String> crashed, Set<String> unsorted) {
         static Report read(Path file) throws IOException {
             try (BufferedReader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
                 String first = in.readLine();
@@ -90,6 +93,7 @@ public final class DiagnosticsCompare {
                 }
                 Map<String, long[]> counts = new LinkedHashMap<>();
                 Set<String> crashed = new LinkedHashSet<>();
+                Set<String> unsorted = new LinkedHashSet<>();
                 int number = 2;
                 for (String line = in.readLine(); line != null; line = in.readLine()) {
                     number++;
@@ -102,12 +106,14 @@ public final class DiagnosticsCompare {
                         add(count, cells[7], cells[10], file, number);
                         if (CompilerCrash.CODE.equals(cells[8])) {
                             crashed.add(cells[0]);
+                        } else if (SourceOrder.CODE.equals(cells[8])) {
+                            unsorted.add(cells[0]);
                         }
                     } else {
                         addCounts(count, cells, file, number);
                     }
                 }
-                return new Report(DiagnosticsCompare.pairs(first), counts, crashed);
+                return new Report(DiagnosticsCompare.pairs(first), counts, crashed, unsorted);
             }
         }
 
@@ -284,9 +290,9 @@ public final class DiagnosticsCompare {
     }
 
     /**
-     * Appends a note when the checkout directories differ (javac gets the sources of a module in an order that
-     * follows their absolute paths) and one per module with a {@code compiler.crash} record (javac stopped, its
-     * counts are partial and can depend on that order).
+     * Appends a note when the checkout directories differ, one per module with a {@code compiler.crash} record (javac
+     * stopped: its counts are partial) and one per module with a {@code source.order} record (its sources reached
+     * javac in an order that follows the checkout directory: with a crash, its counts can differ between directories).
      */
     private static void notes(Report a, Report b, Set<String> modules, StringBuilder out) {
         String pathA = a.pairs().get(ReportIdentity.CHECKOUT_PATH);
@@ -298,7 +304,9 @@ public final class DiagnosticsCompare {
                     .append(pathA)
                     .append(" B=")
                     .append(pathB)
-                    .append(" (the counts of a module with a compiler.crash can differ)\n");
+                    .append(" (counts can differ only in a module with a ")
+                    .append(SourceOrder.CODE)
+                    .append(" record)\n");
         }
         modules.stream()
                 .filter(module -> a.crashed().contains(module) || b.crashed().contains(module))
@@ -307,8 +315,21 @@ public final class DiagnosticsCompare {
                         .append(" has a ")
                         .append(CompilerCrash.CODE)
                         .append(" record in ")
-                        .append(a.crashed().contains(module) ? b.crashed().contains(module) ? "A and B" : "A" : "B")
+                        .append(where(module, a.crashed(), b.crashed()))
                         .append(": javac stopped before it checked every source\n"));
+        modules.stream()
+                .filter(module -> a.unsorted().contains(module) || b.unsorted().contains(module))
+                .forEach(module -> out.append("# note: source order follows the checkout directory: ")
+                        .append(module)
+                        .append(" has a ")
+                        .append(SourceOrder.CODE)
+                        .append(" record in ")
+                        .append(where(module, a.unsorted(), b.unsorted()))
+                        .append('\n'));
+    }
+
+    private static String where(String module, Set<String> a, Set<String> b) {
+        return a.contains(module) ? b.contains(module) ? "A and B" : "A" : "B";
     }
 
     /** Appends one row; {@return whether its counts are the same} */

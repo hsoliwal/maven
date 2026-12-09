@@ -46,12 +46,13 @@ class DiagnosticsReportTest {
             "simple",
             "FLOW",
             "off",
+            "sorted",
             "${rootDirectory}",
             "maven-allerrors2-r6",
             "D:/w/my tree");
     private static final String IDENTITY_PAIRS = "; identity.commit=c0ffee; identity.distId=5eed"
             + "; identity.allErrors=true; identity.lint=false; identity.compilePolicy=simple; identity.shouldStop=FLOW"
-            + "; identity.doclint=off; identity.checkoutRoot=${rootDirectory}"
+            + "; identity.doclint=off; identity.sourceOrder=sorted; identity.checkoutRoot=${rootDirectory}"
             + "; info.distDir=maven-allerrors2-r6; info.checkoutPath=D:/w/my_tree";
 
     private static DiagnosticRecord record(String key, String phase, String file, int line, String message) {
@@ -134,7 +135,8 @@ class DiagnosticsReportTest {
         assertTrue(
                 json.contains("\"identity\": {\"commit\": \"c0ffee\", \"distId\": \"5eed\", "
                         + "\"allErrors\": \"true\", \"lint\": \"false\", \"compilePolicy\": \"simple\", "
-                        + "\"shouldStop\": \"FLOW\", \"doclint\": \"off\", \"checkoutRoot\": \"${rootDirectory}\"},"
+                        + "\"shouldStop\": \"FLOW\", \"doclint\": \"off\", \"sourceOrder\": \"sorted\", "
+                        + "\"checkoutRoot\": \"${rootDirectory}\"},"
                         + "\n  \"info\": {\"distDir\": \"maven-allerrors2-r6\", \"checkoutPath\": \"D:/w/my_tree\"},"),
                 json);
         assertEquals(
@@ -153,8 +155,8 @@ class DiagnosticsReportTest {
     void roundFourSelectorLineReadersStillWork() {
         Map<String, String> selectors =
                 new ReportScope(List.of("com.acme.**"), List.of(), List.of(), List.of(), null).describe();
-        ReportIdentity odd =
-                new ReportIdentity("c0ffee", "my dist; r5", true, true, null, null, "pass", "none", null, null);
+        ReportIdentity odd = new ReportIdentity(
+                "c0ffee", "my dist; r5", true, true, null, null, "pass", "sorted", "none", null, null);
         String line = DiagnosticsReport.selectorLine(selectors, odd);
         String roundFour =
                 "# maven-all-errors/2 selectors: packages=com.acme.**; includes=; excludes=; keys=; patterns=";

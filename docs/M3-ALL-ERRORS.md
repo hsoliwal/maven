@@ -80,22 +80,32 @@ The order still matters for the diagnostics of a broken module, which javac repo
 after the other:
 
 - **javac stopped early** (a `compiler.crash` record after errors, see Compiler crashes): only the sources before
-  the crashing one in javac's order report anything. Measured on byte-identical com.synexia sources with dist r4:
-  synexia-indexstring test-compile 275 vs 1,181 roots (lane R2D, `export/CENSUS` vs `export/CLEAN`) and 344 vs 2,114
-  (lane R2E, `export/FULL` vs `export/HEADCLEAN`); the crashing test sits at position 31 vs 484 and 61 vs 860 of
-  1,234 in the `HashSet` order of the two directories, and the last error of each log is in it. Also m3-fast-search
-  and cognix-tools (javac crashes there too in a lane reproduction).
+  the crashing one in javac's order report anything. Measured on byte-identical com.synexia sources with dist r4
+  (maven-compiler-plugin 3.12.1 of `cognix-parent`): synexia-indexstring test-compile 275 vs 1,181 roots (lane R2D,
+  `export/CENSUS` vs `export/CLEAN`) and 344 vs 2,114 (lane R2E, `export/FULL` vs `export/HEADCLEAN`); the crashing
+  test sits at position 31 vs 484 and 61 vs 860 of 1,234 in the `HashSet` order of the two directories, and the last
+  error of each log is in it. Also m3-fast-search and cognix-tools (javac crashes there too in a lane reproduction).
 - **error recovery**: a class declared twice is reported as `duplicate class` on whichever file javac reads second
   (synexia-cpullm 994 vs 992 roots), and some unresolved names are reported once per use in one order and less often
   in another (synexia-code-convergence, synexia-mindex-indexstring-bridge, synexia-beam-cpullm: a few rows).
 
-The `-pl` set, `-T` and the reactor order do not change a module's javac order: it follows the absolute paths of its
-sources. Rules for lanes: compare exact counts only between reports from the same checkout directory
-(`info.checkoutPath`, the comparison notes a difference) and from `clean` builds (a build without `clean` can keep
-class files of an earlier run in `target/classes`); a slice and a full build in one directory give a module the same
-javac input (derived from the mechanism, not yet measured). A module with a `compiler.crash` record has partial counts
-in any comparison (the comparison notes it); fix what javac crashes on first. A path-independent order needs a
-compiler plugin that does not order the sources by a `HashSet` of absolute paths; the fork cannot reorder them.
+The `-pl` set, `-T` and the reactor order do not change a module's javac order: the compiler plugin decides it.
+plexus-compiler 2.15.0 and later (maven-compiler-plugin 3.13.0 and later) sort the absolute paths, which is the same
+order in every directory; 2.14.2 and older iterate a `HashSet` of them. All-errors mode therefore gives
+maven-compiler-plugin 3.10.1 up to 3.12.x plexus-compiler-api, -manager and -javac 2.15.0 as plugin dependencies, the
+set maven-compiler-plugin 3.13.0 ships, as if the POM declared them (`maven.allErrors.sourceOrder=sorted`, the
+default; `plugin` keeps the plugin's own). A plugin whose POM declares a plexus-compiler dependency itself is left
+alone; if the artifacts cannot be resolved the plugin keeps its own (a warning). A module javac stops in then reports
+the same partial rows in every directory, and duplicate classes are reported on the same file. maven-compiler-plugin
+4.x has its own order and is not changed.
+
+Every compiler execution whose plugin still passes the sources in `HashSet` order (older than 3.10.1, a POM-declared
+plexus-compiler older than 2.15.0, `sourceOrder=plugin`, or the artifacts not resolvable) gets one `maven` warning
+record `source.order` naming the plugin and plexus-compiler-api versions. Rules for lanes: compare from `clean` builds
+(a build without `clean` can keep class files of an earlier run in `target/classes`); counts of a module with a
+`source.order` record are exact only between reports from the same checkout directory (`info.checkoutPath`; the
+comparison notes both). A module with a `compiler.crash` record has partial counts in any comparison; fix what javac
+crashes on first.
 
 Long paths are not a cause: a 216-character checkout root (317-character files) gives the same report; the JDK
 prefixes long Windows paths itself.
@@ -119,9 +129,10 @@ directory name.
 | `identity.distId` | the distribution by content: the jar digest of `maven.home` when its `DIST_ID` records the same digest; `MODIFIED` when a jar changed since; `unknown` without `DIST_ID` |
 | `identity.allErrors`, `identity.lint` | whether `--all-errors` and `--lint-all` are on |
 | `identity.compilePolicy`, `identity.shouldStop`, `identity.doclint` | javac policies passed (`none`: javac's default) and the DocLint placement |
+| `identity.sourceOrder` | `sorted` (default) or `plugin`: whether maven-compiler-plugin 3.10.1 to 3.12.x get the sorting plexus-compiler |
 | `identity.checkoutRoot` | how messages lose the checkout directory: `${rootDirectory}`, with `,ignoreCase` on Windows |
 | `info.distDir` | directory name of `maven.home` (informational) |
-| `info.checkoutPath` | absolute checkout root (informational; javac's source order follows it, see Checkout path and source order) |
+| `info.checkoutPath` | absolute checkout root (informational; with a `source.order` record javac's source order follows it, see Checkout path and source order) |
 
 `DIST_ID` sits at the root of every distribution built from this tree (`apache-maven/pom.xml`: `stage-dist-id`
 assembles the distribution into `target/dist-id-stage`, `write-dist-id` runs `DistId` on it, the archives include
@@ -150,7 +161,8 @@ java -cp $MAVEN_HOME/lib/maven-core-*.jar org.apache.maven.lifecycle.internal.al
 names no commit, names no distribution content (`identity.distId` `unknown` or `MODIFIED`), or differs in any
 identity value or in the checkout-root normalisation; `info.*` pairs never refuse. Otherwise it prints the shared
 identity, a `# note:` per selector that differs, one when the checkout directories differ, one per module with a
-`compiler.crash` record (from `DIAGNOSTICS.tsv` only: partial counts), and one row per module with roots, cascades
+`compiler.crash` record (partial counts) and one per module with a `source.order` record (its order follows the
+checkout directory), both from `DIAGNOSTICS.tsv` only, and one row per module with roots, cascades
 and warnings of A and B and their delta (B - A), then `(total)`. Exit status 0: same counts, 1: counts differ, 3:
 usage or read error.
 
@@ -202,6 +214,7 @@ selector set is the first line of `DIAGNOSTICS.tsv`, and out-of-scope counts are
 | `maven.allErrors.patterns` | census rule table (`id, category, name, regex, canonical_candidate, caveat`); rows get the ids of rules matching their source line (`maven.allErrors.patternContext` = lines around it); adds `BY_PATTERN.tsv` |
 | `maven.allErrors.shouldStop` | javac `should-stop.ifError` policy, default `FLOW`; `none` keeps javac's default |
 | `maven.allErrors.compilePolicy` | javac `compilePolicy`, default `simple`; `none` keeps javac's default (`bytodo`) |
+| `maven.allErrors.sourceOrder` | `sorted` (default): maven-compiler-plugin 3.10.1 to 3.12.x get plexus-compiler 2.15.0, which sorts the sources; `plugin` keeps each plugin's own order |
 
 ## Builders and compilers
 

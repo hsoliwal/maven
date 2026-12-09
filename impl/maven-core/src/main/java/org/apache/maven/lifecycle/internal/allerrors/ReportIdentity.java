@@ -48,11 +48,13 @@ import java.util.Properties;
  * @param compilePolicy the javac compile policy passed, {@code none} for javac's default
  * @param shouldStop the javac should-stop policy passed, {@code none} for javac's default
  * @param doclint where DocLint runs: {@code pass}, {@code inline} or {@code off}
+ * @param sourceOrder the source order of maven-compiler-plugin 3.x: {@code sorted} or {@code plugin}
+ *     ({@link SourceOrder})
  * @param checkoutRoot how messages are made independent of the checkout directory ({@link CheckoutRoot#describe()})
  * @param distDir informational: the directory name of {@code maven.home}, else {@code unknown}
- * @param checkoutPath informational: the absolute checkout root; javac gets the sources of a module in an order
- *     that follows their absolute paths, so a module whose compilation javac stops early can report other rows in
- *     another checkout directory ({@code docs/M3-ALL-ERRORS.md}), else {@code unknown}
+ * @param checkoutPath informational: the absolute checkout root, else {@code unknown}; with the plugin's own source
+ *     order javac can get the sources of a module in an order that follows their absolute paths, so a module whose
+ *     compilation javac stops early can report other rows in another checkout directory ({@link SourceOrder})
  */
 record ReportIdentity(
         String commit,
@@ -62,6 +64,7 @@ record ReportIdentity(
         String compilePolicy,
         String shouldStop,
         String doclint,
+        String sourceOrder,
         String checkoutRoot,
         String distDir,
         String checkoutPath) {
@@ -70,6 +73,7 @@ record ReportIdentity(
     static final String CHECKOUT_ROOT = PREFIX + "checkoutRoot";
     static final String COMMIT = PREFIX + "commit";
     static final String DIST_ID = PREFIX + "distId";
+    static final String SOURCE_ORDER = PREFIX + "sourceOrder";
     static final String DIST_DIR = INFO_PREFIX + "distDir";
     static final String CHECKOUT_PATH = INFO_PREFIX + "checkoutPath";
     static final String UNKNOWN = "unknown";
@@ -87,6 +91,7 @@ record ReportIdentity(
         pairs.put(PREFIX + "compilePolicy", token(compilePolicy != null ? compilePolicy : NONE));
         pairs.put(PREFIX + "shouldStop", token(shouldStop != null ? shouldStop : NONE));
         pairs.put(PREFIX + "doclint", token(doclint));
+        pairs.put(SOURCE_ORDER, token(sourceOrder));
         pairs.put(CHECKOUT_ROOT, token(checkoutRoot));
         return pairs;
     }

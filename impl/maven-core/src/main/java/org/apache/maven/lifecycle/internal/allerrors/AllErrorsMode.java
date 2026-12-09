@@ -56,6 +56,13 @@ public final class AllErrorsMode {
      */
     public static final String COMPILE_POLICY = "maven.allErrors.compilePolicy";
 
+    /**
+     * Source order of maven-compiler-plugin 3.x: {@code sorted} (default) gives plugins up to 3.12.1 the plexus-compiler
+     * of 3.13.0, which passes sources to javac in sorted order, so the order no longer follows the checkout directory;
+     * {@code plugin} keeps each plugin's own ({@link SourceOrder}).
+     */
+    public static final String SOURCE_ORDER = "maven.allErrors.sourceOrder";
+
     /** Report scope: comma-separated package globs ({@code *} one segment, {@code **} any number of segments). */
     public static final String PACKAGES = "maven.allErrors.packages";
 
@@ -189,6 +196,7 @@ public final class AllErrorsMode {
                 compilePolicy(session),
                 shouldStop(session),
                 doclint(session),
+                SourceOrder.of(session),
                 root.describe(),
                 ReportIdentity.distName(mavenHome),
                 rootPath != null ? rootPath.toString() : null);

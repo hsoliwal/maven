@@ -98,6 +98,7 @@ class DistIdTest {
                 "simple",
                 "FLOW",
                 "off",
+                "sorted",
                 CheckoutRoot.TOKEN,
                 ReportIdentity.distName(home.toString()),
                 temp.toString());

@@ -76,6 +76,7 @@ class ReportIdentityTest {
                         "identity.compilePolicy",
                         "identity.shouldStop",
                         "identity.doclint",
+                        "identity.sourceOrder",
                         "identity.checkoutRoot"),
                 List.copyOf(pairs.keySet()));
         assertEquals(DistId.digest(home), pairs.get(ReportIdentity.DIST_ID), "the dist is named by its jars");
@@ -88,6 +89,7 @@ class ReportIdentityTest {
         assertEquals("none", pairs.get("identity.compilePolicy"), "javac's default");
         assertEquals("FLOW", pairs.get("identity.shouldStop"));
         assertEquals("pass", pairs.get("identity.doclint"));
+        assertEquals("sorted", pairs.get(ReportIdentity.SOURCE_ORDER), "the default");
         assertEquals(CheckoutRoot.TOKEN, pairs.get(ReportIdentity.CHECKOUT_ROOT));
         assertTrue(pairs.get(ReportIdentity.COMMIT).matches("[0-9a-f]{40}|NON_CANONICAL|unknown"), pairs.toString());
         assertFalse(pairs.toString().contains(temp.getFileName().toString()), "no path: " + pairs);
@@ -100,8 +102,9 @@ class ReportIdentityTest {
         assertEquals(ReportIdentity.UNKNOWN, ReportIdentity.distName(null));
         assertEquals(
                 ReportIdentity.UNKNOWN, ReportIdentity.distName(temp.getRoot().toString()));
-        Map<String, String> pairs =
-                new ReportIdentity(null, "my dist;1", true, false, null, null, "off", "none", null, null).pairs();
+        Map<String, String> pairs = new ReportIdentity(
+                        null, "my dist;1", true, false, null, null, "off", "sorted", "none", null, null)
+                .pairs();
         assertEquals(ReportIdentity.UNKNOWN, pairs.get(ReportIdentity.COMMIT));
         assertEquals("my_dist_1", pairs.get(ReportIdentity.DIST_ID));
         assertEquals("none", pairs.get("identity.compilePolicy"));
