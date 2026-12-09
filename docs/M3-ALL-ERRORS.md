@@ -47,6 +47,11 @@ the code `compiler.crash`; its module fails like one with compile errors. This c
 The message gives what was logged and then the causes (`... | caused by: java.util.ServiceConfigurationError:
 com.sun.source.util.Plugin: Provider com.acme.MissingPlugin not found`).
 
+A module whose compile failed (any `javac` error record, including `compiler.crash`, in `compile` or `test-compile`,
+or a compiler mojo failure) never reports `SUCCESS`: its deferred failure is realised at the latest at the module's
+end, and if a builder still ends it as a success, the end of the session turns that into a failure in the reactor
+summary, the report (`DIAGNOSTICS.json` module status) and the exit code.
+
 ## Gates and linters
 
 Every mojo failure outside `install`/`deploy` is recorded and deferred (`maven.allErrors.gates`: comma-separated

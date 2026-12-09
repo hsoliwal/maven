@@ -50,7 +50,10 @@ import java.util.stream.Collectors;
 import org.apache.maven.api.Session;
 import org.apache.maven.api.SessionData;
 import org.apache.maven.eventspy.AbstractEventSpy;
+import org.apache.maven.execution.BuildFailure;
+import org.apache.maven.execution.BuildSuccess;
 import org.apache.maven.execution.ExecutionEvent;
+import org.apache.maven.execution.MavenExecutionResult;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.execution.MojoExecutionEvent;
 import org.apache.maven.execution.MojoExecutionListener;
@@ -835,6 +838,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         }
         List<DiagnosticRecord> records = new ArrayList<>(state.records);
         Set<String> failed = new HashSet<>(state.failed);
+        failed.addAll(compileFailures(state, session, projects, records));
         records.stream()
                 .filter(r -> r.isError() && !GateReports.LINT_TOOLS.contains(r.tool()))
                 .forEach(r -> failed.add(r.projectKey()));
@@ -961,6 +965,40 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         } else {
             LOGGER.info(line);
         }
+    }
+
+    /**
+     * A module whose compile failed never ends as a success: a module with a javac error record or a pending compiler
+     * error or failure that its builder still recorded as {@link BuildSuccess} (its deferred failure was never
+     * realised) gets a {@link BuildFailure} and the session result its exception, so that the reactor summary (logged
+     * after this event), the report and the exit code say FAILED.
+     *
+     * @return the keys of all modules whose compile failed
+     */
+    static Set<String> compileFailures(
+            State state, MavenSession session, List<MavenProject> projects, List<DiagnosticRecord> records) {
+        Set<String> keys = new HashSet<>(state.mainCompileFailed);
+        state.pending.forEach((key, count) -> {
+            if (count.get() > 0) {
+                keys.add(key);
+            }
+        });
+        records.stream().filter(r -> r.isError() && "javac".equals(r.tool())).forEach(r -> keys.add(r.projectKey()));
+        MavenExecutionResult result = session.getResult();
+        for (MavenProject project : projects) {
+            if (keys.contains(key(project))
+                    && result != null
+                    && result.getBuildSummary(project) instanceof BuildSuccess success) {
+                AllErrorsDeferredException failure = new AllErrorsDeferredException("all-errors: "
+                        + state.module(project) + " has compiler errors but its build ended as a success; it fails"
+                        + " now; see " + state.reportDirectory.resolve(DiagnosticsReport.TSV));
+                result.addBuildSummary(
+                        new BuildFailure(project, success.getExecTime(), success.getWallTime(), failure));
+                result.addException(failure);
+                LOGGER.error(failure.getMessage());
+            }
+        }
+        return keys;
     }
 
     /** Writes the fix-pack when requested; {@return the summary line suffix, empty without a fix-pack} */
