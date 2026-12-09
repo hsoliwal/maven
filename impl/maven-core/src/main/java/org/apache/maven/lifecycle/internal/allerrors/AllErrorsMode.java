@@ -46,6 +46,15 @@ public final class AllErrorsMode {
     /** javac {@code should-stop.ifError} policy, {@code FLOW} by default; {@code none} leaves javac's default. */
     public static final String SHOULD_STOP = "maven.allErrors.shouldStop";
 
+    /**
+     * javac {@code compilePolicy}, {@code simple} by default: a compilation with errors writes no class file, so the
+     * classes that tests and dependants see do not depend on the order javac gets the sources in (with javac's
+     * default {@code bytodo}, class files are written up to the first class with an error, and some
+     * maven-compiler-plugin versions pass the sources in hash order of their absolute paths). {@code none} leaves
+     * javac's default.
+     */
+    public static final String COMPILE_POLICY = "maven.allErrors.compilePolicy";
+
     /** Report scope: comma-separated package globs ({@code *} one segment, {@code **} any number of segments). */
     public static final String PACKAGES = "maven.allErrors.packages";
 
@@ -93,6 +102,8 @@ public final class AllErrorsMode {
     public static final String LINT_TESTS = "maven.allErrors.lintTests";
 
     static final String DEFAULT_SHOULD_STOP = "FLOW";
+
+    static final String DEFAULT_COMPILE_POLICY = "simple";
 
     private AllErrorsMode() {}
 
@@ -147,6 +158,16 @@ public final class AllErrorsMode {
         }
         String policy = value.trim().toUpperCase(Locale.ROOT);
         return policy.equals("NONE") ? null : policy;
+    }
+
+    /** {@return the javac compile policy to pass, or {@code null} to pass none} */
+    static String compilePolicy(MavenSession session) {
+        String value = property(session, COMPILE_POLICY);
+        if (value == null || value.isBlank()) {
+            return DEFAULT_COMPILE_POLICY;
+        }
+        String policy = value.trim().toLowerCase(Locale.ROOT);
+        return policy.equals("none") ? null : policy;
     }
 
     /** {@return the comma-separated values of a property, trimmed, without empty entries} */

@@ -39,7 +39,9 @@ import org.apache.maven.project.MavenProject;
 /**
  * Rewrites the effective configuration of {@code maven-compiler-plugin} {@code compile}/{@code testCompile} in
  * all-errors mode: compiler failure deferred ({@code failOnError=false}), javac error and warning limits lifted,
- * javac kept going after the first failing stage ({@code -XDshould-stop.ifError}) and, with lint-all, every lint.
+ * javac kept going after the first failing stage ({@code -XDshould-stop.ifError}), no class file written by a
+ * compilation with errors ({@code -XDcompilePolicy=simple}, so the result does not depend on the source order) and,
+ * with lint-all, every lint.
  * Only parameters the plugin declares are touched; added {@code compilerArgs} come last so they win over earlier
  * values of the same javac option, and are added once. With lint-all the configured linters also cover test sources
  * and every priority ({@link #LINTER_PARAMETERS}).
@@ -69,8 +71,9 @@ public final class AllErrorsMojoConfigurer {
      * @param lint whether lint-all is on
      * @param shouldStop javac {@code should-stop.ifError} policy, or {@code null}
      * @param doclintInline whether {@code -Xdoclint:all} goes into the compilation itself (else a separate pass)
+     * @param compilePolicy javac {@code compilePolicy}, or {@code null}
      */
-    record Options(boolean javac, boolean lint, String shouldStop, boolean doclintInline) {}
+    record Options(boolean javac, boolean lint, String shouldStop, boolean doclintInline, String compilePolicy) {}
 
     private AllErrorsMojoConfigurer() {}
 
@@ -113,7 +116,8 @@ public final class AllErrorsMojoConfigurer {
                 "javac".equals(compilerId),
                 AllErrorsMode.isLint(session),
                 AllErrorsMode.shouldStop(session),
-                "inline".equals(AllErrorsMode.doclint(session)));
+                "inline".equals(AllErrorsMode.doclint(session)),
+                AllErrorsMode.compilePolicy(session));
         execution.setConfiguration(rewrite(configuration, options, declared::containsKey));
     }
 
@@ -199,6 +203,9 @@ public final class AllErrorsMojoConfigurer {
         arguments.addAll(List.of("-Xmaxerrs", UNLIMITED, "-Xmaxwarns", UNLIMITED));
         if (options.shouldStop() != null) {
             arguments.add("-XDshould-stop.ifError=" + options.shouldStop());
+        }
+        if (options.compilePolicy() != null) {
+            arguments.add("-XDcompilePolicy=" + options.compilePolicy());
         }
         if (options.lint()) {
             arguments.add("-Xlint:all");

@@ -22,6 +22,7 @@ mvn -Dmaven.allErrors=true verify                # same core behaviour without t
 | Module downstream of a failed module | skipped (also with `-fae`) | built against whatever upstream output exists; its errors naming symbols of an upstream module with broken output are marked `cascade` |
 | javac error/warning limit | 100 each | unlimited (`-Xmaxerrs`/`-Xmaxwarns 2147483647`) |
 | javac after a syntax/attribution error | stops before flow analysis | `-XDshould-stop.ifError=FLOW`: flow errors (missing return, unreachable code) are reported too |
+| Class files of a compilation with errors | those of the classes javac finished before its first error, in its source order | none (`-XDcompilePolicy=simple`), so tests and dependants see the same classes on every checkout path |
 | Compiler failure | aborts the module at `compile` | deferred: `test-compile` still runs; the module fails before its first mojo after `test-compile` or at its end |
 | Gate failure (checkstyle, pmd, spotless, license, enforcer, antrun, ..., also tests) | aborts the module, e.g. before `compile` | deferred: compilation, tests and later gates still run; the module fails before `install`/`deploy` or at its end |
 | Diagnostics | log lines | `target/all-errors/DIAGNOSTICS.tsv` and `.json` of the top-level project, plus `BY_PACKAGE.tsv`, `BY_KEY.tsv`, `BY_TOOL.tsv` |
@@ -51,6 +52,23 @@ A module whose compile failed (any `javac` error record, including `compiler.cra
 or a compiler mojo failure) never reports `SUCCESS`: its deferred failure is realised at the latest at the module's
 end, and if a builder still ends it as a success, the end of the session turns that into a failure in the reactor
 summary, the report (`DIAGNOSTICS.json` module status) and the exit code.
+
+## Checkout path and source order
+
+The same sources give the same report in every checkout directory. javac's default policy (`bytodo`) attributes,
+flow-analyses and writes one class after the other and stops writing class files at the first class with an error,
+so which classes of a broken module reach `target/classes` depends on the order of its sources. maven-compiler-plugin
+up to 3.12.x (plexus-compiler 2.14 and older) passes the sources in `HashSet` order of their absolute paths, a
+different order for every checkout directory; tests and dependants of a broken module then compiled against a
+different subset of its classes and reported different errors (measured: one module 1,274 vs 457 root errors for
+identical content in two directories). All-errors mode therefore passes `-XDcompilePolicy=simple`: every class is
+attributed and flow-analysed first, and a compilation with errors writes no class file. Its tests and dependants find
+none of its classes; their errors naming its packages or top-level types are `cascade`, errors about its nested types,
+members and supertypes (for example `method does not override or implement a method from a supertype`) are not
+recognised as such and stay roots.
+
+Long paths are not a cause: a 216-character checkout root (317-character files) gives the same report; the JDK
+prefixes long Windows paths itself.
 
 ## Gates and linters
 
@@ -96,6 +114,7 @@ selector set is the first line of `DIAGNOSTICS.tsv`, and out-of-scope counts are
 | `maven.allErrors.keys` | diagnostic-key globs, `*` any text, e.g. `compiler.err.*` |
 | `maven.allErrors.patterns` | census rule table (`id, category, name, regex, canonical_candidate, caveat`); rows get the ids of rules matching their source line (`maven.allErrors.patternContext` = lines around it); adds `BY_PATTERN.tsv` |
 | `maven.allErrors.shouldStop` | javac `should-stop.ifError` policy, default `FLOW`; `none` keeps javac's default |
+| `maven.allErrors.compilePolicy` | javac `compilePolicy`, default `simple`; `none` keeps javac's default (`bytodo`) |
 
 ## Builders and compilers
 
