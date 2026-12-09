@@ -37,6 +37,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -69,6 +70,8 @@ import org.slf4j.LoggerFactory;
  * <ul>
  *   <li>compiler: the Maven-3-API compiler mojo's {@link Log} is wrapped before it runs; each error/warning it logs
  *       is parsed by {@link CompilerMessageParser};</li>
+ *   <li>compiler crashes: an execution without an error diagnostic that failed, logged a non-diagnostic error or
+ *       left a javac crash report on standard error is one {@link CompilerCrash#CODE} error;</li>
  *   <li>tests: surefire {@code test} and failsafe {@code integration-test} reports written by the execution;</li>
  *   <li>other failures: one {@code maven} record per failed mojo or module.</li>
  * </ul>
@@ -124,6 +127,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         final Set<String> broken = ConcurrentHashMap.newKeySet();
         final Set<String> reportsRead = ConcurrentHashMap.newKeySet();
         final Set<String> gateRows = ConcurrentHashMap.newKeySet();
+        final Map<String, CompilerCrash.Run> compilerRuns = new ConcurrentHashMap<>();
         final boolean concurrent;
         final List<Pattern> gates;
 
@@ -236,11 +240,13 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
             realize(state, project, describe(execution), phase);
         }
         Mojo mojo = event.getMojo();
-        if (AllErrorsMojoConfigurer.isCompiler(execution) && mojo != null) {
-            Log log = mojo.getLog();
+        if (AllErrorsMojoConfigurer.isCompiler(execution)) {
+            state.compilerRuns.put(executionKey(project, execution), new CompilerCrash.Run());
+            StderrCapture.begin();
+            Log log = mojo != null ? mojo.getLog() : null;
             if (log != null && !(log instanceof CapturingLog)) {
                 mojo.setLog(new CapturingLog(
-                        log, (severity, text) -> onCompilerMessage(state, project, phase, severity, text)));
+                        log, (severity, text) -> onCompilerMessage(state, project, execution, severity, text)));
             }
         }
         if (testTool(execution) != null) {
@@ -390,8 +396,8 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                 || !AllErrorsMojoConfigurer.isCompiler(execution)) {
             return log;
         }
-        String phase = phase(execution);
-        return new V4CapturingLog(log, (severity, text) -> onCompilerMessage(state, project, phase, severity, text));
+        return new V4CapturingLog(
+                log, (severity, text) -> onCompilerMessage(state, project, execution, severity, text));
     }
 
     @Override
@@ -427,23 +433,89 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         }
     }
 
+    /**
+     * Records one error or warning text of a compiler execution: a diagnostic becomes a record; an error text that
+     * is not a diagnostic is kept for {@link #compilerCrashed(State, MavenProject, MojoExecution, Exception)}.
+     */
     private static void onCompilerMessage(
-            State state, MavenProject project, String phase, String severity, String text) {
-        CompilerMessageParser.parse(text, severity)
-                .ifPresent(parsed -> state.addCompiler(new DiagnosticRecord(
-                        key(project),
-                        state.module(project),
-                        phase,
-                        "javac",
-                        state.relative(absolute(project, parsed.file(), true)),
-                        parsed.line(),
-                        parsed.column(),
-                        parsed.severity(),
-                        parsed.code(),
-                        parsed.message(),
-                        false,
-                        null,
-                        null)));
+            State state, MavenProject project, MojoExecution execution, String severity, String text) {
+        CompilerCrash.Run run =
+                state.compilerRuns.computeIfAbsent(executionKey(project, execution), k -> new CompilerCrash.Run());
+        Optional<CompilerMessageParser.Parsed> diagnostic = CompilerMessageParser.parse(text, severity);
+        if (diagnostic.isEmpty()) {
+            if (DiagnosticRecord.ERROR.equals(severity)) {
+                run.text(text);
+            }
+            return;
+        }
+        CompilerMessageParser.Parsed parsed = diagnostic.get();
+        DiagnosticRecord record = new DiagnosticRecord(
+                key(project),
+                state.module(project),
+                phase(execution),
+                "javac",
+                state.relative(absolute(project, parsed.file(), true)),
+                parsed.line(),
+                parsed.column(),
+                parsed.severity(),
+                parsed.code(),
+                parsed.message(),
+                false,
+                null,
+                null);
+        state.addCompiler(record);
+        if (record.isError()) {
+            run.error();
+        }
+    }
+
+    /**
+     * Ends a compiler execution and records it as one {@link CompilerCrash#CODE} error if it crashed: no error
+     * diagnostic, and a failure, an error text that is not a diagnostic, or a javac crash report on standard error.
+     * Without a failure the record is a pending COMPILE error, so the module fails; a failure fails it by itself.
+     *
+     * @return whether a crash was recorded
+     */
+    private static boolean compilerCrashed(
+            State state, MavenProject project, MojoExecution execution, Exception failure) {
+        CompilerCrash.Run run = state.compilerRuns.remove(executionKey(project, execution));
+        String stderr = StderrCapture.end();
+        Throwable cause = failure != null && !deferred(failure) ? cause(failure) : null;
+        if (run == null || (failure != null && cause == null) || !CompilerCrash.crashed(run, stderr, cause)) {
+            return false;
+        }
+        String key = key(project);
+        DiagnosticRecord record = new DiagnosticRecord(
+                key,
+                state.module(project),
+                phase(execution),
+                "javac",
+                null,
+                0,
+                0,
+                DiagnosticRecord.ERROR,
+                CompilerCrash.CODE,
+                CompilerCrash.message(run.texts(), stderr, cause),
+                false,
+                null,
+                null);
+        if (cause == null) {
+            state.addCompiler(record);
+        } else {
+            state.add(record);
+            state.broken.add(key);
+            if ("compile".equals(record.phase())) {
+                state.mainCompileFailed.add(key);
+            }
+            state.toolRecorded.add(key);
+        }
+        LOGGER.error(
+                "all-errors: the compiler crashed in {} of {}; recorded as {}: {}",
+                describe(execution),
+                state.module(project),
+                CompilerCrash.CODE,
+                record.message());
+        return true;
     }
 
     /**
@@ -479,6 +551,10 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         if (project == null || execution == null) {
             return;
         }
+        boolean compiler = AllErrorsMojoConfigurer.isCompiler(execution);
+        if (compiler && compilerCrashed(state, project, execution, failure)) {
+            return;
+        }
         String key = key(project);
         String tool = testTool(execution);
         int testRecords = tool != null ? readTestReports(state, session, project, execution, tool) : 0;
@@ -490,7 +566,6 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
             return;
         }
         Throwable cause = cause(failure);
-        boolean compiler = AllErrorsMojoConfigurer.isCompiler(execution);
         String name = compiler ? "javac" : GateReports.tool(execution.getArtifactId(), execution.getGoal());
         List<String> rules = "enforcer".equals(name) ? GateReports.enforcerRules(cause.getMessage()) : List.of();
         for (String rule : rules.isEmpty() ? List.of(cause.getClass().getName()) : rules) {
@@ -750,6 +825,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
     }
 
     private static void finish(State state, MavenSession session) throws IOException {
+        StderrCapture.uninstall();
         List<MavenProject> projects = session.getProjects() != null ? session.getProjects() : List.of();
         Map<String, MavenProject> byKey = new HashMap<>();
         Map<String, Integer> reactorOrder = new HashMap<>();
@@ -799,7 +875,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         for (CascadeClassifier.Classified item : classified) {
             DiagnosticRecord record = item.record();
             String file = DiagnosticRecord.NONE.equals(record.file()) ? null : record.file();
-            Path source = file != null ? state.root.resolve(file) : null;
+            Path source = sourcePath(state.root, file);
             String code = DiagnosticRecord.NONE.equals(record.code()) ? null : record.code();
             if (code == null && "javac".equals(record.tool())) {
                 code = keys.resolve(record.severity(), record.message()).orElse(null);
@@ -913,6 +989,21 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         FixPack.Summary pack = FixPack.write(directory, state.root, entries, moduleDirectories, settings);
         return " | fix-pack: chunks=" + pack.chunks() + " files=" + pack.files() + " roots=" + pack.roots()
                 + " cascades=" + pack.cascades() + " dir=" + pack.directory();
+    }
+
+    /**
+     * {@return a record's file resolved against the root directory, or {@code null} without a file or when the
+     * reported text is not a path on this platform: one odd record must not cost the whole report}
+     */
+    static Path sourcePath(Path root, String file) {
+        if (file == null) {
+            return null;
+        }
+        try {
+            return root.resolve(file);
+        } catch (InvalidPathException e) {
+            return null;
+        }
     }
 
     /** {@return the file relative to its module directory, or {@code null} if it is not under it} */

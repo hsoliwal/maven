@@ -30,6 +30,7 @@ import javax.tools.ToolProvider;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
@@ -73,6 +74,7 @@ final class DoclintPass {
      * @param execution the compiler execution ({@code compile} or {@code testCompile})
      * @return the DocLint findings; empty when there is nothing to check or javac is not available
      * @throws IOException if the sources cannot be listed
+     * @throws IllegalStateException if javac crashed in the pass
      */
     static List<GateReports.Finding> run(MavenSession session, MavenProject project, MojoExecution execution)
             throws IOException {
@@ -101,9 +103,14 @@ final class DoclintPass {
         List<GateReports.Finding> findings = new ArrayList<>();
         Charset charset = charset(parameter(session, execution, "encoding"));
         DiagnosticListener<JavaFileObject> listener = diagnostic -> keep(diagnostic, findings);
+        // javac's own output (a crash report) goes here, not to System.err, where it would count as the compile's
+        StringWriter out = new StringWriter();
         try (StandardJavaFileManager files = javac.getStandardFileManager(listener, Locale.ROOT, charset)) {
-            javac.getTask(null, files, listener, options, null, files.getJavaFileObjectsFromFiles(sources))
+            javac.getTask(out, files, listener, options, null, files.getJavaFileObjectsFromFiles(sources))
                     .call();
+        }
+        if (CompilerCrash.isJavacCrash(out.toString())) {
+            throw new IllegalStateException("javac crashed: " + CompilerCrash.message(List.of(), out.toString(), null));
         }
         return findings;
     }

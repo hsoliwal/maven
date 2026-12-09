@@ -28,8 +28,9 @@ import org.apache.maven.api.plugin.Log;
 
 /**
  * Tee for the Maven 4 API mojo {@link Log}: forwards everything to the delegate and passes each error and warning
- * text, with its severity, to a consumer (the Maven-4-API compiler plugin logs every javac diagnostic through it).
- * Output, levels and order of the original log are not altered.
+ * text, with its severity, to a consumer (the Maven-4-API compiler plugin logs every javac diagnostic through it);
+ * an error-level throwable is handed over as its cause chain. Output, levels and order of the original log are not
+ * altered.
  */
 final class V4CapturingLog implements Log {
     private final Log delegate;
@@ -43,6 +44,13 @@ final class V4CapturingLog implements Log {
     private void capture(String severity, Object content) {
         if (content != null) {
             sink.accept(severity, content.toString());
+        }
+    }
+
+    /** An error-level throwable is kept as its cause chain: the only text a crashing compiler may log. */
+    private void capture(Throwable error) {
+        if (error != null) {
+            sink.accept(DiagnosticRecord.ERROR, CompilerCrash.describe(error));
         }
     }
 
@@ -186,11 +194,13 @@ final class V4CapturingLog implements Log {
     @Override
     public void error(CharSequence content, Throwable error) {
         capture(DiagnosticRecord.ERROR, content);
+        capture(error);
         delegate.error(content, error);
     }
 
     @Override
     public void error(Throwable error) {
+        capture(error);
         delegate.error(error);
     }
 
@@ -205,6 +215,7 @@ final class V4CapturingLog implements Log {
     public void error(Supplier<String> content, Throwable error) {
         String text = content != null ? content.get() : null;
         capture(DiagnosticRecord.ERROR, text);
+        capture(error);
         delegate.error(() -> text, error);
     }
 }

@@ -32,6 +32,21 @@ For javac, `code` is the diagnostic key (for example `compiler.err.cant.resolve.
 JDK's own message templates because maven-compiler-plugin 3.x does not pass `Diagnostic.getCode()` on; for linters it
 is the rule.
 
+## Compiler crashes
+
+A compile that ends without a single error diagnostic although it did not succeed is one `javac` error record with
+the code `compiler.crash`; its module fails like one with compile errors. This covers:
+
+- an exception inside javac, for example `java.util.ServiceConfigurationError` while javac loads a `Plugin` or
+  annotation processor that a `META-INF/services` file names but that cannot be loaded. javac prints its crash report
+  instead of a diagnostic. maven-compiler-plugin 3.x then logs only `An unknown compilation problem occurred`; the
+  report goes to standard error, which is kept per compiler execution (a tee on `System.err`, all-errors mode only);
+- a compiler that throws out of the mojo (for example an annotation processor that throws);
+- any error the compiler mojo logs that is not a diagnostic.
+
+The message gives what was logged and then the causes (`... | caused by: java.util.ServiceConfigurationError:
+com.sun.source.util.Plugin: Provider com.acme.MissingPlugin not found`).
+
 ## Gates and linters
 
 Every mojo failure outside `install`/`deploy` is recorded and deferred (`maven.allErrors.gates`: comma-separated

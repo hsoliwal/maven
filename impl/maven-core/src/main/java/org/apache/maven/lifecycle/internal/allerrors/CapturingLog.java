@@ -27,7 +27,8 @@ import org.apache.maven.plugin.logging.Log;
 
 /**
  * Passes every call to the mojo's own {@link Log} unchanged and hands each warning and error text, with its
- * severity, to a consumer. Output, levels and order of the original log are not altered.
+ * severity, to a consumer; an error-level throwable is handed over as its cause chain. Output, levels and order of
+ * the original log are not altered.
  */
 final class CapturingLog implements Log {
     private final Log delegate;
@@ -45,6 +46,13 @@ final class CapturingLog implements Log {
     private void capture(String severity, CharSequence content) {
         if (content != null) {
             sink.accept(severity, content.toString());
+        }
+    }
+
+    /** An error-level throwable is kept as its cause chain: the only text a crashing compiler may log. */
+    private void capture(Throwable error) {
+        if (error != null) {
+            sink.accept(DiagnosticRecord.ERROR, CompilerCrash.describe(error));
         }
     }
 
@@ -125,10 +133,12 @@ final class CapturingLog implements Log {
     public void error(CharSequence content, Throwable error) {
         delegate.error(content, error);
         capture(DiagnosticRecord.ERROR, content);
+        capture(error);
     }
 
     @Override
     public void error(Throwable error) {
         delegate.error(error);
+        capture(error);
     }
 }

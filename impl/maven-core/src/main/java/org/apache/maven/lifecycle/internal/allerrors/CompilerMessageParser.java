@@ -32,7 +32,8 @@ import java.util.regex.Pattern;
  * {@code compiler.err.cant.resolve.location: kindname.class, Missing, , , (...)}; the key becomes the code and the
  * rest the message. The Maven-4-API compiler plugin logs {@code message} followed by a line
  * {@code at path[line,column]} (path relative to the root directory, possibly with ANSI styles); that form is read
- * too. Text that has neither a source position nor a javac key is not a diagnostic.
+ * too, unless the last line is a stack frame ({@code at java.base/...Foo.bar(Foo.java:1)}: a javac crash report).
+ * Text that has neither a source position nor a javac key is not a diagnostic.
  */
 final class CompilerMessageParser {
     private static final Pattern POSITIONED = Pattern.compile("^(.+?):\\[(\\d+)(?:,(\\d+))?] (.*)$", Pattern.DOTALL);
@@ -42,7 +43,8 @@ final class CompilerMessageParser {
     private static final Pattern WINDOWS_URI_PATH = Pattern.compile("^/[A-Za-z]:/.*");
     private static final Pattern ANSI = Pattern.compile("\\x1B\\[[0-9;]*m");
     private static final Pattern V4 =
-            Pattern.compile("^(.*?)\\R[ \\t]+at (.+?)(?:\\[(\\d*)(?:,(\\d+))?])?\\s*$", Pattern.DOTALL);
+            Pattern.compile("^(.*?)\\R[ \\t]+at ([^\\r\\n]+?)(?:\\[(\\d*)(?:,(\\d+))?])?\\s*$", Pattern.DOTALL);
+    private static final Pattern STACK_FRAME = Pattern.compile("^\\S+\\([^()]*\\)$");
 
     /**
      * One parsed compiler message.
@@ -76,7 +78,7 @@ final class CompilerMessageParser {
         Matcher v4 = V4.matcher(body);
         Matcher positioned = POSITIONED.matcher(body);
         Matcher fileOnly = FILE_ONLY.matcher(body);
-        if (v4.matches()) {
+        if (v4.matches() && !STACK_FRAME.matcher(v4.group(2).strip()).matches()) {
             file = v4.group(2).strip();
             line = v4.group(3) != null && !v4.group(3).isEmpty() ? Integer.parseInt(v4.group(3)) : 0;
             column = v4.group(4) != null ? Integer.parseInt(v4.group(4)) : 0;
