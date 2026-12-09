@@ -37,6 +37,7 @@ jobs:
           git status --porcelain | tee "$RUNNER_TEMP/m3-report-conservation/INITIAL_STATUS.txt"
           test ! -s "$RUNNER_TEMP/m3-report-conservation/INITIAL_STATUS.txt"
       - name: Qualify exact source-bound mechanical recipe replay
+        id: source_proof
         shell: bash
         run: |
           set -euo pipefail
@@ -77,7 +78,16 @@ jobs:
             "$RUNNER_TEMP/m3-report-conservation/replayed-reactor-conservation.java" \
             | tee "$RUNNER_TEMP/m3-report-conservation/SOURCE_SHA256.txt"
           echo "SOURCE_PREIMAGE_EXACT_POSTIMAGE_MATCH=PASS"
+      - name: Check native receipt admission before either Maven invocation
+        id: prepare_receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          verifier=tools/code-recipes/src/test/scripts/verify_lint_native_receipts.py
+          python3 "$verifier" --self-test
+          python3 "$verifier" --prepare
       - name: Execute the actual OpenRewrite Maven recipe test on exact source
+        id: rewrite
         shell: bash
         run: |
           set -euo pipefail
@@ -85,11 +95,28 @@ jobs:
             -Dtest=LintAllReportConservationRecipeTest test \
             2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/REWRITE_TEST.log"
       - name: Compile Maven CLI and execute full original test closure
+        id: cli
+        # Collect independent CLI results even if Rewrite fails; retain source admission.
+        if: ${{ !cancelled() && steps.source_proof.outcome == 'success' && steps.prepare_receipts.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
           mvn -B -ntp -pl impl/maven-cli -am test \
             2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/MAVEN_CLI_TESTS.log"
+      - name: Conserve exact named native JUnit receipts
+        if: always()
+        shell: bash
+        env:
+          PREPARE_OUTCOME: ${{ steps.prepare_receipts.outcome }}
+          REWRITE_OUTCOME: ${{ steps.rewrite.outcome }}
+          CLI_OUTCOME: ${{ steps.cli.outcome }}
+        run: |
+          set -euo pipefail
+          python3 tools/code-recipes/src/test/scripts/verify_lint_native_receipts.py --verify \
+            --head "$(git rev-parse HEAD)" \
+            --prepare-outcome "$PREPARE_OUTCOME" --rewrite-outcome "$REWRITE_OUTCOME" \
+            --cli-outcome "$CLI_OUTCOME" \
+            --output "$RUNNER_TEMP/m3-report-conservation/NATIVE_TEST_RECEIPT.json"
       - name: Publish no artifacts beyond review-only CI receipts
         if: always()
         uses: actions/upload-artifact@v4
@@ -100,6 +127,7 @@ jobs:
           path: |
             ${{ runner.temp }}/m3-report-conservation/*.log
             ${{ runner.temp }}/m3-report-conservation/*.txt
+            ${{ runner.temp }}/m3-report-conservation/NATIVE_TEST_RECEIPT.json
             ${{ runner.temp }}/m3-report-conservation/replayed-relative-path.java
             ${{ runner.temp }}/m3-report-conservation/replayed-test-header.java
             ${{ runner.temp }}/m3-report-conservation/replayed-scope-conservation.java
