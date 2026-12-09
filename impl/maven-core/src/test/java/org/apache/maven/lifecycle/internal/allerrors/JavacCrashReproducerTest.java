@@ -313,4 +313,87 @@ class JavacCrashReproducerTest {
         assertNotNull(h.result.getBuildSummary(m2));
         assertInstanceOf(BuildFailure.class, h.result.getBuildSummary(m2), "never SUCCESS, also with --lint-all");
     }
+
+    /**
+     * The R2D slice-versus-census reproducer (round 6): JDK 21 javac throws an {@code AssertionError} in
+     * {@code Attr.visitYield} for a switch expression whose cases name a member of a missing type, after it has
+     * reported that type missing. javac swallows an exception thrown after its first error, so the compile ends as if
+     * it had only failed and the sources after the crash report nothing.
+     */
+    private Path[] yieldCrashSources(String module) throws IOException {
+        Path crash = source(
+                module,
+                "Yield",
+                "    enum Op { A, B }\n\n    static Missing.Operation of(Op op) {\n        return switch (op) {\n"
+                        + "            case A -> Missing.Operation.A;\n            case B -> Missing.Operation.B;\n"
+                        + "        };\n    }\n");
+        Path after = source(module, "After", "    int broken() {\n        return \"after\";\n    }\n");
+        return new Path[] {crash, after};
+    }
+
+    private List<String> allErrorsOptions(String module, boolean dev) throws IOException {
+        List<String> options = new ArrayList<>(options(module, null));
+        AllErrorsMojoConfigurer.javacArguments(new AllErrorsMojoConfigurer.Options(
+                        true, false, AllErrorsMode.DEFAULT_SHOULD_STOP, false, AllErrorsMode.DEFAULT_COMPILE_POLICY))
+                .stream()
+                .filter(argument -> dev || !argument.equals(AllErrorsMojoConfigurer.JAVAC_DEV))
+                .forEach(options::add);
+        return options;
+    }
+
+    @Test
+    void javacCrashAfterErrorsIsRecordedAsPartialWithAllErrorsArguments() throws Exception {
+        AllErrorsHarness h = new AllErrorsHarness(root, Map.of(), "m1");
+        MavenProject m1 = h.module("m1");
+        Path[] sources = yieldCrashSources("m1");
+        h.start(m1);
+        h.run(
+                m1,
+                AllErrorsHarness.compiler("compile"),
+                new InProcessJavacMojo(allErrorsOptions("m1", true), List.of(sources), null));
+        assertThrows(AllErrorsDeferredException.class, () -> h.collector.realize(h.session, m1));
+        h.succeedWithoutRealising(m1);
+        h.endSession();
+
+        List<String[]> rows = rowsOf(h, "m1");
+        assertTrue(rows.stream().noneMatch(r -> r[4].endsWith("After.java")), "javac never checked After.java");
+        List<String[]> crashes =
+                rows.stream().filter(r -> r[8].equals(CompilerCrash.CODE)).toList();
+        assertEquals(1, crashes.size(), "one crash record next to the diagnostics");
+        long errors = rows.stream().filter(r -> r[7].equals("error")).count() - 1;
+        assertTrue(errors > 0, "javac reported errors before it crashed");
+        String message = crashes.get(0)[9];
+        assertTrue(message.startsWith(CompilerCrash.partial((int) errors) + " | An exception has occurred"), message);
+        assertTrue(message.endsWith(" | caused by: java.lang.AssertionError"), message);
+        assertEquals("FAILED", CompileFailureNeverSucceedsTest.status(h, "m1"));
+    }
+
+    @Test
+    void withoutDevJavacSwallowsTheCrashAndTheSourceOrderDecidesTheRows() throws Exception {
+        AllErrorsHarness h = new AllErrorsHarness(root, Map.of(), "m1", "m2");
+        MavenProject m1 = h.module("m1");
+        MavenProject m2 = h.module("m2");
+        Path[] first = yieldCrashSources("m1");
+        Path[] second = yieldCrashSources("m2");
+        h.start(m1);
+        h.run(
+                m1,
+                AllErrorsHarness.compiler("compile"),
+                new InProcessJavacMojo(allErrorsOptions("m1", false), List.of(first[0], first[1]), null));
+        h.succeedWithoutRealising(m1);
+        h.start(m2);
+        h.run(
+                m2,
+                AllErrorsHarness.compiler("compile"),
+                new InProcessJavacMojo(allErrorsOptions("m2", false), List.of(second[1], second[0]), null));
+        h.succeedWithoutRealising(m2);
+        h.endSession();
+
+        List<String[]> crashFirst = rowsOf(h, "m1");
+        List<String[]> crashLast = rowsOf(h, "m2");
+        assertTrue(crashFirst.stream().noneMatch(r -> r[8].equals(CompilerCrash.CODE)), "the crash is swallowed");
+        assertTrue(crashFirst.stream().noneMatch(r -> r[4].endsWith("After.java")), "crash first: After unchecked");
+        assertTrue(crashLast.stream().anyMatch(r -> r[4].endsWith("After.java")), "crash last: After reported");
+        assertTrue(crashLast.size() > crashFirst.size(), "same sources, other order, other counts");
+    }
 }

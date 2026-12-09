@@ -40,8 +40,9 @@ import org.apache.maven.project.MavenProject;
  * Rewrites the effective configuration of {@code maven-compiler-plugin} {@code compile}/{@code testCompile} in
  * all-errors mode: compiler failure deferred ({@code failOnError=false}), javac error and warning limits lifted,
  * javac kept going after the first failing stage ({@code -XDshould-stop.ifError}), no class file written by a
- * compilation with errors ({@code -XDcompilePolicy=simple}, so the result does not depend on the source order) and,
- * with lint-all, every lint.
+ * compilation with errors ({@code -XDcompilePolicy=simple}, so the class files do not depend on the source order), a
+ * javac crash reported also after errors ({@code -XDdev}: javac otherwise swallows it and stops silently,
+ * {@link CompilerCrash}) and, with lint-all, every lint.
  * Only parameters the plugin declares are touched; added {@code compilerArgs} come last so they win over earlier
  * values of the same javac option, and are added once. With lint-all the configured linters also cover test sources
  * and every priority ({@link #LINTER_PARAMETERS}).
@@ -50,6 +51,13 @@ public final class AllErrorsMojoConfigurer {
     static final String COMPILER_PLUGIN = "org.apache.maven.plugins:maven-compiler-plugin";
     static final Set<String> COMPILER_GOALS = Set.of("compile", "testCompile");
     static final String UNLIMITED = Integer.toString(Integer.MAX_VALUE);
+
+    /**
+     * javac's developer switch: a crash after the first error is printed instead of swallowed. It also stops javac
+     * from reusing one {@code CompletionFailure} object and prints the stack of an {@code Abort}; nothing else.
+     */
+    static final String JAVAC_DEV = "-XDdev";
+
     private static final Pattern EXPRESSION = Pattern.compile("^\\$\\{([^}]+)}$");
 
     /** Linter parameters that widen a linter to test sources ({@link AllErrorsMode#LINT_TESTS}). */
@@ -201,6 +209,8 @@ public final class AllErrorsMojoConfigurer {
             return arguments;
         }
         arguments.addAll(List.of("-Xmaxerrs", UNLIMITED, "-Xmaxwarns", UNLIMITED));
+        // javac prints its crash report also after errors; diagnostics are the same with and without it
+        arguments.add(JAVAC_DEV);
         if (options.shouldStop() != null) {
             arguments.add("-XDshould-stop.ifError=" + options.shouldStop());
         }

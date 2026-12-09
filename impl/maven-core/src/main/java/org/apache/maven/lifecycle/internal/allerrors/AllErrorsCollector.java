@@ -73,8 +73,9 @@ import org.slf4j.LoggerFactory;
  * <ul>
  *   <li>compiler: the Maven-3-API compiler mojo's {@link Log} is wrapped before it runs; each error/warning it logs
  *       is parsed by {@link CompilerMessageParser};</li>
- *   <li>compiler crashes: an execution without an error diagnostic that failed, logged a non-diagnostic error or
- *       left a javac crash report on standard error is one {@link CompilerCrash#CODE} error;</li>
+ *   <li>compiler crashes: an execution without an error diagnostic that failed or logged a non-diagnostic error, and
+ *       one that left a javac crash report (also after error diagnostics: javac stopped early) is one
+ *       {@link CompilerCrash#CODE} error;</li>
  *   <li>tests: surefire {@code test} and failsafe {@code integration-test} reports written by the execution;</li>
  *   <li>other failures: one {@code maven} record per failed mojo or module.</li>
  * </ul>
@@ -480,8 +481,9 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
     }
 
     /**
-     * Ends a compiler execution and records it as one {@link CompilerCrash#CODE} error if it crashed: no error
-     * diagnostic, and a failure, an error text that is not a diagnostic, or a javac crash report on standard error.
+     * Ends a compiler execution and records it as one {@link CompilerCrash#CODE} error if it crashed: a javac crash
+     * report, also after error diagnostics (javac then stopped early, {@link CompilerCrash#partial(int)}), or no error
+     * diagnostic and a failure or an error text that is not a diagnostic.
      * Without a failure the record is a pending COMPILE error, so the module fails; a failure fails it by itself.
      *
      * @return whether a crash was recorded
@@ -495,6 +497,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
             return false;
         }
         String key = key(project);
+        String message = CompilerCrash.message(run.texts(), stderr, cause);
         DiagnosticRecord record = new DiagnosticRecord(
                 key,
                 state.module(project),
@@ -505,7 +508,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                 0,
                 DiagnosticRecord.ERROR,
                 CompilerCrash.CODE,
-                CompilerCrash.message(run.texts(), stderr, cause),
+                run.errors() > 0 ? CompilerCrash.partial(run.errors()) + " | " + message : message,
                 false,
                 null,
                 null);
@@ -965,7 +968,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                 state.reportDirectory,
                 summary,
                 scope.describe(),
-                AllErrorsMode.identity(session, state.checkoutRoot),
+                AllErrorsMode.identity(session, state.root, state.checkoutRoot),
                 modules,
                 reported,
                 rules);

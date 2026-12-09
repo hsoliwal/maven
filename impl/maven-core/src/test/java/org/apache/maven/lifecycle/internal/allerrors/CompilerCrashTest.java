@@ -53,7 +53,7 @@ class CompilerCrashTest {
             "java.util.ServiceConfigurationError: com.sun.source.util.Plugin: Provider com.acme.MissingPlugin not found";
 
     @Test
-    void crashNeedsNoErrorDiagnosticAndASignal() {
+    void crashNeedsACrashReportOrNoErrorDiagnosticAndASignal() {
         CompilerCrash.Run clean = new CompilerCrash.Run();
         assertFalse(CompilerCrash.crashed(clean, "", null), "a clean compile is no crash");
         assertTrue(CompilerCrash.crashed(clean, JAVAC_CRASH, null), "javac's crash report alone is a crash");
@@ -67,8 +67,26 @@ class CompilerCrashTest {
         diagnosed.error();
         diagnosed.text("COMPILATION ERROR: Cannot compile g:a:jar:1 main classes.");
         assertFalse(
-                CompilerCrash.crashed(diagnosed, JAVAC_CRASH, new IllegalStateException("x")),
-                "with an error diagnostic the module fails on it; no crash record on top");
+                CompilerCrash.crashed(diagnosed, "", new IllegalStateException("x")),
+                "with an error diagnostic and no crash report the module fails on its diagnostics");
+        assertTrue(
+                CompilerCrash.crashed(diagnosed, JAVAC_CRASH, null),
+                "a crash report after errors: javac stopped early, its later sources report nothing");
+
+        CompilerCrash.Run forked = new CompilerCrash.Run();
+        forked.error();
+        forked.text(JAVAC_CRASH);
+        assertTrue(CompilerCrash.crashed(forked, "", null), "a forked javac logs its crash report as an error text");
+    }
+
+    @Test
+    void partialNamesTheErrorsBeforeTheCrash() {
+        assertEquals(
+                "javac stopped after 1 error; the sources it had not checked yet report nothing",
+                CompilerCrash.partial(1));
+        assertEquals(
+                "javac stopped after 2 errors; the sources it had not checked yet report nothing",
+                CompilerCrash.partial(2));
     }
 
     @Test

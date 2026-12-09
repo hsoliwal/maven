@@ -39,10 +39,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DiagnosticsReportTest {
     private static final ReportIdentity IDENTITY = new ReportIdentity(
-            "c0ffee", "maven-allerrors2-r5", true, false, "simple", "FLOW", "off", "${rootDirectory}");
-    private static final String IDENTITY_PAIRS = "; identity.commit=c0ffee; identity.dist=maven-allerrors2-r5"
+            "c0ffee",
+            "5eed",
+            true,
+            false,
+            "simple",
+            "FLOW",
+            "off",
+            "${rootDirectory}",
+            "maven-allerrors2-r6",
+            "D:/w/my tree");
+    private static final String IDENTITY_PAIRS = "; identity.commit=c0ffee; identity.distId=5eed"
             + "; identity.allErrors=true; identity.lint=false; identity.compilePolicy=simple; identity.shouldStop=FLOW"
-            + "; identity.doclint=off; identity.checkoutRoot=${rootDirectory}";
+            + "; identity.doclint=off; identity.checkoutRoot=${rootDirectory}"
+            + "; info.distDir=maven-allerrors2-r6; info.checkoutPath=D:/w/my_tree";
 
     private static DiagnosticRecord record(String key, String phase, String file, int line, String message) {
         return new DiagnosticRecord(
@@ -122,9 +132,10 @@ class DiagnosticsReportTest {
         assertTrue(json.contains("\"message\": \"a\\tb\\nc \\\"q\\\" \\\\\""), json);
         assertTrue(json.contains("\"selectors\": {\"packages\": \"com.acme.**\""), json);
         assertTrue(
-                json.contains("\"identity\": {\"commit\": \"c0ffee\", \"dist\": \"maven-allerrors2-r5\", "
+                json.contains("\"identity\": {\"commit\": \"c0ffee\", \"distId\": \"5eed\", "
                         + "\"allErrors\": \"true\", \"lint\": \"false\", \"compilePolicy\": \"simple\", "
-                        + "\"shouldStop\": \"FLOW\", \"doclint\": \"off\", \"checkoutRoot\": \"${rootDirectory}\"},"),
+                        + "\"shouldStop\": \"FLOW\", \"doclint\": \"off\", \"checkoutRoot\": \"${rootDirectory}\"},"
+                        + "\n  \"info\": {\"distDir\": \"maven-allerrors2-r6\", \"checkoutPath\": \"D:/w/my_tree\"},"),
                 json);
         assertEquals(
                 List.of(tsv.get(0), DiagnosticsReport.COUNTS_HEADER, "core\tFAILED\t0\t0\t1\t0\t0"),
@@ -142,7 +153,8 @@ class DiagnosticsReportTest {
     void roundFourSelectorLineReadersStillWork() {
         Map<String, String> selectors =
                 new ReportScope(List.of("com.acme.**"), List.of(), List.of(), List.of(), null).describe();
-        ReportIdentity odd = new ReportIdentity("c0ffee", "my dist; r5", true, true, null, null, "pass", "none");
+        ReportIdentity odd =
+                new ReportIdentity("c0ffee", "my dist; r5", true, true, null, null, "pass", "none", null, null);
         String line = DiagnosticsReport.selectorLine(selectors, odd);
         String roundFour =
                 "# maven-all-errors/2 selectors: packages=com.acme.**; includes=; excludes=; keys=; patterns=";
@@ -161,7 +173,8 @@ class DiagnosticsReportTest {
                 List.copyOf(read.keySet()).subList(0, 5),
                 "selectors first, in their order");
         selectors.forEach((key, value) -> assertEquals(value, read.get(key), key));
-        assertEquals("my_dist__r5", read.get("identity.dist"));
+        assertEquals("my_dist__r5", read.get("identity.distId"));
+        assertEquals(ReportIdentity.UNKNOWN, read.get(ReportIdentity.DIST_DIR), "info pairs come last");
         assertEquals("none", read.get("identity.compilePolicy"));
         assertEquals(DiagnosticsCompare.pairs(line), read, "the compare tool reads the same pairs");
     }

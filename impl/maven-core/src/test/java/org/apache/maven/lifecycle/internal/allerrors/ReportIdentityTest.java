@@ -22,6 +22,8 @@ package org.apache.maven.lifecycle.internal.allerrors;
 // SPDX-License-Identifier: Apache-2.0
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -45,10 +47,16 @@ class ReportIdentityTest {
     Path temp;
 
     @Test
-    void identityComesFromTheSessionAndHoldsNoPath() {
+    void identityComesFromTheSessionAndHoldsNoPath() throws IOException {
+        Path home = temp.resolve("dist").resolve("maven-allerrors2-r5");
+        Files.createDirectories(home.resolve("lib"));
+        Files.writeString(home.resolve("lib/maven-core.jar"), "jar bytes");
+        DistId.main(new String[] {
+            home.toString(), "c0ffee", home.resolve(DistId.FILE).toString()
+        });
         DefaultMavenExecutionRequest request = new DefaultMavenExecutionRequest();
         Properties system = new Properties();
-        system.setProperty("maven.home", temp.resolve("dist").resolve("maven-allerrors2-r5") + File.separator);
+        system.setProperty("maven.home", home + File.separator);
         request.setSystemProperties(system);
         Properties user = new Properties();
         user.setProperty(AllErrorsMode.LINT, "true");
@@ -57,12 +65,12 @@ class ReportIdentityTest {
         MavenSession session =
                 new MavenSession(mock(RepositorySystemSession.class), request, new DefaultMavenExecutionResult());
 
-        Map<String, String> pairs =
-                AllErrorsMode.identity(session, new CheckoutRoot(temp, false)).pairs();
+        ReportIdentity identity = AllErrorsMode.identity(session, temp, new CheckoutRoot(temp, false));
+        Map<String, String> pairs = identity.pairs();
         assertEquals(
                 List.of(
                         "identity.commit",
-                        "identity.dist",
+                        "identity.distId",
                         "identity.allErrors",
                         "identity.lint",
                         "identity.compilePolicy",
@@ -70,7 +78,11 @@ class ReportIdentityTest {
                         "identity.doclint",
                         "identity.checkoutRoot"),
                 List.copyOf(pairs.keySet()));
-        assertEquals("maven-allerrors2-r5", pairs.get("identity.dist"));
+        assertEquals(DistId.digest(home), pairs.get(ReportIdentity.DIST_ID), "the dist is named by its jars");
+        assertEquals(
+                Map.of(ReportIdentity.DIST_DIR, "maven-allerrors2-r5", ReportIdentity.CHECKOUT_PATH, temp.toString()),
+                identity.info(),
+                "the directory names are informational");
         assertEquals("true", pairs.get("identity.allErrors"), "lint-all implies all-errors");
         assertEquals("true", pairs.get("identity.lint"));
         assertEquals("none", pairs.get("identity.compilePolicy"), "javac's default");
@@ -89,9 +101,9 @@ class ReportIdentityTest {
         assertEquals(
                 ReportIdentity.UNKNOWN, ReportIdentity.distName(temp.getRoot().toString()));
         Map<String, String> pairs =
-                new ReportIdentity(null, "my dist;1", true, false, null, null, "off", "none").pairs();
+                new ReportIdentity(null, "my dist;1", true, false, null, null, "off", "none", null, null).pairs();
         assertEquals(ReportIdentity.UNKNOWN, pairs.get(ReportIdentity.COMMIT));
-        assertEquals("my_dist_1", pairs.get("identity.dist"));
+        assertEquals("my_dist_1", pairs.get(ReportIdentity.DIST_ID));
         assertEquals("none", pairs.get("identity.compilePolicy"));
         assertEquals("none", pairs.get("identity.shouldStop"));
     }

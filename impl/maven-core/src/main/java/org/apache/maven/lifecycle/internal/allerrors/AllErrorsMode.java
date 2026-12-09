@@ -21,6 +21,7 @@ package org.apache.maven.lifecycle.internal.allerrors;
 // SPDX-FileCopyrightText: 2026 Hitesh Soliwal and Contributors to the Synexia Project
 // SPDX-License-Identifier: Apache-2.0
 
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -170,17 +171,27 @@ public final class AllErrorsMode {
         return policy.equals("none") ? null : policy;
     }
 
-    /** {@return the build and switches of the session for the report header ({@code maven.home} names the dist)} */
-    static ReportIdentity identity(MavenSession session, CheckoutRoot root) {
+    /**
+     * {@return the build and switches of the session for the report header: {@code maven.home} is the distribution,
+     * named by its content; its directory name and the checkout root are informational}
+     *
+     * @param session the session
+     * @param rootPath the absolute checkout root, or {@code null}
+     * @param root how messages are made independent of the checkout root
+     */
+    static ReportIdentity identity(MavenSession session, Path rootPath, CheckoutRoot root) {
+        String mavenHome = property(session, "maven.home");
         return new ReportIdentity(
                 ReportIdentity.buildCommit(),
-                ReportIdentity.distName(property(session, "maven.home")),
+                DistId.of(mavenHome),
                 isEnabled(session),
                 isLint(session),
                 compilePolicy(session),
                 shouldStop(session),
                 doclint(session),
-                root.describe());
+                root.describe(),
+                ReportIdentity.distName(mavenHome),
+                rootPath != null ? rootPath.toString() : null);
     }
 
     /** {@return the comma-separated values of a property, trimmed, without empty entries} */

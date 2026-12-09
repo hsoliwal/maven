@@ -45,6 +45,15 @@ the code `compiler.crash`; its module fails like one with compile errors. This c
 - a compiler that throws out of the mojo (for example an annotation processor that throws);
 - any error the compiler mojo logs that is not a diagnostic.
 
+A javac crash after error diagnostics is one more `compiler.crash` record next to them. javac swallows an exception
+thrown after its first error ("compensate for buggy compiler error recovery") and ends as if the compile had only
+failed: the sources it had not checked yet report nothing, and nothing says so. All-errors mode passes `-XDdev`, so
+javac prints its crash report in that case too (diagnostics are the same with and without it); the record message
+starts with `javac stopped after N errors; the sources it had not checked yet report nothing`. Seen in com.synexia
+(round 6, JDK 21.0.12.1): `java.lang.AssertionError` in `Attr.visitYield` for a switch expression whose cases name a
+member of a missing type (`case MATCHES -> MIndexMultiRegexPlan.Operation.MATCHES;`), and a `NullPointerException` in
+`Types` (cognix-tools). Before round 6 such a module looked complete.
+
 The message gives what was logged and then the causes (`... | caused by: java.util.ServiceConfigurationError:
 com.sun.source.util.Plugin: Provider com.acme.MissingPlugin not found`).
 
@@ -55,7 +64,7 @@ summary, the report (`DIAGNOSTICS.json` module status) and the exit code.
 
 ## Checkout path and source order
 
-The same sources give the same report in every checkout directory. javac's default policy (`bytodo`) attributes,
+The same sources give the same class files in every checkout directory. javac's default policy (`bytodo`) attributes,
 flow-analyses and writes one class after the other and stops writing class files at the first class with an error,
 so which classes of a broken module reach `target/classes` depends on the order of its sources. maven-compiler-plugin
 up to 3.12.x (plexus-compiler 2.14 and older) passes the sources in `HashSet` order of their absolute paths, a
@@ -66,6 +75,27 @@ attributed and flow-analysed first, and a compilation with errors writes no clas
 none of its classes; their errors naming its packages or top-level types are `cascade`, errors about its nested types,
 members and supertypes (for example `method does not override or implement a method from a supertype`) are not
 recognised as such and stay roots.
+
+The order still matters for the diagnostics of a broken module, which javac reports while it checks the sources one
+after the other:
+
+- **javac stopped early** (a `compiler.crash` record after errors, see Compiler crashes): only the sources before
+  the crashing one in javac's order report anything. Measured on byte-identical com.synexia sources with dist r4:
+  synexia-indexstring test-compile 275 vs 1,181 roots (lane R2D, `export/CENSUS` vs `export/CLEAN`) and 344 vs 2,114
+  (lane R2E, `export/FULL` vs `export/HEADCLEAN`); the crashing test sits at position 31 vs 484 and 61 vs 860 of
+  1,234 in the `HashSet` order of the two directories, and the last error of each log is in it. Also m3-fast-search
+  and cognix-tools (javac crashes there too in a lane reproduction).
+- **error recovery**: a class declared twice is reported as `duplicate class` on whichever file javac reads second
+  (synexia-cpullm 994 vs 992 roots), and some unresolved names are reported once per use in one order and less often
+  in another (synexia-code-convergence, synexia-mindex-indexstring-bridge, synexia-beam-cpullm: a few rows).
+
+The `-pl` set, `-T` and the reactor order do not change a module's javac order: it follows the absolute paths of its
+sources. Rules for lanes: compare exact counts only between reports from the same checkout directory
+(`info.checkoutPath`, the comparison notes a difference) and from `clean` builds (a build without `clean` can keep
+class files of an earlier run in `target/classes`); a slice and a full build in one directory give a module the same
+javac input (derived from the mechanism, not yet measured). A module with a `compiler.crash` record has partial counts
+in any comparison (the comparison notes it); fix what javac crashes on first. A path-independent order needs a
+compiler plugin that does not order the sources by a `HashSet` of absolute paths; the fork cannot reorder them.
 
 Long paths are not a cause: a 216-character checkout root (317-character files) gives the same report; the JDK
 prefixes long Windows paths itself.
@@ -78,17 +108,34 @@ renumbered `capture#1`, `capture#2`, ... by first appearance in each message.
 
 ## Report identity and comparison
 
-Line 1 of `DIAGNOSTICS.tsv` and `COUNTS.tsv` lists the selectors and then the build that wrote the report, all as
-`key=value` pairs separated by `; ` (a reader of the selectors alone is unaffected; `DIAGNOSTICS.json` has the same
-values as its `identity` object). No value holds a path.
+Line 1 of `DIAGNOSTICS.tsv` and `COUNTS.tsv` lists the selectors, then the build that wrote the report, then
+informational pairs, all as `key=value` separated by `; ` (a reader of the selectors alone is unaffected;
+`DIAGNOSTICS.json` has the same values as its `identity` and `info` objects). No identity value holds a path or a
+directory name.
 
 | Pair | Value |
 |---|---|
 | `identity.commit` | commit maven-core was built from (`buildNumber`; `NON_CANONICAL` if built outside git: build with `-Dmaven.buildNumber.skip=true -DbuildNumber=<sha>`) |
-| `identity.dist` | directory name of `maven.home` |
+| `identity.distId` | the distribution by content: the jar digest of `maven.home` when its `DIST_ID` records the same digest; `MODIFIED` when a jar changed since; `unknown` without `DIST_ID` |
 | `identity.allErrors`, `identity.lint` | whether `--all-errors` and `--lint-all` are on |
 | `identity.compilePolicy`, `identity.shouldStop`, `identity.doclint` | javac policies passed (`none`: javac's default) and the DocLint placement |
 | `identity.checkoutRoot` | how messages lose the checkout directory: `${rootDirectory}`, with `,ignoreCase` on Windows |
+| `info.distDir` | directory name of `maven.home` (informational) |
+| `info.checkoutPath` | absolute checkout root (informational; javac's source order follows it, see Checkout path and source order) |
+
+`DIST_ID` sits at the root of every distribution built from this tree (`apache-maven/pom.xml`: `stage-dist-id`
+assembles the distribution into `target/dist-id-stage`, `write-dist-id` runs `DistId` on it, the archives include
+`target/dist-id/DIST_ID`). It holds `commit=<buildNumber>` and `jars.sha256=<digest>`; the digest is the SHA-256 of
+one line `<SHA-256 of the jar>  <path>` per `*.jar` under `boot/` and `lib/` (sub-directories included, path relative
+to the distribution root with `/`, lines sorted by path):
+
+```sh
+cd $MAVEN_HOME && find boot lib -name '*.jar' | LC_ALL=C sort | while read -r f; do
+  printf '%s  %s\n' "$(sha256sum < "$f" | cut -c1-64)" "$f"; done | sha256sum
+```
+
+Two copies of one distribution (an unpacked archive and a renamed directory) write the same identity; a rebuild
+whose jars differ in any byte (another JDK, another `buildNumber`) does not.
 
 `COUNTS.tsv` has per module `status`, `error_roots`, `error_cascades`, `warnings`, `javac_error_roots`,
 `javac_error_cascades` (a root is an error not marked `cascade`). Two reports are compared with
@@ -98,9 +145,12 @@ java -cp $MAVEN_HOME/lib/maven-core-*.jar org.apache.maven.lifecycle.internal.al
 ```
 
 (`A` and `B` each a `DIAGNOSTICS.tsv` or `COUNTS.tsv`). It refuses with exit status 2 when a report has no identity,
-names no commit, or differs in any identity value or in the checkout-root normalisation; otherwise it prints the
-shared identity, a `# note:` per selector that differs and one row per module with roots, cascades and warnings of A
-and B and their delta (B - A), then `(total)`. Exit status 0: same counts, 1: counts differ, 3: usage or read error.
+names no commit, names no distribution content (`identity.distId` `unknown` or `MODIFIED`), or differs in any
+identity value or in the checkout-root normalisation; `info.*` pairs never refuse. Otherwise it prints the shared
+identity, a `# note:` per selector that differs, one when the checkout directories differ, one per module with a
+`compiler.crash` record (from `DIAGNOSTICS.tsv` only: partial counts), and one row per module with roots, cascades
+and warnings of A and B and their delta (B - A), then `(total)`. Exit status 0: same counts, 1: counts differ, 3:
+usage or read error.
 
 A PMD `ProcessingError` row (a PMD type-resolution failure inside a file) names the first failing location PMD met,
 which can change from run to run; counts are not affected.

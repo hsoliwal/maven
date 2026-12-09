@@ -37,6 +37,13 @@ import java.util.regex.Pattern;
  * is not a diagnostic ({@code An unknown compilation problem occurred}). Such an execution becomes one
  * {@code javac} error record with the code {@link #CODE} and the cause chain as its message.
  *
+ * <p>Also an execution that javac stopped after it had reported errors: javac swallows an exception thrown after its
+ * first error (its error recovery is known to be fragile) and ends as if the compile had only failed, so the sources
+ * it had not checked yet report nothing. The all-errors mode passes {@code -XDdev}, which makes javac print its crash
+ * report in that case too; the record then says after how many errors javac stopped ({@link #partial(int)}). Which
+ * sources were checked follows the order javac got them in, which maven-compiler-plugin 3.x derives from their
+ * absolute paths: the rows of such a module can differ between checkout directories.
+ *
  * <p>One {@link Run} per compiler execution counts the error diagnostics and keeps the error texts that are not
  * diagnostics; {@link #message(Collection, String, Throwable)} builds the record message from those texts, the
  * execution's standard error ({@link StderrCapture}) and the mojo's failure.
@@ -88,8 +95,9 @@ final class CompilerCrash {
     }
 
     /**
-     * Decides whether a compiler execution crashed: it reported no error diagnostic, and it either failed, logged an
-     * error that is not a diagnostic, or javac printed a crash report on its standard error.
+     * Decides whether a compiler execution crashed: javac printed a crash report (on its standard error, or as an
+     * error text of a forked javac), whatever it reported before; or it reported no error diagnostic, and it either
+     * failed or logged an error that is not a diagnostic.
      *
      * @param run the execution's diagnostics
      * @param stderr what the execution's thread wrote to standard error
@@ -97,7 +105,18 @@ final class CompilerCrash {
      * @return whether the execution is a crash
      */
     static boolean crashed(Run run, String stderr, Throwable failure) {
-        return run.errors() == 0 && (failure != null || !run.texts().isEmpty() || isJavacCrash(stderr));
+        return isJavacCrash(stderr)
+                || run.texts().stream().anyMatch(CompilerCrash::isJavacCrash)
+                || run.errors() == 0 && (failure != null || !run.texts().isEmpty());
+    }
+
+    /**
+     * {@return the first part of the message of a crash after errors: javac stopped after so many error diagnostics,
+     * the sources it had not checked report nothing}
+     */
+    static String partial(int errors) {
+        return "javac stopped after " + errors + (errors == 1 ? " error" : " errors")
+                + "; the sources it had not checked yet report nothing";
     }
 
     /**

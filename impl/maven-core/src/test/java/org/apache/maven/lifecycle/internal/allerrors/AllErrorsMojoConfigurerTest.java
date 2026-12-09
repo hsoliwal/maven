@@ -70,6 +70,7 @@ class AllErrorsMojoConfigurerTest {
                         "2147483647",
                         "-Xmaxwarns",
                         "2147483647",
+                        "-XDdev",
                         "-XDshould-stop.ifError=FLOW",
                         "-XDcompilePolicy=simple"),
                 args(out));

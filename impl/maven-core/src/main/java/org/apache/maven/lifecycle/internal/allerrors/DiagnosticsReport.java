@@ -44,10 +44,10 @@ import java.util.stream.Stream;
  * Writes the aggregated report of an all-errors build into one directory:
  *
  * <ul>
- *   <li>{@code DIAGNOSTICS.tsv}: line 1 is a {@code #} comment with the selectors and then the
- *       {@link ReportIdentity} as {@code identity.*} pairs, line 2 the column header, then one record per line
- *       (backslash, tab, CR and LF escaped);</li>
- *   <li>{@code DIAGNOSTICS.json}: selectors, identity, summary, modules, diagnostics;</li>
+ *   <li>{@code DIAGNOSTICS.tsv}: line 1 is a {@code #} comment with the selectors, then the
+ *       {@link ReportIdentity} as {@code identity.*} pairs and its informational {@code info.*} pairs, line 2 the
+ *       column header, then one record per line (backslash, tab, CR and LF escaped);</li>
+ *   <li>{@code DIAGNOSTICS.json}: selectors, identity, info, summary, modules, diagnostics;</li>
  *   <li>{@code COUNTS.tsv}: line 1 as in {@code DIAGNOSTICS.tsv}, then error roots, error cascades and warnings per
  *       module (all tools, and javac alone);</li>
  *   <li>{@code BY_PACKAGE.tsv}: counts per package, module, key and severity;</li>
@@ -199,12 +199,14 @@ final class DiagnosticsReport {
     }
 
     /**
-     * {@return line 1 of the TSV files: the selectors, then the identity pairs, each {@code key=value}, separated by
-     * {@code "; "}} A reader of the selector line before the identity existed still finds every selector as it was.
+     * {@return line 1 of the TSV files: the selectors, then the identity pairs, then the info pairs, each
+     * {@code key=value}, separated by {@code "; "}} A reader of the selector line before the identity existed still
+     * finds every selector as it was.
      */
     static String selectorLine(Map<String, String> selectors, ReportIdentity identity) {
         return SELECTOR_PREFIX
-                + Stream.concat(selectors.entrySet().stream(), identity.pairs().entrySet().stream())
+                + Stream.of(selectors, identity.pairs(), identity.info())
+                        .flatMap(pairs -> pairs.entrySet().stream())
                         .map(e -> e.getKey() + '=' + cell(e.getValue()))
                         .collect(Collectors.joining("; "));
     }
@@ -426,6 +428,8 @@ final class DiagnosticsReport {
         object(out, selectors, "");
         out.append(",\n  \"identity\": ");
         object(out, identity.pairs(), ReportIdentity.PREFIX);
+        out.append(",\n  \"info\": ");
+        object(out, identity.info(), ReportIdentity.INFO_PREFIX);
         out.append(",\n  \"rulesRejected\": [");
         List<String> rejected = rules != null ? rules.rejected() : List.of();
         for (int i = 0; i < rejected.size(); i++) {

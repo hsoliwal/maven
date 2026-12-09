@@ -264,6 +264,23 @@ under the License.
         <artifactId>maven-assembly-plugin</artifactId>
         <executions>
           <execution>
+            <!-- all-errors: the distribution laid out as in the archives, so that write-dist-id hashes its jars -->
+            <id>stage-dist-id</id>
+            <goals>
+              <goal>single</goal>
+            </goals>
+            <phase>prepare-package</phase>
+            <configuration>
+              <finalName>./</finalName>
+              <appendAssemblyId>false</appendAssemblyId>
+              <attach>false</attach>
+              <outputDirectory>${project.build.directory}/dist-id-stage</outputDirectory>
+              <descriptors>
+                <descriptor>src/assembly/dir.xml</descriptor>
+              </descriptors>
+            </configuration>
+          </execution>
+          <execution>
             <id>create-distro-packages</id>
             <goals>
               <goal>single</goal>
@@ -273,6 +290,30 @@ under the License.
               <descriptors>
                 <descriptor>src/assembly/bin.xml</descriptor>
               </descriptors>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <!-- all-errors: DIST_ID = the commit and the digest of the staged jars, read back by every report identity -->
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <version>3.2.0</version>
+        <executions>
+          <execution>
+            <id>write-dist-id</id>
+            <goals>
+              <goal>run</goal>
+            </goals>
+            <phase>prepare-package</phase>
+            <configuration>
+              <target>
+                <java classname="org.apache.maven.lifecycle.internal.allerrors.DistId" classpathref="maven.runtime.classpath" failonerror="true" fork="true">
+                  <arg file="${project.build.directory}/dist-id-stage" />
+                  <arg value="${buildNumber}" />
+                  <arg file="${project.build.directory}/dist-id/DIST_ID" />
+                </java>
+              </target>
             </configuration>
           </execution>
         </executions>

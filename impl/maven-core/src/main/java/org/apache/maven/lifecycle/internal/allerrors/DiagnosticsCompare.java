@@ -45,11 +45,15 @@ import java.util.stream.Collectors;
  * <pre>java -cp maven-core.jar org.apache.maven.lifecycle.internal.allerrors.DiagnosticsCompare A B</pre>
  *
  * <p>It refuses when a report has no {@link ReportIdentity} (written before it existed), when a commit is not known
- * ({@code unknown} or {@code NON_CANONICAL}), when any identity value of the two reports differs, or when their
- * checkout-root normalisation ({@code identity.checkoutRoot}) differs. Otherwise it prints the shared identity
- * ({@code # maven-all-errors/2 compare: ...}), a {@code # note:} line per selector that differs, the column header
- * {@value #COLUMNS}, one row per module (those of A in report order, then those only in B) and a {@value #TOTAL} row.
- * Deltas are B minus A; a root is an error record not marked cascade. Error messages and refusals go to standard error.
+ * ({@code unknown} or {@code NON_CANONICAL}), when a distribution is not known by its content ({@code identity.distId}
+ * {@code unknown} or {@code MODIFIED}, {@link DistId}), when any identity value of the two reports differs, or when
+ * their checkout-root normalisation ({@code identity.checkoutRoot}) differs. The informational {@code info.*} pairs
+ * never refuse: two copies of one distribution under different directory names compare. Otherwise it prints the
+ * shared identity ({@code # maven-all-errors/2 compare: ...}), a {@code # note:} line per selector that differs, one
+ * when the checkout directories differ ({@code info.checkoutPath}) and one per module with a {@code compiler.crash}
+ * record (read from {@code DIAGNOSTICS.tsv} only: its counts are partial), the column header {@value #COLUMNS}, one
+ * row per module (those of A in report order, then those only in B) and a {@value #TOTAL} row. Deltas are B minus A;
+ * a root is an error record not marked cascade. Error messages and refusals go to standard error.
  *
  * <p>Exit status: {@value #SAME} same counts, {@value #DIFFERENT} counts differ, {@value #REFUSED} refused,
  * {@value #FAILED} usage, read or format error.
@@ -68,10 +72,11 @@ public final class DiagnosticsCompare {
     /**
      * One report.
      *
-     * @param pairs the {@code key=value} pairs of line 1: selectors and identity
+     * @param pairs the {@code key=value} pairs of line 1: selectors, identity and info
      * @param counts per module: error roots, error cascades, warnings
+     * @param crashed the modules with a {@code compiler.crash} record (none read from {@code COUNTS.tsv})
      */
-    record Report(Map<String, String> pairs, Map<String, long[]> counts) {
+    record Report(Map<String, String> pairs, Map<String, long[]> counts, Set<String> crashed) {
         static Report read(Path file) throws IOException {
             try (BufferedReader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
                 String first = in.readLine();
@@ -84,6 +89,7 @@ public final class DiagnosticsCompare {
                     throw new IOException(file + ": line 2 is neither the DIAGNOSTICS.tsv nor the COUNTS.tsv header");
                 }
                 Map<String, long[]> counts = new LinkedHashMap<>();
+                Set<String> crashed = new LinkedHashSet<>();
                 int number = 2;
                 for (String line = in.readLine(); line != null; line = in.readLine()) {
                     number++;
@@ -94,11 +100,14 @@ public final class DiagnosticsCompare {
                     long[] count = counts.computeIfAbsent(cells[0], k -> new long[3]);
                     if (records) {
                         add(count, cells[7], cells[10], file, number);
+                        if (CompilerCrash.CODE.equals(cells[8])) {
+                            crashed.add(cells[0]);
+                        }
                     } else {
                         addCounts(count, cells, file, number);
                     }
                 }
-                return new Report(DiagnosticsCompare.pairs(first), counts);
+                return new Report(DiagnosticsCompare.pairs(first), counts, crashed);
             }
         }
 
@@ -190,6 +199,8 @@ public final class DiagnosticsCompare {
         }
         commit("A", identityA, refusals);
         commit("B", identityB, refusals);
+        dist("A", identityA, refusals);
+        dist("B", identityB, refusals);
         Set<String> keys = new LinkedHashSet<>(identityA.keySet());
         keys.addAll(identityB.keySet());
         for (String key : keys) {
@@ -209,6 +220,15 @@ public final class DiagnosticsCompare {
         String commit = identity.get(ReportIdentity.COMMIT);
         if (commit == null || ReportIdentity.UNKNOWN.equals(commit) || ReportIdentity.NON_CANONICAL.equals(commit)) {
             refusals.add(side + " names no commit (" + ReportIdentity.COMMIT + '=' + commit + ')');
+        }
+    }
+
+    /** Refuses a report whose distribution is not known by its content ({@link DistId}). */
+    private static void dist(String side, Map<String, String> identity, List<String> refusals) {
+        String dist = identity.get(ReportIdentity.DIST_ID);
+        if (dist == null || ReportIdentity.UNKNOWN.equals(dist) || DistId.MODIFIED.equals(dist)) {
+            refusals.add(side + " names no distribution content (" + ReportIdentity.DIST_ID + '=' + dist
+                    + (DistId.MODIFIED.equals(dist) ? ": its jars differ from its " + DistId.FILE : "") + ')');
         }
     }
 
@@ -234,7 +254,7 @@ public final class DiagnosticsCompare {
         Set<String> selectors = new LinkedHashSet<>(a.pairs().keySet());
         selectors.addAll(b.pairs().keySet());
         selectors.stream()
-                .filter(key -> !key.startsWith(ReportIdentity.PREFIX))
+                .filter(key -> !key.startsWith(ReportIdentity.PREFIX) && !key.startsWith(ReportIdentity.INFO_PREFIX))
                 .filter(key -> !Objects.equals(a.pairs().get(key), b.pairs().get(key)))
                 .forEach(key -> out.append("# note: selector differs: ")
                         .append(key)
@@ -243,9 +263,10 @@ public final class DiagnosticsCompare {
                         .append(" B=")
                         .append(b.pairs().get(key))
                         .append('\n'));
-        out.append(COLUMNS).append('\n');
         Set<String> modules = new LinkedHashSet<>(a.counts().keySet());
         modules.addAll(b.counts().keySet());
+        notes(a, b, modules, out);
+        out.append(COLUMNS).append('\n');
         long[] totalA = new long[3];
         long[] totalB = new long[3];
         boolean same = true;
@@ -260,6 +281,34 @@ public final class DiagnosticsCompare {
         }
         row(out, TOTAL, totalA, totalB);
         return same;
+    }
+
+    /**
+     * Appends a note when the checkout directories differ (javac gets the sources of a module in an order that
+     * follows their absolute paths) and one per module with a {@code compiler.crash} record (javac stopped, its
+     * counts are partial and can depend on that order).
+     */
+    private static void notes(Report a, Report b, Set<String> modules, StringBuilder out) {
+        String pathA = a.pairs().get(ReportIdentity.CHECKOUT_PATH);
+        String pathB = b.pairs().get(ReportIdentity.CHECKOUT_PATH);
+        if (pathA != null && pathB != null && !pathA.equals(pathB)) {
+            out.append("# note: checkout directories differ: ")
+                    .append(ReportIdentity.CHECKOUT_PATH)
+                    .append(" A=")
+                    .append(pathA)
+                    .append(" B=")
+                    .append(pathB)
+                    .append(" (the counts of a module with a compiler.crash can differ)\n");
+        }
+        modules.stream()
+                .filter(module -> a.crashed().contains(module) || b.crashed().contains(module))
+                .forEach(module -> out.append("# note: partial counts: ")
+                        .append(module)
+                        .append(" has a ")
+                        .append(CompilerCrash.CODE)
+                        .append(" record in ")
+                        .append(a.crashed().contains(module) ? b.crashed().contains(module) ? "A and B" : "A" : "B")
+                        .append(": javac stopped before it checked every source\n"));
     }
 
     /** Appends one row; {@return whether its counts are the same} */

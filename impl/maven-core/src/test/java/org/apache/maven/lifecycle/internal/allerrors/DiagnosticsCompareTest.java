@@ -40,8 +40,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Round 5: two reports are compared per module only when the same build and switches wrote them. */
 class DiagnosticsCompareTest {
     private static final String COMMIT = "1715dc4b1978e064e5a903a09d5eaddbec671107";
-    private static final ReportIdentity R5 =
-            new ReportIdentity(COMMIT, "maven-allerrors2-r5", true, false, "simple", "FLOW", "off", CheckoutRoot.TOKEN);
+    private static final ReportIdentity R5 = new ReportIdentity(
+            COMMIT, "maven-allerrors2-r5", true, false, "simple", "FLOW", "off", CheckoutRoot.TOKEN, null, null);
     private static final Map<String, String> SELECTORS =
             new ReportScope(List.of(), List.of(), List.of(), List.of(), null).describe();
 
@@ -116,7 +116,7 @@ class DiagnosticsCompareTest {
         assertEquals(
                 List.of(
                         "# maven-all-errors/2 compare: identity.commit=" + COMMIT
-                                + "; identity.dist=maven-allerrors2-r5; identity.allErrors=true; identity.lint=false"
+                                + "; identity.distId=maven-allerrors2-r5; identity.allErrors=true; identity.lint=false"
                                 + "; identity.compilePolicy=simple; identity.shouldStop=FLOW; identity.doclint=off"
                                 + "; identity.checkoutRoot=${rootDirectory}",
                         DiagnosticsCompare.COLUMNS,
@@ -148,11 +148,14 @@ class DiagnosticsCompareTest {
         Path a = a().resolve(DiagnosticsReport.TSV);
         String token = CheckoutRoot.TOKEN;
         List<ReportIdentity> others = List.of(
-                new ReportIdentity("e336797ae0", "maven-allerrors2-r5", true, false, "simple", "FLOW", "off", token),
-                new ReportIdentity(COMMIT, "maven-allerrors2-r4", true, false, "simple", "FLOW", "off", token),
-                new ReportIdentity(COMMIT, "maven-allerrors2-r5", true, true, "simple", "FLOW", "off", token),
-                new ReportIdentity(COMMIT, "maven-allerrors2-r5", true, false, null, "FLOW", "off", token));
-        List<String> keys = List.of("identity.commit", "identity.dist", "identity.lint", "identity.compilePolicy");
+                new ReportIdentity(
+                        "e336797ae0", "maven-allerrors2-r5", true, false, "simple", "FLOW", "off", token, null, null),
+                new ReportIdentity(
+                        COMMIT, "maven-allerrors2-r4", true, false, "simple", "FLOW", "off", token, null, null),
+                new ReportIdentity(
+                        COMMIT, "maven-allerrors2-r5", true, true, "simple", "FLOW", "off", token, null, null),
+                new ReportIdentity(COMMIT, "maven-allerrors2-r5", true, false, null, "FLOW", "off", token, null, null));
+        List<String> keys = List.of("identity.commit", "identity.distId", "identity.lint", "identity.compilePolicy");
         for (int i = 0; i < others.size(); i++) {
             Path b = report("b" + i, others.get(i), SELECTORS, root("core")).resolve(DiagnosticsReport.TSV);
             Result result = compare(a, b);
@@ -170,7 +173,9 @@ class DiagnosticsCompareTest {
                 "simple",
                 "FLOW",
                 "off",
-                CheckoutRoot.TOKEN + ",ignoreCase");
+                CheckoutRoot.TOKEN + ",ignoreCase",
+                null,
+                null);
         Result result =
                 compare(a, report("c", ignoreCase, SELECTORS, root("core")).resolve(DiagnosticsReport.TSV));
         assertEquals(DiagnosticsCompare.REFUSED, result.status());
@@ -196,11 +201,71 @@ class DiagnosticsCompareTest {
         assertTrue(compare(round4, round4).err().contains("A and B have no identity.* pairs"));
 
         ReportIdentity outsideGit = new ReportIdentity(
-                ReportIdentity.NON_CANONICAL, "maven-allerrors2-r5", true, false, "simple", "FLOW", "off", "x");
+                ReportIdentity.NON_CANONICAL,
+                "maven-allerrors2-r5",
+                true,
+                false,
+                "simple",
+                "FLOW",
+                "off",
+                "x",
+                null,
+                null);
         Path b = report("b", outsideGit, SELECTORS, root("core")).resolve(DiagnosticsReport.TSV);
         result = compare(b, b);
         assertEquals(DiagnosticsCompare.REFUSED, result.status());
         assertTrue(result.err().contains("refused: A names no commit (identity.commit=NON_CANONICAL)"), result.err());
+    }
+
+    /** Round 6: the R2D slice and census ran in two checkout directories; a module javac stopped in is partial. */
+    @Test
+    void infoNeverRefusesAndNotesCheckoutDirectoriesAndPartialModules() throws IOException {
+        ReportIdentity atA = new ReportIdentity(
+                COMMIT,
+                "5eed",
+                true,
+                false,
+                "simple",
+                "FLOW",
+                "off",
+                CheckoutRoot.TOKEN,
+                "maven-allerrors2-r6",
+                "D:/x/A");
+        ReportIdentity atB = new ReportIdentity(
+                COMMIT, "5eed", true, false, "simple", "FLOW", "off", CheckoutRoot.TOKEN, "apache-maven-4", "D:/x/B");
+        DiagnosticRecord crash = new DiagnosticRecord(
+                "core",
+                "core",
+                "test-compile",
+                "javac",
+                null,
+                0,
+                0,
+                DiagnosticRecord.ERROR,
+                CompilerCrash.CODE,
+                CompilerCrash.partial(1) + " | caused by: java.lang.AssertionError",
+                false,
+                null,
+                null);
+        Path a = report("a", atA, SELECTORS, root("core"), root("app"));
+        Path b = report("b", atB, SELECTORS, root("core"), crash, root("app"));
+
+        Result result = compare(a.resolve(DiagnosticsReport.TSV), b.resolve(DiagnosticsReport.TSV));
+        assertEquals(DiagnosticsCompare.DIFFERENT, result.status(), result.err());
+        List<String> lines = result.out().lines().toList();
+        assertEquals(
+                List.of(
+                        "# note: checkout directories differ: info.checkoutPath A=D:/x/A B=D:/x/B"
+                                + " (the counts of a module with a compiler.crash can differ)",
+                        "# note: partial counts: core has a compiler.crash record in B: javac stopped before it"
+                                + " checked every source",
+                        DiagnosticsCompare.COLUMNS,
+                        "core\t1\t2\t+1\t0\t0\t0\t0\t0\t0"),
+                lines.subList(1, 5));
+        assertTrue(lines.get(0).endsWith("identity.checkoutRoot=${rootDirectory}"), "no info in the identity");
+        Result counts = compare(a.resolve(DiagnosticsReport.COUNTS), b.resolve(DiagnosticsReport.COUNTS));
+        assertEquals(DiagnosticsCompare.DIFFERENT, counts.status());
+        assertTrue(counts.out().lines().noneMatch(l -> l.startsWith("# note: partial")), "COUNTS.tsv has no codes");
     }
 
     @Test

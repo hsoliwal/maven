@@ -33,41 +33,55 @@ import java.util.Properties;
 /**
  * The build that wrote a report and the switches that shape its rows, so that reports of different builds are not
  * compared by mistake ({@link DiagnosticsCompare}). The selector line of {@code DIAGNOSTICS.tsv} and
- * {@code COUNTS.tsv} carries it as {@code identity.<name>=<value>} pairs after the selectors, {@code DIAGNOSTICS.json}
- * as its {@code identity} object. No value holds a path, so the report stays the same in every checkout directory.
+ * {@code COUNTS.tsv} carries it as {@code identity.<name>=<value>} pairs after the selectors, then the informational
+ * {@code info.<name>=<value>} pairs; {@code DIAGNOSTICS.json} as its {@code identity} and {@code info} objects. No
+ * identity value holds a path or a directory name: the distribution is named by its content ({@link DistId}), so two
+ * copies of one distribution under different names write the same identity. The info pairs name the directory of
+ * {@code maven.home} and the checkout directory; a comparison does not refuse on them.
  *
  * @param commit the commit maven-core was built from ({@code buildNumber} of its {@code build.properties}:
  *     {@code NON_CANONICAL} when built outside a git checkout without {@code -DbuildNumber}), else {@code unknown}
- * @param dist the directory name of {@code maven.home}, else {@code unknown}
+ * @param distId the content identity of {@code maven.home} ({@link DistId#of(String)}): the digest of its jars,
+ *     {@code MODIFIED} when they no longer match its {@code DIST_ID}, else {@code unknown}
  * @param allErrors whether the all-errors mode is on
  * @param lint whether lint-all is on
  * @param compilePolicy the javac compile policy passed, {@code none} for javac's default
  * @param shouldStop the javac should-stop policy passed, {@code none} for javac's default
  * @param doclint where DocLint runs: {@code pass}, {@code inline} or {@code off}
  * @param checkoutRoot how messages are made independent of the checkout directory ({@link CheckoutRoot#describe()})
+ * @param distDir informational: the directory name of {@code maven.home}, else {@code unknown}
+ * @param checkoutPath informational: the absolute checkout root; javac gets the sources of a module in an order
+ *     that follows their absolute paths, so a module whose compilation javac stops early can report other rows in
+ *     another checkout directory ({@code docs/M3-ALL-ERRORS.md}), else {@code unknown}
  */
 record ReportIdentity(
         String commit,
-        String dist,
+        String distId,
         boolean allErrors,
         boolean lint,
         String compilePolicy,
         String shouldStop,
         String doclint,
-        String checkoutRoot) {
+        String checkoutRoot,
+        String distDir,
+        String checkoutPath) {
     static final String PREFIX = "identity.";
+    static final String INFO_PREFIX = "info.";
     static final String CHECKOUT_ROOT = PREFIX + "checkoutRoot";
     static final String COMMIT = PREFIX + "commit";
+    static final String DIST_ID = PREFIX + "distId";
+    static final String DIST_DIR = INFO_PREFIX + "distDir";
+    static final String CHECKOUT_PATH = INFO_PREFIX + "checkoutPath";
     static final String UNKNOWN = "unknown";
     static final String NONE = "none";
     static final String NON_CANONICAL = "NON_CANONICAL";
     private static final String BUILD_PROPERTIES = "/org/apache/maven/messages/build.properties";
 
-    /** {@return the pairs in report order; values hold no {@code ;} and no white space} */
+    /** {@return the identity pairs in report order; values hold no {@code ;} and no white space} */
     Map<String, String> pairs() {
         Map<String, String> pairs = new LinkedHashMap<>();
         pairs.put(COMMIT, token(commit));
-        pairs.put(PREFIX + "dist", token(dist));
+        pairs.put(DIST_ID, token(distId));
         pairs.put(PREFIX + "allErrors", Boolean.toString(allErrors));
         pairs.put(PREFIX + "lint", Boolean.toString(lint));
         pairs.put(PREFIX + "compilePolicy", token(compilePolicy != null ? compilePolicy : NONE));
@@ -75,6 +89,14 @@ record ReportIdentity(
         pairs.put(PREFIX + "doclint", token(doclint));
         pairs.put(CHECKOUT_ROOT, token(checkoutRoot));
         return pairs;
+    }
+
+    /** {@return the informational pairs in report order; values hold no {@code ;} and no white space} */
+    Map<String, String> info() {
+        Map<String, String> info = new LinkedHashMap<>();
+        info.put(DIST_DIR, token(distDir));
+        info.put(CHECKOUT_PATH, token(checkoutPath));
+        return info;
     }
 
     /** {@return the commit maven-core was built from, {@code unknown} without a filtered build.properties} */

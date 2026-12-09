@@ -151,5 +151,14 @@ under the License.
       </includes>
       <fileMode>0444</fileMode>
     </fileSet>
+    <fileSet>
+      <!-- all-errors: the commit and the digest of the jars (write-dist-id in pom.xml; DistId in maven-core) -->
+      <directory>target/dist-id</directory>
+      <outputDirectory>./</outputDirectory>
+      <includes>
+        <include>DIST_ID</include>
+      </includes>
+      <fileMode>0444</fileMode>
+    </fileSet>
   </fileSets>
 </component>
