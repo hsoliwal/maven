@@ -42,7 +42,8 @@ import org.apache.maven.plugins.clustering.AtomPlanes.Atom;
  * shell. One server process runs per server and source root. If a server cannot start or answer, its files go to the
  * built-in front ends (javac for Java, the lexical front end for the brace and indentation languages) with a warning,
  * so a broken server never loses atoms that the plugin can find on its own. Each server's requests wait at most its
- * timeout ({@code clustering.lsp.timeoutSeconds}, default 60; 180 for JDT LS).
+ * timeout ({@code clustering.lsp.timeoutSeconds}, default 60; 180 for JDT LS). Caller interruption cancels the
+ * operation rather than starting the built-in fallback.
  */
 public final class LspFrontEnd implements AtomFrontEnd {
     /** Opens a session for a server command in a source root. */
@@ -89,6 +90,7 @@ public final class LspFrontEnd implements AtomFrontEnd {
     }
 
     @Override public List<Atom> atoms(Path root, List<Path> files) throws IOException {
+        requireNotInterrupted();
         Map<LspServer, List<Path>> byServer = new LinkedHashMap<>();
         files.forEach(f -> byServer.computeIfAbsent(servers.get(AtomFrontEnd.extension(f)), k -> new ArrayList<>()).add(f));
         List<Atom> atoms = new ArrayList<>();
@@ -97,15 +99,31 @@ public final class LspFrontEnd implements AtomFrontEnd {
     }
 
     private List<Atom> serve(Path root, LspServer server, List<Path> files) throws IOException {
+        requireNotInterrupted();
         List<Atom> atoms = new ArrayList<>();
         try (LspSession session = starter.start(server.command(), root, server.timeout())) {
-            for (Path file : files) atoms.addAll(atomsOf(session, server, root, file));
+            for (Path file : files) {
+                requireNotInterrupted();
+                atoms.addAll(atomsOf(session, server, root, file));
+            }
         } catch (IOException | RuntimeException failure) {
+            // LspSession restores the caller's interrupt flag after cancelling its pending request.
+            // Cancellation is not a failed language server that should trigger another scan.
+            if (Thread.currentThread().isInterrupted()) throw failure;
             outcomes.accept(new Outcome(server, files.size(), 0, failure.toString()));
-            return builtIn(root, files);
+            List<Atom> fallback = builtIn(root, files);
+            requireNotInterrupted();
+            return fallback;
         }
+        requireNotInterrupted();
         outcomes.accept(new Outcome(server, files.size(), atoms.size(), ""));
         return atoms;
+    }
+
+    private static void requireNotInterrupted() throws IOException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new IOException("interrupted scanning with the language server", new InterruptedException());
+        }
     }
 
     private List<Atom> atomsOf(LspSession session, LspServer server, Path root, Path file) throws IOException {
