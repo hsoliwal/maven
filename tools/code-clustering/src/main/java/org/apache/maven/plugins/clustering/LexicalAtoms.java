@@ -178,9 +178,9 @@ public final class LexicalAtoms {
     }
 
     private static void indentedAtoms(String path, String text, List<Token> tokens, List<Atom> atoms) {
-        String[] lines = text.split("\n", -1);
-        int[] offsets = new int[lines.length + 1];
-        for (int i = 0; i < lines.length; i++) offsets[i + 1] = offsets[i] + lines[i].length() + 1;
+        int[] offsets = SourceLines.starts(text);
+        String[] lines = new String[offsets.length];
+        for (int i = 0; i < lines.length; i++) lines[i] = text.substring(offsets[i], SourceLines.contentEnd(text, offsets, i));
         List<int[]> classes = new ArrayList<>();
         List<String> classNames = new ArrayList<>();
         for (int i = 0; i < lines.length; i++) {
@@ -198,7 +198,7 @@ public final class LexicalAtoms {
                 last = j;
             }
             int from = offsets[first];
-            int to = Math.min(offsets[last + 1], text.length());
+            int to = last + 1 < offsets.length ? offsets[last + 1] : text.length();
             List<Token> span = trim(tokens.stream().filter(t -> t.start() >= from && t.start() < to).toList());
             int nameAt = indexOfName(span);
             if (nameAt < 0) continue;
@@ -302,7 +302,7 @@ public final class LexicalAtoms {
 
     /** The 1-based line of a character offset. */
     private static int lineOf(String text, int offset) {
-        return 1 + (int) text.chars().limit(offset).filter(c -> c == '\n').count();
+        return 1 + SourceLines.count(text, 0, offset);
     }
 
     private static int arity(List<Token> params) {

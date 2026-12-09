@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.apache.maven.plugins.clustering.AtomPlanes.Atom;
+import org.apache.maven.plugins.clustering.Lexer.Token;
 
 /**
  * Lexical front end checks on JavaScript, Python, Go, C, Rust and Kotlin fixtures: which blocks become atoms and
@@ -130,6 +131,44 @@ final class LexicalAtomsTest {
         check("py lines: Stats 1-6, Stats.total 2-6, total 8-12, decorated summe 14-19",
                 lines(atoms.get("s.py#TYPE#Stats"), 1, 6) && lines(atoms.get("s.py#METHOD#Stats.total(2)"), 2, 6)
                 && lines(total, 8, 12) && lines(summe, 14, 19));
+        logicalLineEndings(dir.resolve("logical-eol"));
+    }
+
+    /** Bare CR, CRLF and LF are logical newlines; original raw literals and hash policy remain. */
+    private static void logicalLineEndings(Path dir) throws Exception {
+        String[] endings = {"\n", "\r\n", "\r"};
+        for (int i = 0; i < endings.length; i++) {
+            String e = endings[i];
+            String label = i == 0 ? "LF" : i == 1 ? "CRLF" : "CR";
+            Path root = dir.resolve(label);
+            Files.createDirectories(root);
+            String c = String.join(e, "// ignored {", "int one() {", "  /* block", "     comment */", "  return 1;", "}",
+                    "int two() { return 2; }", "");
+            String py = String.join(e, "# ignored", "def one():", "    return 1", "", "def two():", "    return 2", "");
+            Files.writeString(root.resolve("f.c"), c); Files.writeString(root.resolve("f.py"), py);
+            Map<String, Atom> a = AtomPlanes.scan(List.of(root), List.of(new AtomFrontEnd.LexicalFrontEnd())).stream()
+                    .collect(Collectors.toMap(v -> v.path() + "#" + v.symbol(), Function.identity()));
+            check("logical EOL " + label + " C functions and comments", a.size() == 4
+                    && lines(a.get("f.c#one(0)"), 2, 6) && lines(a.get("f.c#two(0)"), 7, 7));
+            check("logical EOL " + label + " Python indentation", lines(a.get("f.py#one(0)"), 2, 3)
+                    && lines(a.get("f.py#two(0)"), 5, 6));
+            String span = "int value() {" + e + " return 1;" + e + "}";
+            Atom raw = LexicalAtoms.rangeAtom("f", span, 0, span.length(), "METHOD", "value", "", false);
+            check("logical EOL " + label + " raw exact hash unchanged", raw.exact().equals(PlaneHash.sha256(span.replace("\r\n", "\n"))));
+            check("logical EOL " + label + " raw range lines", lines(raw, 1, 3));
+            String quoted = "`a" + e + "b`";
+            List<Token> tokens = Lexer.tokens(quoted + e + "value", false);
+            check("logical EOL " + label + " multiline literal retained", tokens.size() == 2
+                    && tokens.get(0).text().equals(quoted) && tokens.get(0).endLine() == 2 && tokens.get(1).line() == 3);
+            String escaped = "\"a\\" + e + "b\"";
+            tokens = Lexer.tokens(escaped + e + "value", false);
+            check("logical EOL " + label + " escaped line ending retained", tokens.size() == 2
+                    && tokens.get(0).text().equals(escaped) && tokens.get(0).endLine() == 2 && tokens.get(1).line() == 3);
+        }
+        String mixed = "// a\rint one() { return 1; }\r\nint two() { return 2; }\n";
+        int second = mixed.indexOf("int two");
+        check("logical EOL mixed range line", lines(LexicalAtoms.rangeAtom("f", mixed, second,
+                mixed.lastIndexOf('}') + 1, "METHOD", "two", "", false), 3, 3));
     }
 
     private static boolean lines(Atom atom, int line, int endLine) {

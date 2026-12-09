@@ -51,6 +51,7 @@ public final class SymbolMappingTest {
         style();
         data();
         lineBounds();
+        logicalLineEndings();
         CHECKS.finish();
     }
 
@@ -229,6 +230,41 @@ public final class SymbolMappingTest {
             exactRange(label + " UTF-16 start and clamped end", unicode,
                     sym("one", SymbolKind.Function, 1, prefix.length(), 1, large), List.of(utf16));
         }
+    }
+
+    private static void logicalLineEndings() {
+        String one = "int one() { return 1; }";
+        String two = "int two() { return 2; }";
+        String three = "int three() { return 3; }";
+        String text = one + "\r" + two + "\r\n" + three + "\n";
+        int second = one.length() + 1;
+        int third = second + two.length() + 2;
+        for (String ending : List.of("\r", "\r\n", "\n")) {
+            String file = one + ending + two + ending;
+            int next = one.length() + ending.length();
+            Atom first = LexicalAtoms.rangeAtom("f", one, 0, one.length(), "METHOD", "one", "", false);
+            Atom last = LexicalAtoms.rangeAtom("f", two, 0, two.length(), "METHOD", "two", "", false);
+            String label = ending.equals("\r") ? "CR" : ending.equals("\n") ? "LF" : "CRLF";
+            exactRange("logical " + label + " first excludes EOL", file,
+                    sym("one", SymbolKind.Function, 1, 0, 1, Integer.MAX_VALUE), List.of(first));
+            List<Atom> observed = SymbolAtoms.atoms(List.of(Either.forRight(sym("two", SymbolKind.Function, 2, 0, 2,
+                    Integer.MAX_VALUE))), "f", file, false, SymbolMapping.CODE);
+            CHECKS.check("LSP logical " + label + " second exact hash and lines", observed.size() == 1
+                    && observed.get(0).exact().equals(last.exact()) && observed.get(0).logic().equals(last.logic())
+                    && observed.get(0).structure().equals(last.structure()) && observed.get(0).simhash().equals(last.simhash())
+                    && observed.get(0).line() == 2 && observed.get(0).endLine() == 2);
+            exactRange("logical " + label + " trailing empty", file,
+                    sym("empty", SymbolKind.Function, 3, 0, 3, Integer.MAX_VALUE), List.of());
+            CHECKS.check("LSP logical " + label + " lexical second line", LexicalAtoms.rangeAtom("f", file, next,
+                    next + two.length(), "METHOD", "two", "", false).line() == 2);
+        }
+        List<Atom> mixed = SymbolAtoms.atoms(List.of(Either.forRight(sym("two", SymbolKind.Function, 2, 0, 2, two.length())),
+                Either.forRight(sym("three", SymbolKind.Function, 3, 0, 3, three.length()))), "f", text, false, SymbolMapping.CODE);
+        CHECKS.check("LSP logical mixed CR CRLF LF ranges and lines", mixed.size() == 2
+                && mixed.get(0).equals(LexicalAtoms.rangeAtom("f", text, second, second + two.length(), "METHOD", "two", "", false))
+                && mixed.get(1).equals(LexicalAtoms.rangeAtom("f", text, third, third + three.length(), "METHOD", "three", "", false))
+                && mixed.get(0).line() == 2 && mixed.get(1).line() == 3);
+        exactRange("logical empty document", "", sym("empty", SymbolKind.Function, 1, 0, 1, Integer.MAX_VALUE), List.of());
     }
 
     private static void exactRange(String label, String text, DocumentSymbol symbol, List<Atom> expected) {
