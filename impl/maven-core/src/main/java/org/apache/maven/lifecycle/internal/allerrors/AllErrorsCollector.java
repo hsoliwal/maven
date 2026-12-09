@@ -1030,12 +1030,13 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                 key -> byKey.containsKey(key) ? byKey.get(key).getArtifactId() : null);
         List<CascadeClassifier.Classified> classified =
                 classifier.classifyWithCauses(records, failedUpstreams, Set.copyOf(state.mainCompileFailed));
+        JavacKeyResolver keys = JavacKeyResolver.jdk();
+        classified = supertypeCascades(session, state.root, classified, keys);
 
         ReportScope scope = ReportScope.of(session);
         PatternRules rules = rules(scope, state);
         int context = AllErrorsMode.number(session, AllErrorsMode.PATTERN_CONTEXT, 0);
         SourceFacts sources = new SourceFacts();
-        JavacKeyResolver keys = JavacKeyResolver.jdk();
         Map<String, String> moduleDirectories = new HashMap<>();
         for (MavenProject project : projects) {
             if (project.getBasedir() != null) {
@@ -1210,6 +1211,29 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
      * {@return a record's file resolved against the root directory, or {@code null} without a file or when the
      * reported text is not a path on this platform: one odd record must not cost the whole report}
      */
+    /** {@return the records with supertype cascades marked when they are on ({@link SupertypeCascade})} */
+    private static List<CascadeClassifier.Classified> supertypeCascades(
+            MavenSession session, Path root, List<CascadeClassifier.Classified> classified, JavacKeyResolver keys) {
+        return AllErrorsMode.isSupertypeCascade(session)
+                ? new SupertypeCascade().apply(classified, r -> javacCode(r, keys), r -> sourcePath(root, file(r)))
+                : classified;
+    }
+
+    /** {@return the file of a record, {@code null} for none} */
+    private static String file(DiagnosticRecord record) {
+        return DiagnosticRecord.NONE.equals(record.file()) ? null : record.file();
+    }
+
+    /** {@return the javac key of a javac record, resolved from its message when the record has none, else null} */
+    private static String javacCode(DiagnosticRecord record, JavacKeyResolver keys) {
+        if (!"javac".equals(record.tool())) {
+            return null;
+        }
+        return record.code() == null || DiagnosticRecord.NONE.equals(record.code())
+                ? keys.resolve(record.severity(), record.message()).orElse(null)
+                : record.code();
+    }
+
     static Path sourcePath(Path root, String file) {
         if (file == null) {
             return null;

@@ -102,7 +102,32 @@ identical content in two directories). All-errors mode therefore passes `-XDcomp
 attributed and flow-analysed first, and a compilation with errors writes no class file. Its tests and dependants find
 none of its classes; their errors naming its packages or top-level types are `cascade`, errors about its nested types,
 members and supertypes (for example `method does not override or implement a method from a supertype`) are not
-recognised as such and stay roots.
+recognised as such and stay roots (see supertype cascades below for an opt-in that marks some of them).
+
+### Supertype cascades (`-Dmaven.allErrors.supertypeCascade=true`, off by default)
+
+Three javac errors name no symbol, so the message-based cascade marking cannot see that they rest on a type a failed
+upstream module left erroneous: `compiler.err.method.does.not.override.superclass` (an `@Override` method),
+`compiler.err.does.not.override.abstract` and `compiler.err.recursive.ctor.invocation`. With the switch on, such an
+error that is a root is marked `cascade` when a `cascade` javac record of the same module, phase and file lies in a
+span it rests on, and takes that record's cause:
+
+- `@Override` and abstract method: the direct supertypes of the innermost class at the error (`extends` and
+  `implements` clauses, type arguments included, or the class an anonymous class instantiates). With an erroneous
+  supertype javac does not know the inherited methods, so neither error is established;
+- recursive constructor invocation: the arguments of the `this(...)` call and the parameters of the class's
+  constructors that take that many arguments (by arity, varargs included). With an erroneous argument or parameter
+  type the constructor javac picked is not established; a constructor of another arity is never picked.
+
+The spans come from javac's parser (parse only), positions compared as javac reports them (tabs expanded to 8).
+Errors that rest on an erroneous supertype of a supertype, or on a supertype whose own record is a root, stay roots.
+Measured on the round-3 base censuses (JDK 21.0.12.1, offline replay): OV 986 of 1093 such roots marked, PLAIN 2741
+of 2861; against R3A's oracle compiles of four modules (upstream built), all 155 marked rows vanish and 35 rows left
+unmarked vanish too, none persists.
+
+The report identity records it (`identity.supertypeCascade=true`, written only when on); `DiagnosticsCompare`
+refuses (exit 2) to compare a report with it and one without, also with `--allow-legacy`. With the switch off the
+report is byte-identical to before.
 
 The order still matters for the diagnostics of a broken module, which javac reports while it checks the sources one
 after the other:

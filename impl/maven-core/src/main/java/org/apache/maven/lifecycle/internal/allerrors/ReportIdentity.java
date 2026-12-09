@@ -58,6 +58,7 @@ import java.util.Properties;
  *     rows in another checkout directory ({@link SourceOrder})
  * @param crashIsolation whether crash isolation is on ({@link CrashIsolation}); the pair is written only then, so a
  *     report without it was written with crash isolation off (also every report written before it existed)
+ * @param supertypeCascade whether supertype cascades are on ({@link SupertypeCascade}); the pair is written only then
  */
 record ReportIdentity(
         String commit,
@@ -71,7 +72,8 @@ record ReportIdentity(
         String checkoutRoot,
         String distDir,
         String checkoutPath,
-        boolean crashIsolation) {
+        boolean crashIsolation,
+        boolean supertypeCascade) {
     static final String PREFIX = "identity.";
     static final String INFO_PREFIX = "info.";
     static final String CHECKOUT_ROOT = PREFIX + "checkoutRoot";
@@ -79,6 +81,7 @@ record ReportIdentity(
     static final String DIST_ID = PREFIX + "distId";
     static final String SOURCE_ORDER = PREFIX + "sourceOrder";
     static final String CRASH_ISOLATION = PREFIX + "crashIsolation";
+    static final String SUPERTYPE_CASCADE = PREFIX + "supertypeCascade";
     static final String DIST_DIR = INFO_PREFIX + "distDir";
     static final String CHECKOUT_PATH = INFO_PREFIX + "checkoutPath";
     static final String UNKNOWN = "unknown";
@@ -115,6 +118,37 @@ record ReportIdentity(
                 false);
     }
 
+    /** An identity with supertype cascades off. */
+    @SuppressWarnings("checkstyle:ParameterNumber")
+    ReportIdentity(
+            String commit,
+            String distId,
+            boolean allErrors,
+            boolean lint,
+            String compilePolicy,
+            String shouldStop,
+            String doclint,
+            String sourceOrder,
+            String checkoutRoot,
+            String distDir,
+            String checkoutPath,
+            boolean crashIsolation) {
+        this(
+                commit,
+                distId,
+                allErrors,
+                lint,
+                compilePolicy,
+                shouldStop,
+                doclint,
+                sourceOrder,
+                checkoutRoot,
+                distDir,
+                checkoutPath,
+                crashIsolation,
+                false);
+    }
+
     /** {@return the identity pairs in report order; values hold no {@code ;} and no white space} */
     Map<String, String> pairs() {
         Map<String, String> pairs = new LinkedHashMap<>();
@@ -129,6 +163,9 @@ record ReportIdentity(
         pairs.put(CHECKOUT_ROOT, token(checkoutRoot));
         if (crashIsolation) {
             pairs.put(CRASH_ISOLATION, Boolean.TRUE.toString());
+        }
+        if (supertypeCascade) {
+            pairs.put(SUPERTYPE_CASCADE, Boolean.TRUE.toString());
         }
         return pairs;
     }

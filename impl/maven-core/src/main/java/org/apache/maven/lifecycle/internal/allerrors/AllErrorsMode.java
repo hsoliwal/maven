@@ -116,6 +116,13 @@ public final class AllErrorsMode {
      */
     public static final String CRASH_ISOLATION = "maven.allErrors.crashIsolation";
 
+    /**
+     * Supertype cascades, off by default: a javac error whose message names no symbol but that rests on a supertype,
+     * argument or parameter type made erroneous by a failed upstream module is marked CASCADE
+     * ({@link SupertypeCascade}). The report identity records it.
+     */
+    public static final String SUPERTYPE_CASCADE = "maven.allErrors.supertypeCascade";
+
     static final String DEFAULT_SHOULD_STOP = "FLOW";
 
     static final String DEFAULT_COMPILE_POLICY = "simple";
@@ -158,6 +165,11 @@ public final class AllErrorsMode {
     /** {@return whether crash isolation is on ({@link #CRASH_ISOLATION}); {@code false} outside the mode} */
     static boolean isCrashIsolation(MavenSession session) {
         return isEnabled(session) && flag(session, CRASH_ISOLATION);
+    }
+
+    /** {@return whether supertype cascades are on ({@link #SUPERTYPE_CASCADE}); {@code false} outside the mode} */
+    static boolean isSupertypeCascade(MavenSession session) {
+        return isEnabled(session) && flag(session, SUPERTYPE_CASCADE);
     }
 
     /** {@return the DocLint placement: {@code pass}, {@code inline} or {@code off}; {@code off} without lint-all} */
@@ -212,7 +224,8 @@ public final class AllErrorsMode {
                 root.describe(),
                 ReportIdentity.distName(mavenHome),
                 rootPath != null ? rootPath.toString() : null,
-                isCrashIsolation(session));
+                isCrashIsolation(session),
+                isSupertypeCascade(session));
     }
 
     /** {@return the comma-separated values of a property, trimmed, without empty entries} */

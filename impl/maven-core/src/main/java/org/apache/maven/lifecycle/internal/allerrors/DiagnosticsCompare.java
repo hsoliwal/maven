@@ -55,7 +55,9 @@ import java.util.stream.Collectors;
  * {@code # --allow-legacy: waived: ...} line for each; it still refuses {@code NON_CANONICAL}, {@code MODIFIED} and
  * a value present in both reports that differs. Crash isolation ({@code identity.crashIsolation}, written only when
  * on) is compared as on or off, also with {@value #ALLOW_LEGACY}: a report with it is never compared with one without
- * it, the rows of an isolated module differ from those of the crashed compilation by design.
+ * it, the rows of an isolated module differ from those of the crashed compilation by design. Supertype cascades
+ * ({@code identity.supertypeCascade}, written only when on, {@link SupertypeCascade}) likewise: they move rows from
+ * roots to cascades.
  *
  * <p>Otherwise it prints the shared identity ({@code # maven-all-errors/2 compare: ...}), a {@code # note:} line per
  * selector that differs, one when the checkout directories differ ({@code info.checkoutPath}), one per module with a
@@ -280,6 +282,12 @@ public final class DiagnosticsCompare {
         if (isolationA != isolationB) {
             refusals.add("crash isolation differs: " + ReportIdentity.CRASH_ISOLATION + " A=" + isolationA + " B="
                     + isolationB + " (an isolated module reports rows its crashed compilation did not)");
+        }
+        boolean supertypeA = Boolean.parseBoolean(identityA.remove(ReportIdentity.SUPERTYPE_CASCADE));
+        boolean supertypeB = Boolean.parseBoolean(identityB.remove(ReportIdentity.SUPERTYPE_CASCADE));
+        if (supertypeA != supertypeB) {
+            refusals.add("supertype cascades differ: " + ReportIdentity.SUPERTYPE_CASCADE + " A=" + supertypeA + " B="
+                    + supertypeB + " (it marks rows CASCADE that are roots without it)");
         }
         if (identityA.isEmpty() || identityB.isEmpty()) {
             legacy.add((identityA.isEmpty() ? identityB.isEmpty() ? "A and B have" : "A has" : "B has")
