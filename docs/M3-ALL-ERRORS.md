@@ -132,7 +132,7 @@ directory name.
 | `identity.sourceOrder` | `sorted` (default) or `plugin`: whether maven-compiler-plugin 3.10.1 to 3.12.x get the sorting plexus-compiler |
 | `identity.checkoutRoot` | how messages lose the checkout directory: `${rootDirectory}`, with `,ignoreCase` on Windows |
 | `info.distDir` | directory name of `maven.home` (informational) |
-| `info.checkoutPath` | absolute checkout root (informational; with a `source.order` record javac's source order follows it, see Checkout path and source order) |
+| `info.checkoutPath` | absolute checkout root with `/` separators, so line 1 needs no escape (informational; with a `source.order` record javac's source order follows it, see Checkout path and source order); reports before round 8 wrote `\` escaped as `\\`, which the comparison reads as `/` |
 
 `DIST_ID` sits at the root of every distribution built from this tree (`apache-maven/pom.xml`: `stage-dist-id`
 assembles the distribution into `target/dist-id-stage`, `write-dist-id` runs `DistId` on it, the archives include
@@ -157,14 +157,38 @@ JDK and `-DbuildNumber` write the same identity because every jar of the distrib
 java -cp $MAVEN_HOME/lib/maven-core-*.jar org.apache.maven.lifecycle.internal.allerrors.DiagnosticsCompare A B
 ```
 
-(`A` and `B` each a `DIAGNOSTICS.tsv` or `COUNTS.tsv`). It refuses with exit status 2 when a report has no identity,
-names no commit, names no distribution content (`identity.distId` `unknown` or `MODIFIED`), or differs in any
-identity value or in the checkout-root normalisation; `info.*` pairs never refuse. Otherwise it prints the shared
+(`A` and `B` each a `DIAGNOSTICS.tsv`, a `COUNTS.tsv` or the directory of a `DIAGNOSTICS.tsv`). It refuses with exit
+status 2 when a report has no identity, names no commit, names no distribution content (`identity.distId` `unknown` or
+`MODIFIED`), or differs in any identity value or in the checkout-root normalisation; `info.*` pairs never refuse.
+`--allow-legacy` accepts a report written before the identity or one of its pairs existed (round 4 and older) and a
+commit or distribution `unknown`, and prints `# --allow-legacy: on, <n> waived` and one `# --allow-legacy: waived: ...`
+line per refusal it waived; `NON_CANONICAL`, `MODIFIED` and a value present in both reports that differs still
+refuse. Otherwise it prints the shared
 identity, a `# note:` per selector that differs, one when the checkout directories differ, one per module with a
 `compiler.crash` record (partial counts) and one per module with a `source.order` record (its order follows the
 checkout directory), both from `DIAGNOSTICS.tsv` only, and one row per module with roots, cascades
 and warnings of A and B and their delta (B - A), then `(total)`. Exit status 0: same counts, 1: counts differ, 3:
 usage or read error.
+
+`DiagnosticsCompare --per-module A B` (A the base, B the head, each a `DIAGNOSTICS.tsv` or its directory) gives the
+verdict per module, one row per module of either report sorted by name, then `(total)`:
+
+```
+module base_roots base_cascades base_crash head_roots head_cascades head_crash base_status head_status verdict new_rows gone_rows
+```
+
+Counted rows are javac error rows; `crash` counts those with code `compiler.crash`, roots and cascades the others.
+`new_rows` / `gone_rows` compare the roots and cascades of a module as a multiset keyed by (file, line, column, code,
+message), the cascade flag ignored: rows of B not in A, and of A not in B. The status comes from the `COUNTS.tsv`
+beside the report (`SUCCESS`, `FAILED`, `SKIPPED`, `NOT_REACHED`); a report written before `COUNTS.tsv` had a status
+column takes it from a `REACTOR.tsv` beside it (`module`, `reactor_status`, as lanes derive it from the reactor
+summary), else `-`. A count is up when B has more, the status is up when it leaves `SUCCESS`. The verdict, first match:
+`UNMASKED` (A has no counted row and a known status other than `SUCCESS`, e.g. a dependency resolution failure before
+javac ran, and B has rows), `SAME` (nothing up or down), `BETTER` (something down, nothing up), `MIXED` (up only by
+relabelling: `new_rows` 0, crash and status not up), `UNMASKED` (B has new rows where A had more `compiler.crash` rows:
+javac stopped early in A), else `WORSE`. Header lines give the identity, the `--allow-legacy` lines, the counted rows,
+the status source per side and the number of modules per verdict. Exit status as above: 0 when every verdict is
+`SAME`.
 
 A PMD `ProcessingError` row (a PMD type-resolution failure inside a file) names the first failing location PMD met,
 which can change from run to run; counts are not affected.

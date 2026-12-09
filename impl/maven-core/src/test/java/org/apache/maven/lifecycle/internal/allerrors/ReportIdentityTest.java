@@ -81,9 +81,13 @@ class ReportIdentityTest {
                 List.copyOf(pairs.keySet()));
         assertEquals(DistId.digest(home), pairs.get(ReportIdentity.DIST_ID), "the dist is named by its jars");
         assertEquals(
-                Map.of(ReportIdentity.DIST_DIR, "maven-allerrors2-r5", ReportIdentity.CHECKOUT_PATH, temp.toString()),
+                Map.of(
+                        ReportIdentity.DIST_DIR,
+                        "maven-allerrors2-r5",
+                        ReportIdentity.CHECKOUT_PATH,
+                        temp.toString().replace('\\', '/')),
                 identity.info(),
-                "the directory names are informational");
+                "the directory names are informational; the checkout root has / separators");
         assertEquals("true", pairs.get("identity.allErrors"), "lint-all implies all-errors");
         assertEquals("true", pairs.get("identity.lint"));
         assertEquals("none", pairs.get("identity.compilePolicy"), "javac's default");

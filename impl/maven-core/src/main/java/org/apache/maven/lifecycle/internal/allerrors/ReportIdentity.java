@@ -52,9 +52,10 @@ import java.util.Properties;
  *     ({@link SourceOrder})
  * @param checkoutRoot how messages are made independent of the checkout directory ({@link CheckoutRoot#describe()})
  * @param distDir informational: the directory name of {@code maven.home}, else {@code unknown}
- * @param checkoutPath informational: the absolute checkout root, else {@code unknown}; with the plugin's own source
- *     order javac can get the sources of a module in an order that follows their absolute paths, so a module whose
- *     compilation javac stops early can report other rows in another checkout directory ({@link SourceOrder})
+ * @param checkoutPath informational: the absolute checkout root, written with {@code /} separators (line 1 needs no
+ *     escape for it), else {@code unknown}; with the plugin's own source order javac can get the sources of a module
+ *     in an order that follows their absolute paths, so a module whose compilation javac stops early can report other
+ *     rows in another checkout directory ({@link SourceOrder})
  */
 record ReportIdentity(
         String commit,
@@ -100,7 +101,7 @@ record ReportIdentity(
     Map<String, String> info() {
         Map<String, String> info = new LinkedHashMap<>();
         info.put(DIST_DIR, token(distDir));
-        info.put(CHECKOUT_PATH, token(checkoutPath));
+        info.put(CHECKOUT_PATH, token(checkoutPath != null ? checkoutPath.replace('\\', '/') : null));
         return info;
     }
 

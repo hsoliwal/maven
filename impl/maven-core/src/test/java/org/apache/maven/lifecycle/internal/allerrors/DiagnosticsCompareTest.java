@@ -341,6 +341,79 @@ class DiagnosticsCompareTest {
         assertTrue(counts.out().lines().noneMatch(l -> l.startsWith("# note: partial")), "COUNTS.tsv has no codes");
     }
 
+    /** Round 8: a missing pair is named as missing (not {@code =null}); --allow-legacy waives it and says so. */
+    @Test
+    void namesAMissingPairAndAllowLegacyWaivesIt() throws IOException {
+        Path b = a().resolve(DiagnosticsReport.TSV);
+        String line1 = Files.readAllLines(b).get(0);
+        Path a = temp.resolve("no-dist-id.tsv");
+        Files.writeString(
+                a,
+                line1.replace("; identity.distId=maven-allerrors2-r5", "").replace("; identity.sourceOrder=sorted", "")
+                        + "\n" + DiagnosticsReport.HEADER + "\n",
+                StandardCharsets.UTF_8);
+
+        Result result = compare(a, b);
+        assertEquals(DiagnosticsCompare.REFUSED, result.status(), result.out());
+        assertEquals(
+                List.of(
+                        "refused: A has no identity.distId pair (written before the distribution had a DIST_ID)",
+                        "refused: identity.sourceOrder only in B=sorted (A was written before it existed)"),
+                result.err().lines().toList());
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int status = DiagnosticsCompare.run(
+                new String[] {DiagnosticsCompare.ALLOW_LEGACY, a.toString(), b.toString()},
+                new PrintStream(out, true, StandardCharsets.UTF_8),
+                System.err);
+        assertEquals(DiagnosticsCompare.DIFFERENT, status);
+        assertEquals(
+                List.of(
+                        "# --allow-legacy: on, 2 waived",
+                        "# --allow-legacy: waived: A has no identity.distId pair (written before the distribution had"
+                                + " a DIST_ID)",
+                        "# --allow-legacy: waived: identity.sourceOrder only in B=sorted (A was written before it"
+                                + " existed)"),
+                out.toString(StandardCharsets.UTF_8).lines().toList().subList(1, 4));
+    }
+
+    /** Round 8: the checkout directory is written with / separators; one written with \ before still compares. */
+    @Test
+    void checkoutPathIsReadable() throws IOException {
+        ReportIdentity windows = new ReportIdentity(
+                COMMIT,
+                "maven-allerrors2-r5",
+                true,
+                false,
+                "simple",
+                "FLOW",
+                "off",
+                "sorted",
+                CheckoutRoot.TOKEN,
+                "maven-allerrors2-r8",
+                "D:\\x\\A");
+        Path a = report("a", windows, SELECTORS, root("core")).resolve(DiagnosticsReport.TSV);
+        String line1 = Files.readAllLines(a).get(0);
+        assertTrue(line1.endsWith("; info.checkoutPath=D:/x/A"), line1);
+        assertTrue(line1.indexOf('\\') < 0, "nothing to escape: " + line1);
+
+        Path old = temp.resolve("r7.tsv");
+        Files.writeString(
+                old,
+                Files.readString(a).replace("info.checkoutPath=D:/x/A", "info.checkoutPath=D:\\\\x\\\\A"),
+                StandardCharsets.UTF_8);
+        Result same = compare(old, a);
+        assertEquals(DiagnosticsCompare.SAME, same.status(), same.err());
+        assertTrue(same.out().lines().noneMatch(l -> l.startsWith("# note: checkout")), same.out());
+        Path b = temp.resolve("b.tsv");
+        Files.writeString(b, Files.readString(a).replace("D:/x/A", "D:/x/B"), StandardCharsets.UTF_8);
+        assertTrue(
+                compare(old, b)
+                        .out()
+                        .contains("# note: checkout directories differ: info.checkoutPath A=D:/x/A B=D:/x/B"),
+                "an old path reads with /");
+    }
+
     @Test
     void notesSelectorsThatDiffer() throws IOException {
         Map<String, String> scoped =

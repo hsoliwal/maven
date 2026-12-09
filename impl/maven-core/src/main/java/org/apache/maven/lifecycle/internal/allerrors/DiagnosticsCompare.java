@@ -42,32 +42,44 @@ import java.util.stream.Collectors;
  * Compares two all-errors reports ({@code DIAGNOSTICS.tsv}, or the smaller {@code COUNTS.tsv}) module by module, and
  * refuses a mixed comparison:
  *
- * <pre>java -cp maven-core.jar org.apache.maven.lifecycle.internal.allerrors.DiagnosticsCompare A B</pre>
+ * <pre>java -cp maven-core.jar org.apache.maven.lifecycle.internal.allerrors.DiagnosticsCompare
+ *     [--per-module] [--allow-legacy] A B</pre>
  *
- * <p>It refuses when a report has no {@link ReportIdentity} (written before it existed), when a commit is not known
- * ({@code unknown} or {@code NON_CANONICAL}), when a distribution is not known by its content ({@code identity.distId}
- * {@code unknown} or {@code MODIFIED}, {@link DistId}), when any identity value of the two reports differs, or when
- * their checkout-root normalisation ({@code identity.checkoutRoot}) differs. The informational {@code info.*} pairs
- * never refuse: two copies of one distribution under different directory names compare. Otherwise it prints the
- * shared identity ({@code # maven-all-errors/2 compare: ...}), a {@code # note:} line per selector that differs, one
- * when the checkout directories differ ({@code info.checkoutPath}), one per module with a {@code compiler.crash}
- * record (its counts are partial) and one per module with a {@code source.order} record (its plugin passed the sources
- * to javac in an order that follows the checkout directory, {@link SourceOrder}); both read from
- * {@code DIAGNOSTICS.tsv} only. Then the column header {@value #COLUMNS}, one
- * row per module (those of A in report order, then those only in B) and a {@value #TOTAL} row. Deltas are B minus A;
- * a root is an error record not marked cascade. Error messages and refusals go to standard error.
+ * <p>A and B each name a report file or the directory of a {@code DIAGNOSTICS.tsv}. It refuses when a report has no
+ * {@link ReportIdentity} (written before it existed), when a commit is not known ({@code unknown} or
+ * {@code NON_CANONICAL}), when a distribution is not known by its content ({@code identity.distId} {@code unknown} or
+ * {@code MODIFIED}, {@link DistId}), when any identity value of the two reports differs, or when their checkout-root
+ * normalisation ({@code identity.checkoutRoot}) differs. The informational {@code info.*} pairs never refuse: two
+ * copies of one distribution under different directory names compare. {@value #ALLOW_LEGACY} accepts a report written
+ * before the identity, or one of its pairs, existed and a commit or distribution {@code unknown}, and prints a
+ * {@code # --allow-legacy: waived: ...} line for each; it still refuses {@code NON_CANONICAL}, {@code MODIFIED} and
+ * a value present in both reports that differs.
  *
- * <p>Exit status: {@value #SAME} same counts, {@value #DIFFERENT} counts differ, {@value #REFUSED} refused,
- * {@value #FAILED} usage, read or format error.
+ * <p>Otherwise it prints the shared identity ({@code # maven-all-errors/2 compare: ...}), a {@code # note:} line per
+ * selector that differs, one when the checkout directories differ ({@code info.checkoutPath}), one per module with a
+ * {@code compiler.crash} record (its counts are partial) and one per module with a {@code source.order} record (its
+ * plugin passed the sources to javac in an order that follows the checkout directory, {@link SourceOrder}); both read
+ * from {@code DIAGNOSTICS.tsv} only. Then the column header {@value #COLUMNS}, one row per module (those of A in
+ * report order, then those only in B) and a {@value #TOTAL} row. Deltas are B minus A; a root is an error record not
+ * marked cascade. With {@value #PER_MODULE} it reads two {@code DIAGNOSTICS.tsv}, A the base and B the head, and
+ * prints after the notes the verdict of each module instead ({@link ModuleVerdicts}). Error messages and refusals go
+ * to standard error.
+ *
+ * <p>Exit status: {@value #SAME} same counts (with {@value #PER_MODULE}: every verdict {@code SAME}),
+ * {@value #DIFFERENT} counts differ, {@value #REFUSED} refused, {@value #FAILED} usage, read or format error.
  */
 public final class DiagnosticsCompare {
     static final int SAME = 0;
     static final int DIFFERENT = 1;
     static final int REFUSED = 2;
     static final int FAILED = 3;
+    static final String PER_MODULE = "--per-module";
+    static final String ALLOW_LEGACY = "--allow-legacy";
     static final String COLUMNS = "module\troots_a\troots_b\troots_delta\tcascades_a\tcascades_b\tcascades_delta"
             + "\twarnings_a\twarnings_b\twarnings_delta";
     static final String TOTAL = "(total)";
+    private static final String USAGE = "usage: DiagnosticsCompare [" + PER_MODULE + "] [" + ALLOW_LEGACY + "]"
+            + " <A/DIAGNOSTICS.tsv|COUNTS.tsv|A> <B/DIAGNOSTICS.tsv|COUNTS.tsv|B>";
     private static final int RECORD_COLUMNS = DiagnosticsReport.HEADER.split("\t").length;
     private static final int COUNT_COLUMNS = DiagnosticsReport.COUNTS_HEADER.split("\t").length;
 
@@ -145,7 +157,7 @@ public final class DiagnosticsCompare {
     /**
      * Compares two reports.
      *
-     * @param args the two report files, A and B
+     * @param args the options, then the two reports, A and B
      */
     public static void main(String[] args) {
         System.exit(run(args, System.out, System.err));
@@ -153,29 +165,57 @@ public final class DiagnosticsCompare {
 
     /** {@return the exit status} after printing the comparison to {@code out} or the reason to {@code err} */
     static int run(String[] args, PrintStream out, PrintStream err) {
-        if (args.length != 2) {
-            err.println("usage: DiagnosticsCompare <A/DIAGNOSTICS.tsv|COUNTS.tsv> <B/DIAGNOSTICS.tsv|COUNTS.tsv>");
+        Set<String> options = new LinkedHashSet<>();
+        List<String> files = new ArrayList<>();
+        for (String arg : args) {
+            (arg.startsWith("--") ? options : files).add(arg);
+        }
+        if (files.size() != 2 || !Set.of(PER_MODULE, ALLOW_LEGACY).containsAll(options)) {
+            err.println(USAGE);
             return FAILED;
         }
-        Report a;
-        Report b;
+        List<String> waived = options.contains(ALLOW_LEGACY) ? new ArrayList<>() : null;
+        StringBuilder table = new StringBuilder();
+        boolean same;
         try {
-            a = Report.read(Paths.get(args[0]));
-            b = Report.read(Paths.get(args[1]));
+            Path a = report(files.get(0));
+            Path b = report(files.get(1));
+            if (options.contains(PER_MODULE)) {
+                ModuleVerdicts.Side sideA = ModuleVerdicts.Side.read(a);
+                ModuleVerdicts.Side sideB = ModuleVerdicts.Side.read(b);
+                if (refused(sideA.pairs(), sideB.pairs(), waived, err)) {
+                    return REFUSED;
+                }
+                head("per-module", sideA.pairs(), sideB.pairs(), waived, table);
+                same = ModuleVerdicts.compare(sideA, sideB, table);
+            } else {
+                Report reportA = Report.read(a);
+                Report reportB = Report.read(b);
+                if (refused(reportA.pairs(), reportB.pairs(), waived, err)) {
+                    return REFUSED;
+                }
+                head("compare", reportA.pairs(), reportB.pairs(), waived, table);
+                same = compare(reportA, reportB, table);
+            }
         } catch (IOException | InvalidPathException e) {
             err.println("error: " + e.getMessage());
             return FAILED;
         }
-        List<String> refusals = refusals(a.pairs(), b.pairs());
-        if (!refusals.isEmpty()) {
-            refusals.forEach(r -> err.println("refused: " + r));
-            return REFUSED;
-        }
-        StringBuilder table = new StringBuilder();
-        boolean same = compare(a, b, table);
         out.print(table);
         out.flush();
         return same ? SAME : DIFFERENT;
+    }
+
+    /** {@return the report an argument names: the file, or the {@code DIAGNOSTICS.tsv} of a directory} */
+    private static Path report(String argument) {
+        Path path = Paths.get(argument);
+        return Files.isDirectory(path) ? path.resolve(DiagnosticsReport.TSV) : path;
+    }
+
+    private static boolean refused(Map<String, String> a, Map<String, String> b, List<String> waived, PrintStream err) {
+        List<String> refusals = refusals(a, b, waived);
+        refusals.forEach(r -> err.println("refused: " + r));
+        return !refusals.isEmpty();
     }
 
     /** {@return the {@code key=value} pairs of a selector line; a part without {@code =} gets an empty value} */
@@ -195,24 +235,43 @@ public final class DiagnosticsCompare {
 
     /** {@return why two reports must not be compared, empty when they may} */
     static List<String> refusals(Map<String, String> a, Map<String, String> b) {
+        return refusals(a, b, null);
+    }
+
+    /**
+     * {@return why two reports must not be compared, empty when they may}
+     *
+     * @param waived with {@value #ALLOW_LEGACY}, receives instead the refusals of a report written before the identity
+     *     or one of its pairs existed, or that names a commit or distribution {@code unknown}; else {@code null}
+     */
+    static List<String> refusals(Map<String, String> a, Map<String, String> b, List<String> waived) {
         List<String> refusals = new ArrayList<>();
+        List<String> legacy = waived != null ? waived : refusals;
         Map<String, String> identityA = identity(a);
         Map<String, String> identityB = identity(b);
         if (identityA.isEmpty() || identityB.isEmpty()) {
-            refusals.add((identityA.isEmpty() ? identityB.isEmpty() ? "A and B have" : "A has" : "B has")
+            legacy.add((identityA.isEmpty() ? identityB.isEmpty() ? "A and B have" : "A has" : "B has")
                     + " no identity.* pairs in line 1 (written before the report identity existed)");
+            if (waived == null || identityA.isEmpty() && identityB.isEmpty()) {
+                return refusals;
+            }
+        }
+        known("A", identityA, refusals, legacy);
+        known("B", identityB, refusals, legacy);
+        if (identityA.isEmpty() || identityB.isEmpty()) {
             return refusals;
         }
-        commit("A", identityA, refusals);
-        commit("B", identityB, refusals);
-        dist("A", identityA, refusals);
-        dist("B", identityB, refusals);
         Set<String> keys = new LinkedHashSet<>(identityA.keySet());
         keys.addAll(identityB.keySet());
         for (String key : keys) {
             String valueA = identityA.get(key);
             String valueB = identityB.get(key);
-            if (!Objects.equals(valueA, valueB)) {
+            if (valueA == null || valueB == null) {
+                if (!ReportIdentity.COMMIT.equals(key) && !ReportIdentity.DIST_ID.equals(key)) {
+                    legacy.add(key + " only in " + (valueA == null ? "B=" + valueB : "A=" + valueA) + " ("
+                            + (valueA == null ? "A" : "B") + " was written before it existed)");
+                }
+            } else if (!valueA.equals(valueB)) {
                 refusals.add((ReportIdentity.CHECKOUT_ROOT.equals(key)
                                 ? "checkout-root normalisation differs: "
                                 : "dist identity differs: ")
@@ -222,19 +281,27 @@ public final class DiagnosticsCompare {
         return refusals;
     }
 
-    private static void commit(String side, Map<String, String> identity, List<String> refusals) {
-        String commit = identity.get(ReportIdentity.COMMIT);
-        if (commit == null || ReportIdentity.UNKNOWN.equals(commit) || ReportIdentity.NON_CANONICAL.equals(commit)) {
-            refusals.add(side + " names no commit (" + ReportIdentity.COMMIT + '=' + commit + ')');
+    /** Refuses a report with identity pairs that names no commit or no distribution by content ({@link DistId}). */
+    private static void known(String side, Map<String, String> identity, List<String> refusals, List<String> legacy) {
+        if (identity.isEmpty()) {
+            return;
         }
-    }
-
-    /** Refuses a report whose distribution is not known by its content ({@link DistId}). */
-    private static void dist(String side, Map<String, String> identity, List<String> refusals) {
+        String commit = identity.get(ReportIdentity.COMMIT);
+        if (commit == null) {
+            legacy.add(side + " has no " + ReportIdentity.COMMIT + " pair (written before it existed)");
+        } else if (ReportIdentity.UNKNOWN.equals(commit) || ReportIdentity.NON_CANONICAL.equals(commit)) {
+            (ReportIdentity.UNKNOWN.equals(commit) ? legacy : refusals)
+                    .add(side + " names no commit (" + ReportIdentity.COMMIT + '=' + commit + ')');
+        }
         String dist = identity.get(ReportIdentity.DIST_ID);
-        if (dist == null || ReportIdentity.UNKNOWN.equals(dist) || DistId.MODIFIED.equals(dist)) {
-            refusals.add(side + " names no distribution content (" + ReportIdentity.DIST_ID + '=' + dist
-                    + (DistId.MODIFIED.equals(dist) ? ": its jars differ from its " + DistId.FILE : "") + ')');
+        if (dist == null) {
+            legacy.add(side + " has no " + ReportIdentity.DIST_ID + " pair (written before the distribution had a "
+                    + DistId.FILE + ")");
+        } else if (ReportIdentity.UNKNOWN.equals(dist) || DistId.MODIFIED.equals(dist)) {
+            (ReportIdentity.UNKNOWN.equals(dist) ? legacy : refusals)
+                    .add(side + " names no distribution content (" + ReportIdentity.DIST_ID + '=' + dist
+                            + (DistId.MODIFIED.equals(dist) ? ": its jars differ from its " + DistId.FILE : "")
+                            + ')');
         }
     }
 
@@ -248,27 +315,80 @@ public final class DiagnosticsCompare {
         return identity;
     }
 
-    /** Appends the comparison of two reports that may be compared; {@return whether every count is the same} */
-    static boolean compare(Report a, Report b, StringBuilder out) {
+    /**
+     * Appends the identity of two reports that may be compared (each pair of either), a line per refusal
+     * {@value #ALLOW_LEGACY} waived, a note per selector that differs and one when the checkout directories differ.
+     */
+    private static void head(
+            String verb, Map<String, String> a, Map<String, String> b, List<String> waived, StringBuilder out) {
+        Map<String, String> identity = identity(a);
+        identity(b).forEach(identity::putIfAbsent);
         out.append("# ")
                 .append(DiagnosticsReport.SCHEMA)
-                .append(" compare: ")
-                .append(identity(a.pairs()).entrySet().stream()
-                        .map(e -> e.getKey() + '=' + e.getValue())
-                        .collect(Collectors.joining("; ")))
+                .append(' ')
+                .append(verb)
+                .append(": ")
+                .append(
+                        identity.isEmpty()
+                                ? "no identity"
+                                : identity.entrySet().stream()
+                                        .map(e -> e.getKey() + '=' + e.getValue())
+                                        .collect(Collectors.joining("; ")))
                 .append('\n');
-        Set<String> selectors = new LinkedHashSet<>(a.pairs().keySet());
-        selectors.addAll(b.pairs().keySet());
+        if (waived != null) {
+            out.append("# ")
+                    .append(ALLOW_LEGACY)
+                    .append(": on, ")
+                    .append(waived.size())
+                    .append(" waived\n");
+            waived.forEach(w -> out.append("# ")
+                    .append(ALLOW_LEGACY)
+                    .append(": waived: ")
+                    .append(w)
+                    .append('\n'));
+        }
+        Set<String> selectors = new LinkedHashSet<>(a.keySet());
+        selectors.addAll(b.keySet());
         selectors.stream()
                 .filter(key -> !key.startsWith(ReportIdentity.PREFIX) && !key.startsWith(ReportIdentity.INFO_PREFIX))
-                .filter(key -> !Objects.equals(a.pairs().get(key), b.pairs().get(key)))
+                .filter(key -> !Objects.equals(a.get(key), b.get(key)))
                 .forEach(key -> out.append("# note: selector differs: ")
                         .append(key)
                         .append(" A=")
-                        .append(a.pairs().get(key))
+                        .append(a.get(key))
                         .append(" B=")
-                        .append(b.pairs().get(key))
+                        .append(b.get(key))
                         .append('\n'));
+        String pathA = checkoutPath(a);
+        String pathB = checkoutPath(b);
+        if (pathA != null && pathB != null && !pathA.equals(pathB)) {
+            out.append("# note: checkout directories differ: ")
+                    .append(ReportIdentity.CHECKOUT_PATH)
+                    .append(" A=")
+                    .append(pathA)
+                    .append(" B=")
+                    .append(pathB)
+                    .append(" (counts can differ only in a module with a ")
+                    .append(SourceOrder.CODE)
+                    .append(" record)\n");
+        }
+    }
+
+    /**
+     * {@return the checkout directory of a report with {@code /} separators, {@code null} without one}; reports before
+     * round 8 wrote {@code \} separators, escaped in line 1 as {@code \\}
+     */
+    static String checkoutPath(Map<String, String> pairs) {
+        String path = pairs.get(ReportIdentity.CHECKOUT_PATH);
+        return path != null ? path.replace("\\\\", "/") : null;
+    }
+
+    /**
+     * Appends the comparison of two reports that may be compared, after the identity and selector lines: a note per
+     * module with a {@code compiler.crash} or {@code source.order} record, the column header and the rows;
+     * {@return whether every count is the same}
+     */
+    static boolean compare(Report a, Report b, StringBuilder out) {
         Set<String> modules = new LinkedHashSet<>(a.counts().keySet());
         modules.addAll(b.counts().keySet());
         notes(a, b, modules, out);
@@ -290,24 +410,11 @@ public final class DiagnosticsCompare {
     }
 
     /**
-     * Appends a note when the checkout directories differ, one per module with a {@code compiler.crash} record (javac
-     * stopped: its counts are partial) and one per module with a {@code source.order} record (its sources reached
-     * javac in an order that follows the checkout directory: with a crash, its counts can differ between directories).
+     * Appends a note per module with a {@code compiler.crash} record (javac stopped: its counts are partial) and one
+     * per module with a {@code source.order} record (its sources reached javac in an order that follows the checkout
+     * directory: with a crash, its counts can differ between directories).
      */
     private static void notes(Report a, Report b, Set<String> modules, StringBuilder out) {
-        String pathA = a.pairs().get(ReportIdentity.CHECKOUT_PATH);
-        String pathB = b.pairs().get(ReportIdentity.CHECKOUT_PATH);
-        if (pathA != null && pathB != null && !pathA.equals(pathB)) {
-            out.append("# note: checkout directories differ: ")
-                    .append(ReportIdentity.CHECKOUT_PATH)
-                    .append(" A=")
-                    .append(pathA)
-                    .append(" B=")
-                    .append(pathB)
-                    .append(" (counts can differ only in a module with a ")
-                    .append(SourceOrder.CODE)
-                    .append(" record)\n");
-        }
         modules.stream()
                 .filter(module -> a.crashed().contains(module) || b.crashed().contains(module))
                 .forEach(module -> out.append("# note: partial counts: ")
