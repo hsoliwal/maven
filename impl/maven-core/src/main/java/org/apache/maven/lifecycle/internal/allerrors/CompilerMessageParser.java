@@ -21,6 +21,8 @@ package org.apache.maven.lifecycle.internal.allerrors;
 // SPDX-FileCopyrightText: 2026 Hitesh Soliwal and Contributors to the Synexia Project
 // SPDX-License-Identifier: Apache-2.0
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -33,7 +35,8 @@ import java.util.regex.Pattern;
  * rest the message. The Maven-4-API compiler plugin logs {@code message} followed by a line
  * {@code at path[line,column]} (path relative to the root directory, possibly with ANSI styles); that form is read
  * too, unless the last line is a stack frame ({@code at java.base/...Foo.bar(Foo.java:1)}: a javac crash report).
- * Text that has neither a source position nor a javac key is not a diagnostic.
+ * Text that has neither a source position nor a javac key is not a diagnostic. javac's capture numbers
+ * ({@code capture#N of ?}) are renumbered by first appearance ({@link #stableCaptures(String)}).
  */
 final class CompilerMessageParser {
     private static final Pattern POSITIONED = Pattern.compile("^(.+?):\\[(\\d+)(?:,(\\d+))?] (.*)$", Pattern.DOTALL);
@@ -45,6 +48,7 @@ final class CompilerMessageParser {
     private static final Pattern V4 =
             Pattern.compile("^(.*?)\\R[ \\t]+at ([^\\r\\n]+?)(?:\\[(\\d*)(?:,(\\d+))?])?\\s*$", Pattern.DOTALL);
     private static final Pattern STACK_FRAME = Pattern.compile("^\\S+\\([^()]*\\)$");
+    private static final Pattern CAPTURE = Pattern.compile("\\bcapture#(\\d+)");
 
     /**
      * One parsed compiler message.
@@ -103,7 +107,28 @@ final class CompilerMessageParser {
         if (file == null && code == null) {
             return Optional.empty();
         }
-        return Optional.of(new Parsed(normalize(file), line, column, severity, code, body));
+        return Optional.of(new Parsed(normalize(file), line, column, severity, code, stableCaptures(body)));
+    }
+
+    /**
+     * {@return the message with javac's capture numbers renumbered 1, 2, ... by first appearance} javac's default
+     * printer numbers a captured wildcard by its identity hash code modulo 997, so the same diagnostic read
+     * {@code capture#3 of ?} or {@code capture#4 of ?} depending on the order javac met the sources (and with it the
+     * checkout path).
+     */
+    static String stableCaptures(String message) {
+        Matcher capture = CAPTURE.matcher(message);
+        if (!capture.find()) {
+            return message;
+        }
+        Map<String, String> ids = new HashMap<>();
+        StringBuilder out = new StringBuilder();
+        do {
+            String id = ids.computeIfAbsent(capture.group(1), k -> Integer.toString(ids.size() + 1));
+            capture.appendReplacement(out, "capture#" + id);
+        } while (capture.find());
+        capture.appendTail(out);
+        return out.toString();
     }
 
     private static String severityOf(String kind, String levelSeverity) {

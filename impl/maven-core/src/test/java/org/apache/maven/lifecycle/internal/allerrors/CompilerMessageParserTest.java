@@ -109,6 +109,28 @@ class CompilerMessageParserTest {
     }
 
     @Test
+    void captureNumbersAreRenumberedByFirstAppearance() {
+        String atA = "/w/T.java:[18,26] cannot find symbol\n  symbol:   method adapt(java.lang.Class<capture#4 of ?>)";
+        String atB = "/w/T.java:[18,26] cannot find symbol\n  symbol:   method adapt(java.lang.Class<capture#3 of ?>)";
+        String expected = "cannot find symbol\n  symbol:   method adapt(java.lang.Class<capture#1 of ?>)";
+        assertEquals(
+                expected,
+                CompilerMessageParser.parse(atA, DiagnosticRecord.ERROR)
+                        .orElseThrow()
+                        .message());
+        assertEquals(
+                expected,
+                CompilerMessageParser.parse(atB, DiagnosticRecord.ERROR)
+                        .orElseThrow()
+                        .message());
+        assertEquals(
+                "Map<capture#1 of ?,capture#2 of ? extends T> vs capture#1 of ?",
+                CompilerMessageParser.stableCaptures(
+                        "Map<capture#912 of ?,capture#5 of ? extends T> vs capture#912 of ?"));
+        assertEquals("no captures", CompilerMessageParser.stableCaptures("no captures"));
+    }
+
+    @Test
     void doclintKeysComeFromTheJdkDoclintTemplates() {
         assertEquals(
                 "dc.tag.not.closed",

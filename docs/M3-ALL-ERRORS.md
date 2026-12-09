@@ -72,7 +72,9 @@ prefixes long Windows paths itself.
 
 File columns are relative to the top-level project directory. A message that contains that directory (for example a
 plugin failure naming `file:/D:/work/tree/module/pom.xml`) has it replaced by `${rootDirectory}`
-(`file:${rootDirectory}/module/pom.xml`), with either separator and, on Windows, in any case.
+(`file:${rootDirectory}/module/pom.xml`), with either separator and, on Windows, in any case. javac numbers a
+captured wildcard by an identity hash code (`capture#3 of ?` in one order, `capture#4 of ?` in another); captures are
+renumbered `capture#1`, `capture#2`, ... by first appearance in each message.
 
 ## Gates and linters
 
