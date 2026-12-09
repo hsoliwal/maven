@@ -163,6 +163,7 @@ class DiagnosticsReportTest {
         selectors.forEach((key, value) -> assertEquals(value, read.get(key), key));
         assertEquals("my_dist__r5", read.get("identity.dist"));
         assertEquals("none", read.get("identity.compilePolicy"));
+        assertEquals(DiagnosticsCompare.pairs(line), read, "the compare tool reads the same pairs");
     }
 
     @Test

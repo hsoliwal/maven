@@ -1,0 +1,246 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package org.apache.maven.lifecycle.internal.allerrors;
+
+// SPDX-FileCopyrightText: 2026 Hitesh Soliwal and Contributors to the Synexia Project
+// SPDX-License-Identifier: Apache-2.0
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Round 5: two reports are compared per module only when the same build and switches wrote them. */
+class DiagnosticsCompareTest {
+    private static final String COMMIT = "1715dc4b1978e064e5a903a09d5eaddbec671107";
+    private static final ReportIdentity R5 =
+            new ReportIdentity(COMMIT, "maven-allerrors2-r5", true, false, "simple", "FLOW", "off", CheckoutRoot.TOKEN);
+    private static final Map<String, String> SELECTORS =
+            new ReportScope(List.of(), List.of(), List.of(), List.of(), null).describe();
+
+    @TempDir
+    Path temp;
+
+    private record Result(int status, String out, String err) {}
+
+    private static Result compare(Path a, Path b) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int status = DiagnosticsCompare.run(
+                new String[] {a.toString(), b.toString()},
+                new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8));
+        return new Result(status, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+    }
+
+    private static DiagnosticRecord row(String module, String tool, String severity, boolean cascade) {
+        return new DiagnosticRecord(
+                module, module, "compile", tool, "F.java", 1, 1, severity, "k", "m", cascade, null, null);
+    }
+
+    private static DiagnosticRecord root(String module) {
+        return row(module, "javac", DiagnosticRecord.ERROR, false);
+    }
+
+    private static DiagnosticRecord cascade(String module) {
+        return row(module, "javac", DiagnosticRecord.ERROR, true);
+    }
+
+    private Path report(String name, ReportIdentity identity, Map<String, String> selectors, DiagnosticRecord... rows)
+            throws IOException {
+        Path directory = temp.resolve(name);
+        List<DiagnosticsReport.ModuleStatus> modules = Stream.of(rows)
+                .map(DiagnosticRecord::module)
+                .distinct()
+                .map(m -> new DiagnosticsReport.ModuleStatus(m, m, m, "FAILED", false, List.of(), 0, 0))
+                .toList();
+        DiagnosticsReport.write(
+                directory,
+                new DiagnosticsReport.Summary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                selectors,
+                identity,
+                modules,
+                List.of(rows),
+                PatternRules.NONE);
+        return directory;
+    }
+
+    private Path a() throws IOException {
+        return report("a", R5, SELECTORS, root("core"), root("core"), cascade("core"), root("app"));
+    }
+
+    @Test
+    void printsPerModuleRootAndCascadeDeltas() throws IOException {
+        Path a = a();
+        Path b = report(
+                "b",
+                R5,
+                SELECTORS,
+                root("core"),
+                cascade("core"),
+                cascade("core"),
+                cascade("core"),
+                root("app"),
+                row("app", "javac", DiagnosticRecord.WARNING, false),
+                row("web", "pmd", DiagnosticRecord.ERROR, false));
+
+        Result result = compare(a.resolve(DiagnosticsReport.TSV), b.resolve(DiagnosticsReport.TSV));
+        assertEquals(DiagnosticsCompare.DIFFERENT, result.status(), result.err());
+        assertEquals(
+                List.of(
+                        "# maven-all-errors/2 compare: identity.commit=" + COMMIT
+                                + "; identity.dist=maven-allerrors2-r5; identity.allErrors=true; identity.lint=false"
+                                + "; identity.compilePolicy=simple; identity.shouldStop=FLOW; identity.doclint=off"
+                                + "; identity.checkoutRoot=${rootDirectory}",
+                        DiagnosticsCompare.COLUMNS,
+                        "core\t2\t1\t-1\t1\t3\t+2\t0\t0\t0",
+                        "app\t1\t1\t0\t0\t0\t0\t0\t1\t+1",
+                        "web\t0\t1\t+1\t0\t0\t0\t0\t0\t0",
+                        "(total)\t3\t3\t0\t1\t3\t+2\t0\t1\t+1"),
+                result.out().lines().toList());
+        assertEquals("", result.err());
+        Result counts = compare(a.resolve(DiagnosticsReport.COUNTS), b.resolve(DiagnosticsReport.TSV));
+        assertEquals(result, counts, "COUNTS.tsv gives the same comparison");
+    }
+
+    @Test
+    void sameCountsExitZero() throws IOException {
+        Path a = a();
+        Path b = report("b", R5, SELECTORS, root("app"), cascade("core"), root("core"), root("core"));
+
+        Result result = compare(a.resolve(DiagnosticsReport.TSV), b.resolve(DiagnosticsReport.TSV));
+        assertEquals(DiagnosticsCompare.SAME, result.status(), result.err());
+        assertEquals(
+                "(total)\t3\t3\t0\t1\t1\t0\t0\t0\t0",
+                result.out().lines().toList().get(4));
+        assertEquals(result, compare(a.resolve(DiagnosticsReport.TSV), a.resolve(DiagnosticsReport.COUNTS)));
+    }
+
+    @Test
+    void refusesAMixedComparison() throws IOException {
+        Path a = a().resolve(DiagnosticsReport.TSV);
+        String token = CheckoutRoot.TOKEN;
+        List<ReportIdentity> others = List.of(
+                new ReportIdentity("e336797ae0", "maven-allerrors2-r5", true, false, "simple", "FLOW", "off", token),
+                new ReportIdentity(COMMIT, "maven-allerrors2-r4", true, false, "simple", "FLOW", "off", token),
+                new ReportIdentity(COMMIT, "maven-allerrors2-r5", true, true, "simple", "FLOW", "off", token),
+                new ReportIdentity(COMMIT, "maven-allerrors2-r5", true, false, null, "FLOW", "off", token));
+        List<String> keys = List.of("identity.commit", "identity.dist", "identity.lint", "identity.compilePolicy");
+        for (int i = 0; i < others.size(); i++) {
+            Path b = report("b" + i, others.get(i), SELECTORS, root("core")).resolve(DiagnosticsReport.TSV);
+            Result result = compare(a, b);
+            assertEquals(DiagnosticsCompare.REFUSED, result.status(), result.out());
+            assertEquals("", result.out(), "nothing compared");
+            assertTrue(result.err().contains("refused: dist identity differs: " + keys.get(i) + " A="), result.err());
+            assertEquals(DiagnosticsCompare.REFUSED, compare(b, a).status());
+        }
+
+        ReportIdentity ignoreCase = new ReportIdentity(
+                COMMIT,
+                "maven-allerrors2-r5",
+                true,
+                false,
+                "simple",
+                "FLOW",
+                "off",
+                CheckoutRoot.TOKEN + ",ignoreCase");
+        Result result =
+                compare(a, report("c", ignoreCase, SELECTORS, root("core")).resolve(DiagnosticsReport.TSV));
+        assertEquals(DiagnosticsCompare.REFUSED, result.status());
+        assertTrue(
+                result.err()
+                        .contains("refused: checkout-root normalisation differs: identity.checkoutRoot"
+                                + " A=${rootDirectory} B=${rootDirectory},ignoreCase"),
+                result.err());
+    }
+
+    @Test
+    void refusesReportsWithoutAKnownBuild() throws IOException {
+        Path a = a().resolve(DiagnosticsReport.TSV);
+        Path round4 = temp.resolve("r4.tsv");
+        Files.writeString(
+                round4,
+                "# maven-all-errors/2 selectors: packages=; includes=; excludes=; keys=; patterns=\n"
+                        + DiagnosticsReport.HEADER + "\n",
+                StandardCharsets.UTF_8);
+        Result result = compare(round4, a);
+        assertEquals(DiagnosticsCompare.REFUSED, result.status());
+        assertTrue(result.err().contains("refused: A has no identity.* pairs"), result.err());
+        assertTrue(compare(round4, round4).err().contains("A and B have no identity.* pairs"));
+
+        ReportIdentity outsideGit = new ReportIdentity(
+                ReportIdentity.NON_CANONICAL, "maven-allerrors2-r5", true, false, "simple", "FLOW", "off", "x");
+        Path b = report("b", outsideGit, SELECTORS, root("core")).resolve(DiagnosticsReport.TSV);
+        result = compare(b, b);
+        assertEquals(DiagnosticsCompare.REFUSED, result.status());
+        assertTrue(result.err().contains("refused: A names no commit (identity.commit=NON_CANONICAL)"), result.err());
+    }
+
+    @Test
+    void notesSelectorsThatDiffer() throws IOException {
+        Map<String, String> scoped =
+                new ReportScope(List.of("com.acme.**"), List.of(), List.of(), List.of(), null).describe();
+        Path b = report("b", R5, scoped, root("core"));
+
+        Result result = compare(a().resolve(DiagnosticsReport.TSV), b.resolve(DiagnosticsReport.TSV));
+        assertEquals(DiagnosticsCompare.DIFFERENT, result.status(), result.err());
+        assertEquals(
+                "# note: selector differs: packages A= B=com.acme.**",
+                result.out().lines().toList().get(1));
+    }
+
+    @Test
+    void failsOnUsageAndMalformedInput() throws IOException {
+        Path a = a().resolve(DiagnosticsReport.TSV);
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        PrintStream stream = new PrintStream(err, true, StandardCharsets.UTF_8);
+        assertEquals(DiagnosticsCompare.FAILED, DiagnosticsCompare.run(new String[] {a.toString()}, stream, stream));
+        assertTrue(err.toString(StandardCharsets.UTF_8).startsWith("usage: "));
+        assertEquals(
+                DiagnosticsCompare.FAILED,
+                compare(a, temp.resolve("missing.tsv")).status());
+
+        String line1 = Files.readAllLines(a).get(0) + "\n";
+        Map<String, String> broken = Map.of(
+                "header.tsv", line1 + "module\tcount\n",
+                "columns.tsv", line1 + DiagnosticsReport.HEADER + "\ncore\tx\n",
+                "cascade.tsv",
+                        line1 + DiagnosticsReport.HEADER
+                                + "\ncore\t-\tcompile\tjavac\tF.java\t1\t1\terror\tk\tm\tyes\t-\n",
+                "line1.tsv", "module\n");
+        for (Map.Entry<String, String> file : broken.entrySet()) {
+            Path b = temp.resolve(file.getKey());
+            Files.writeString(b, file.getValue(), StandardCharsets.UTF_8);
+            Result result = compare(a, b);
+            assertEquals(DiagnosticsCompare.FAILED, result.status(), file.getKey());
+            assertTrue(result.err().startsWith("error: "), result.err());
+        }
+    }
+}

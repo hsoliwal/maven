@@ -76,7 +76,7 @@ plugin failure naming `file:/D:/work/tree/module/pom.xml`) has it replaced by `$
 captured wildcard by an identity hash code (`capture#3 of ?` in one order, `capture#4 of ?` in another); captures are
 renumbered `capture#1`, `capture#2`, ... by first appearance in each message.
 
-## Report identity
+## Report identity and comparison
 
 Line 1 of `DIAGNOSTICS.tsv` and `COUNTS.tsv` lists the selectors and then the build that wrote the report, all as
 `key=value` pairs separated by `; ` (a reader of the selectors alone is unaffected; `DIAGNOSTICS.json` has the same
@@ -91,7 +91,19 @@ values as its `identity` object). No value holds a path.
 | `identity.checkoutRoot` | how messages lose the checkout directory: `${rootDirectory}`, with `,ignoreCase` on Windows |
 
 `COUNTS.tsv` has per module `status`, `error_roots`, `error_cascades`, `warnings`, `javac_error_roots`,
-`javac_error_cascades` (a root is an error not marked `cascade`).
+`javac_error_cascades` (a root is an error not marked `cascade`). Two reports are compared with
+
+```sh
+java -cp $MAVEN_HOME/lib/maven-core-*.jar org.apache.maven.lifecycle.internal.allerrors.DiagnosticsCompare A B
+```
+
+(`A` and `B` each a `DIAGNOSTICS.tsv` or `COUNTS.tsv`). It refuses with exit status 2 when a report has no identity,
+names no commit, or differs in any identity value or in the checkout-root normalisation; otherwise it prints the
+shared identity, a `# note:` per selector that differs and one row per module with roots, cascades and warnings of A
+and B and their delta (B - A), then `(total)`. Exit status 0: same counts, 1: counts differ, 3: usage or read error.
+
+A PMD `ProcessingError` row (a PMD type-resolution failure inside a file) names the first failing location PMD met,
+which can change from run to run; counts are not affected.
 
 ## Gates and linters
 

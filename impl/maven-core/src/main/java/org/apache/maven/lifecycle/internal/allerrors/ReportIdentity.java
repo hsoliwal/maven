@@ -32,7 +32,7 @@ import java.util.Properties;
 
 /**
  * The build that wrote a report and the switches that shape its rows, so that reports of different builds are not
- * compared by mistake. The selector line of {@code DIAGNOSTICS.tsv} and
+ * compared by mistake ({@link DiagnosticsCompare}). The selector line of {@code DIAGNOSTICS.tsv} and
  * {@code COUNTS.tsv} carries it as {@code identity.<name>=<value>} pairs after the selectors, {@code DIAGNOSTICS.json}
  * as its {@code identity} object. No value holds a path, so the report stays the same in every checkout directory.
  *
