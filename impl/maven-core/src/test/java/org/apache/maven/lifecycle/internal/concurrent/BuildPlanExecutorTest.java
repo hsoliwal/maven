@@ -18,6 +18,7 @@
  */
 package org.apache.maven.lifecycle.internal.concurrent;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -36,6 +37,7 @@ import org.apache.maven.internal.impl.DefaultLifecycleRegistry;
 import org.apache.maven.internal.transformation.TransformerManager;
 import org.apache.maven.lifecycle.LifecycleExecutionException;
 import org.apache.maven.lifecycle.internal.GoalTask;
+import org.apache.maven.lifecycle.internal.LifecycleExecutionPlanCalculator;
 import org.apache.maven.lifecycle.internal.LifecycleTask;
 import org.apache.maven.lifecycle.internal.MojoDescriptorCreator;
 import org.apache.maven.lifecycle.internal.ReactorBuildStatus;
@@ -43,6 +45,7 @@ import org.apache.maven.lifecycle.internal.ReactorContext;
 import org.apache.maven.lifecycle.internal.TaskSegment;
 import org.apache.maven.lifecycle.internal.stub.ExecutionEventCatapultStub;
 import org.apache.maven.model.Plugin;
+import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.descriptor.MojoDescriptor;
 import org.apache.maven.plugin.descriptor.PluginDescriptor;
 import org.apache.maven.project.MavenProject;
@@ -59,10 +62,13 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class BuildPlanExecutorTest {
@@ -341,7 +347,63 @@ class BuildPlanExecutorTest {
         assertEquals(List.of(), session.getResult().getExceptions());
     }
 
+    /**
+     * A goal whose mojo forks another goal ({@code @Execute(goal = "cpd")}, as the {@code cpd-check} goal of
+     * maven-pmd-plugin) runs, and the rest of the plan with it. Its fork used to be planned as a plan of its own that
+     * replaced the whole build plan: only the forked goal ran and the build ended with BUILD SUCCESS. The forked
+     * executions are now calculated when the mojo runs and run by the {@link MojoExecutor}, as in the default builder.
+     */
+    @Test
+    void forkingGoalRunsAndItsForkIsCalculatedWhenItRuns() throws Exception {
+        String goal = "test:example-plugin:1:check";
+        MavenProject project = newProject();
+        MavenSession session = newSession(project);
+        session.getRequest().setGoals(List.of(goal));
+
+        PluginDescriptor plugin = new PluginDescriptor();
+        plugin.setPlugin(new Plugin());
+        MojoDescriptor forked = new MojoDescriptor();
+        forked.setGoal("cpd");
+        forked.setPluginDescriptor(plugin);
+        forked.setMojoConfiguration(new XmlPlexusConfiguration("configuration"));
+        plugin.addMojo(forked);
+        MojoDescriptor descriptor = new MojoDescriptor();
+        descriptor.setGoal("check");
+        descriptor.setExecuteGoal("cpd");
+        descriptor.setPluginDescriptor(plugin);
+        descriptor.setMojoConfiguration(new XmlPlexusConfiguration("configuration"));
+        MojoDescriptorCreator descriptors = mock(MojoDescriptorCreator.class);
+        when(descriptors.getMojoDescriptor(goal, session, project)).thenReturn(descriptor);
+        MojoExecutor mojoExecutor = mock(MojoExecutor.class);
+        List<List<String>> executed = new ArrayList<>();
+        doAnswer(invocation -> {
+                    List<MojoExecution> executions = invocation.getArgument(1);
+                    executed.add(executions.stream().map(MojoExecution::getGoal).toList());
+                    return null;
+                })
+                .when(mojoExecutor)
+                .execute(same(session), anyList());
+        LifecycleExecutionPlanCalculator calculator = mock(LifecycleExecutionPlanCalculator.class);
+
+        TaskSegment segment = new TaskSegment(false);
+        segment.getTasks().add(new GoalTask(goal));
+        try (BuildPlanExecutor.BuildContext context = newDirectGoalExecutor(mojoExecutor, descriptors, calculator)
+        .new BuildContext(session, newReactorContext(session), List.of(segment))) {
+            context.execute();
+        }
+
+        assertEquals(List.of(List.of("check")), executed, "the forking goal runs; its fork runs inside it");
+        verify(calculator).calculateForkedExecutions(argThat(e -> "check".equals(e.getGoal())), same(session));
+        verifyNoMoreInteractions(calculator);
+        assertEquals(List.of(), session.getResult().getExceptions());
+    }
+
     private BuildPlanExecutor newDirectGoalExecutor(MojoExecutor mojoExecutor, MojoDescriptorCreator descriptors) {
+        return newDirectGoalExecutor(mojoExecutor, descriptors, null);
+    }
+
+    private BuildPlanExecutor newDirectGoalExecutor(
+            MojoExecutor mojoExecutor, MojoDescriptorCreator descriptors, LifecycleExecutionPlanCalculator calculator) {
         return new BuildPlanExecutor(
                 mojoExecutor,
                 new ExecutionEventCatapultStub(),
@@ -352,7 +414,8 @@ class BuildPlanExecutorTest {
                 null,
                 descriptors,
                 new DefaultLifecycleRegistry(Collections.emptyList()),
-                Collections.emptyList());
+                Collections.emptyList(),
+                calculator);
     }
 
     /**
@@ -587,7 +650,8 @@ class BuildPlanExecutorTest {
                 null,
                 null,
                 new DefaultLifecycleRegistry(Collections.emptyList()),
-                Collections.emptyList());
+                Collections.emptyList(),
+                null);
     }
 
     private MavenProject newProject() {
