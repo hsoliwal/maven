@@ -36,7 +36,7 @@ final class Lexer {
     record Token(Kind kind, String text, int start, int end, int line) {
         /** The 1-based line the token ends on. */
         int endLine() {
-            return line + (int) text.chars().filter(c -> c == '\n').count();
+            return line + SourceLines.count(text, 0, text.length());
         }
     }
 
@@ -74,13 +74,14 @@ final class Lexer {
             char c = text.charAt(pos);
             if (lineStart && indentation) {
                 int width = indentWidth();
-                if (pos < text.length() && text.charAt(pos) != '\n' && text.charAt(pos) != '#') indent(indents, width);
+                if (pos < text.length() && SourceLines.breakWidth(text, pos) == 0 && text.charAt(pos) != '#') indent(indents, width);
                 lineStart = false;
                 continue;
             }
-            if (c == '\n') {
+            int newline = SourceLines.breakWidth(text, pos);
+            if (newline != 0) {
                 line++;
-                pos++;
+                pos += newline;
                 lineStart = true;
             } else if (Character.isWhitespace(c)) {
                 pos++;
@@ -124,13 +125,13 @@ final class Lexer {
 
     private boolean comment() {
         if (hashComments ? text.charAt(pos) == '#' : text.startsWith("//", pos)) {
-            while (pos < text.length() && text.charAt(pos) != '\n') pos++;
+            while (pos < text.length() && SourceLines.breakWidth(text, pos) == 0) pos++;
             return true;
         }
         if (!hashComments && text.startsWith("/*", pos)) {
             int close = text.indexOf("*/", pos + 2);
             int stop = close < 0 ? text.length() : close + 2;
-            line += (int) text.substring(pos, stop).chars().filter(ch -> ch == '\n').count();
+            line += SourceLines.count(text, pos, stop);
             pos = stop;
             return true;
         }
@@ -146,15 +147,17 @@ final class Lexer {
         while (pos < text.length()) {
             char c = text.charAt(pos);
             if (c == '\\') {
-                if (pos + 1 < text.length() && text.charAt(pos + 1) == '\n') line++;
-                pos += 2;
+                int escapedBreak = pos + 1 < text.length() ? SourceLines.breakWidth(text, pos + 1) : 0;
+                if (escapedBreak != 0) line++;
+                pos += 1 + Math.max(1, escapedBreak);
                 continue;
             }
             if (fence != null ? text.startsWith(fence, pos) : c == quote) {
                 pos += fence == null ? 1 : 3;
                 break;
             }
-            if (c == '\n' && fence == null && quote != '`') {
+            int newline = SourceLines.breakWidth(text, pos);
+            if (newline != 0 && fence == null && quote != '`') {
                 if (quote == '\'') {
                     pos = from + 1;
                     line = startLine;
@@ -163,8 +166,8 @@ final class Lexer {
                 }
                 break;
             }
-            if (c == '\n') line++;
-            pos++;
+            if (newline != 0) line++;
+            pos += Math.max(1, newline);
         }
         int end = Math.min(pos, text.length());
         tokens.add(new Token(Kind.STRING, text.substring(from, end), from, end, startLine));

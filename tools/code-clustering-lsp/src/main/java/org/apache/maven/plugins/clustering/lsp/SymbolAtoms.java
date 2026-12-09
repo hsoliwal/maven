@@ -26,6 +26,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.apache.maven.plugins.clustering.AtomPlanes.Atom;
 import org.apache.maven.plugins.clustering.LexicalAtoms;
+import org.apache.maven.plugins.clustering.SourceLines;
 import org.eclipse.lsp4j.DocumentSymbol;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.Range;
@@ -57,7 +58,7 @@ final class SymbolAtoms {
         this.text = text;
         this.indented = indented;
         this.mapping = mapping;
-        this.lineStarts = text.lines().count() == 0 ? new int[] {0} : starts(text);
+        this.lineStarts = SourceLines.starts(text);
     }
 
     static List<Atom> atoms(List<Either<SymbolInformation, DocumentSymbol>> symbols, String path, String text,
@@ -138,19 +139,10 @@ final class SymbolAtoms {
     private int offset(Position position) {
         int line = Math.min(position.getLine(), lineStarts.length - 1);
         int start = lineStarts[line];
-        int end = text.length();
-        if (line + 1 < lineStarts.length) {
-            end = lineStarts[line + 1] - 1; // Exclude LF and the CR in CRLF.
-            if (end > start && text.charAt(end - 1) == '\r') end--;
-        }
+        int end = SourceLines.contentEnd(text, lineStarts, line);
         // LSP columns are UTF-16 offsets on this line, not offsets into following lines.
         // Clamp before addition, also preventing overflow for a very large column.
         return start + Math.min(position.getCharacter(), end - start);
     }
 
-    private static int[] starts(String text) {
-        List<Integer> starts = new ArrayList<>(List.of(0));
-        for (int i = 0; i < text.length(); i++) if (text.charAt(i) == '\n') starts.add(i + 1);
-        return starts.stream().mapToInt(Integer::intValue).toArray();
-    }
 }
