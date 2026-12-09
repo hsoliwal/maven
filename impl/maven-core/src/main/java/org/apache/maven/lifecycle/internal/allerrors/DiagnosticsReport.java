@@ -30,20 +30,26 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Writes the aggregated report of an all-errors build into one directory:
  *
  * <ul>
- *   <li>{@code DIAGNOSTICS.tsv}: line 1 is a {@code #} comment with the selectors, line 2 the column header, then one
- *       record per line (backslash, tab, CR and LF escaped);</li>
- *   <li>{@code DIAGNOSTICS.json}: selectors, summary, modules, diagnostics;</li>
+ *   <li>{@code DIAGNOSTICS.tsv}: line 1 is a {@code #} comment with the selectors and then the
+ *       {@link ReportIdentity} as {@code identity.*} pairs, line 2 the column header, then one record per line
+ *       (backslash, tab, CR and LF escaped);</li>
+ *   <li>{@code DIAGNOSTICS.json}: selectors, identity, summary, modules, diagnostics;</li>
+ *   <li>{@code COUNTS.tsv}: line 1 as in {@code DIAGNOSTICS.tsv}, then error roots, error cascades and warnings per
+ *       module (all tools, and javac alone);</li>
  *   <li>{@code BY_PACKAGE.tsv}: counts per package, module, key and severity;</li>
  *   <li>{@code BY_KEY.tsv}: counts per key and severity, with the number of packages and modules;</li>
  *   <li>{@code BY_TOOL.tsv}: counts per tool and severity, with the number of modules, files and keys;</li>
@@ -57,9 +63,13 @@ final class DiagnosticsReport {
     static final String BY_KEY = "BY_KEY.tsv";
     static final String BY_TOOL = "BY_TOOL.tsv";
     static final String BY_PATTERN = "BY_PATTERN.tsv";
+    static final String COUNTS = "COUNTS.tsv";
     static final String SCHEMA = "maven-all-errors/2";
+    static final String SELECTOR_PREFIX = "# " + SCHEMA + " selectors: ";
     static final String HEADER =
             "module\tpackage\tphase\ttool\tfile\tline\tcolumn\tseverity\tcode\tmessage\tcascade\tpatterns";
+    static final String COUNTS_HEADER =
+            "module\tstatus\terror_roots\terror_cascades\twarnings\tjavac_error_roots\tjavac_error_cascades";
     static final List<String> PHASES = List.of(
             "validate",
             "initialize",
@@ -166,17 +176,20 @@ final class DiagnosticsReport {
             Path directory,
             Summary summary,
             Map<String, String> selectors,
+            ReportIdentity identity,
             List<ModuleStatus> modules,
             List<DiagnosticRecord> records,
             PatternRules rules)
             throws IOException {
         Files.createDirectories(directory);
+        String selectorLine = selectorLine(selectors, identity);
         try (Writer out = Files.newBufferedWriter(directory.resolve(TSV), StandardCharsets.UTF_8)) {
-            writeTsv(out, selectors, records);
+            writeTsv(out, selectorLine, records);
         }
         try (Writer out = Files.newBufferedWriter(directory.resolve(JSON), StandardCharsets.UTF_8)) {
-            writeJson(out, summary, selectors, modules, records, rules);
+            writeJson(out, summary, selectors, identity, modules, records, rules);
         }
+        Files.writeString(directory.resolve(COUNTS), counts(selectorLine, modules, records), StandardCharsets.UTF_8);
         Files.writeString(directory.resolve(BY_PACKAGE), byPackage(records), StandardCharsets.UTF_8);
         Files.writeString(directory.resolve(BY_KEY), byKey(records), StandardCharsets.UTF_8);
         Files.writeString(directory.resolve(BY_TOOL), byTool(records), StandardCharsets.UTF_8);
@@ -185,17 +198,21 @@ final class DiagnosticsReport {
         }
     }
 
-    static String selectorLine(Map<String, String> selectors) {
-        return "# " + SCHEMA + " selectors: "
-                + selectors.entrySet().stream()
+    /**
+     * {@return line 1 of the TSV files: the selectors, then the identity pairs, each {@code key=value}, separated by
+     * {@code "; "}} A reader of the selector line before the identity existed still finds every selector as it was.
+     */
+    static String selectorLine(Map<String, String> selectors, ReportIdentity identity) {
+        return SELECTOR_PREFIX
+                + Stream.concat(selectors.entrySet().stream(), identity.pairs().entrySet().stream())
                         .map(e -> e.getKey() + '=' + cell(e.getValue()))
                         .collect(Collectors.joining("; "));
     }
 
-    static String tsv(Map<String, String> selectors, List<DiagnosticRecord> records) {
+    static String tsv(Map<String, String> selectors, ReportIdentity identity, List<DiagnosticRecord> records) {
         StringWriter out = new StringWriter();
         try {
-            writeTsv(out, selectors, records);
+            writeTsv(out, selectorLine(selectors, identity), records);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -203,8 +220,8 @@ final class DiagnosticsReport {
     }
 
     /** Streams the TSV report, one record per line. */
-    static void writeTsv(Writer out, Map<String, String> selectors, List<DiagnosticRecord> records) throws IOException {
-        out.append(selectorLine(selectors)).append('\n').append(HEADER).append('\n');
+    static void writeTsv(Writer out, String selectorLine, List<DiagnosticRecord> records) throws IOException {
+        out.append(selectorLine).append('\n').append(HEADER).append('\n');
         for (DiagnosticRecord r : records) {
             out.append(String.join(
                             "\t",
@@ -222,6 +239,41 @@ final class DiagnosticsReport {
                             patterns(r)))
                     .append('\n');
         }
+    }
+
+    /**
+     * {@return the counts per module: the report's modules in reactor order (then any other module a record names),
+     * each with its status, error roots and cascades of all tools, warnings, and error roots and cascades of javac}
+     */
+    static String counts(String selectorLine, List<ModuleStatus> modules, List<DiagnosticRecord> records) {
+        Map<String, long[]> counts = new LinkedHashMap<>();
+        Map<String, String> status = new HashMap<>();
+        for (ModuleStatus m : modules) {
+            counts.put(m.module(), new long[5]);
+            status.put(m.module(), m.status());
+        }
+        for (DiagnosticRecord r : records) {
+            long[] count = counts.computeIfAbsent(r.module(), k -> new long[5]);
+            if (r.isError()) {
+                int index = r.cascade() ? 1 : 0;
+                count[index]++;
+                count[index + 3] += "javac".equals(r.tool()) ? 1 : 0;
+            } else if (DiagnosticRecord.WARNING.equals(r.severity())) {
+                count[2]++;
+            }
+        }
+        StringBuilder out = new StringBuilder(selectorLine)
+                .append('\n')
+                .append(COUNTS_HEADER)
+                .append('\n');
+        counts.forEach((module, count) -> {
+            out.append(cell(module)).append('\t').append(status.getOrDefault(module, DiagnosticRecord.NONE));
+            for (long value : count) {
+                out.append('\t').append(value);
+            }
+            out.append('\n');
+        });
+        return out.toString();
     }
 
     /** Counts per package, module, key and severity. */
@@ -346,12 +398,13 @@ final class DiagnosticsReport {
     static String json(
             Summary summary,
             Map<String, String> selectors,
+            ReportIdentity identity,
             List<ModuleStatus> modules,
             List<DiagnosticRecord> records,
             PatternRules rules) {
         StringWriter out = new StringWriter();
         try {
-            writeJson(out, summary, selectors, modules, records, rules);
+            writeJson(out, summary, selectors, identity, modules, records, rules);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -363,20 +416,17 @@ final class DiagnosticsReport {
             Writer writer,
             Summary summary,
             Map<String, String> selectors,
+            ReportIdentity identity,
             List<ModuleStatus> modules,
             List<DiagnosticRecord> records,
             PatternRules rules)
             throws IOException {
         StringBuilder out = new StringBuilder(4096);
-        out.append("{\n  \"schema\": ").append(string(SCHEMA)).append(",\n  \"selectors\": {");
-        int s = 0;
-        for (Map.Entry<String, String> selector : selectors.entrySet()) {
-            out.append(s++ == 0 ? "" : ", ")
-                    .append(string(selector.getKey()))
-                    .append(": ")
-                    .append(string(selector.getValue()));
-        }
-        out.append("},\n  \"rulesRejected\": [");
+        out.append("{\n  \"schema\": ").append(string(SCHEMA)).append(",\n  \"selectors\": ");
+        object(out, selectors, "");
+        out.append(",\n  \"identity\": ");
+        object(out, identity.pairs(), ReportIdentity.PREFIX);
+        out.append(",\n  \"rulesRejected\": [");
         List<String> rejected = rules != null ? rules.rejected() : List.of();
         for (int i = 0; i < rejected.size(); i++) {
             out.append(i == 0 ? "" : ", ").append(string(rejected.get(i)));
@@ -460,6 +510,19 @@ final class DiagnosticsReport {
             writer.append(out);
         }
         writer.write(records.isEmpty() ? "]\n}\n" : "\n  ]\n}\n");
+    }
+
+    /** Appends a JSON object of string values, with the prefix removed from its keys. */
+    private static void object(StringBuilder out, Map<String, String> values, String prefix) {
+        out.append('{');
+        int i = 0;
+        for (Map.Entry<String, String> value : values.entrySet()) {
+            out.append(i++ == 0 ? "" : ", ")
+                    .append(string(value.getKey().substring(prefix.length())))
+                    .append(": ")
+                    .append(string(value.getValue()));
+        }
+        out.append('}');
     }
 
     private static String patterns(DiagnosticRecord r) {

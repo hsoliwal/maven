@@ -25,6 +25,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -37,6 +38,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DiagnosticsReportTest {
+    private static final ReportIdentity IDENTITY = new ReportIdentity(
+            "c0ffee", "maven-allerrors2-r5", true, false, "simple", "FLOW", "off", "${rootDirectory}");
+    private static final String IDENTITY_PAIRS = "; identity.commit=c0ffee; identity.dist=maven-allerrors2-r5"
+            + "; identity.allErrors=true; identity.lint=false; identity.compilePolicy=simple; identity.shouldStop=FLOW"
+            + "; identity.doclint=off; identity.checkoutRoot=${rootDirectory}";
 
     private static DiagnosticRecord record(String key, String phase, String file, int line, String message) {
         return new DiagnosticRecord(
@@ -98,13 +104,15 @@ class DiagnosticsReportTest {
                 dir,
                 summary,
                 selectors,
+                IDENTITY,
                 List.of(new DiagnosticsReport.ModuleStatus("core", "k", ".", "FAILED", false, List.of(), 0, 1)),
                 List.of(r),
                 PatternRules.NONE);
 
         List<String> tsv = Files.readAllLines(dir.resolve(DiagnosticsReport.TSV));
         assertEquals(
-                "# maven-all-errors/2 selectors: packages=com.acme.**; includes=; excludes=; keys=; patterns=",
+                "# maven-all-errors/2 selectors: packages=com.acme.**; includes=; excludes=; keys=; patterns="
+                        + IDENTITY_PAIRS,
                 tsv.get(0));
         assertEquals(DiagnosticsReport.HEADER, tsv.get(1));
         assertEquals(
@@ -113,12 +121,72 @@ class DiagnosticsReportTest {
         String json = Files.readString(dir.resolve(DiagnosticsReport.JSON));
         assertTrue(json.contains("\"message\": \"a\\tb\\nc \\\"q\\\" \\\\\""), json);
         assertTrue(json.contains("\"selectors\": {\"packages\": \"com.acme.**\""), json);
+        assertTrue(
+                json.contains("\"identity\": {\"commit\": \"c0ffee\", \"dist\": \"maven-allerrors2-r5\", "
+                        + "\"allErrors\": \"true\", \"lint\": \"false\", \"compilePolicy\": \"simple\", "
+                        + "\"shouldStop\": \"FLOW\", \"doclint\": \"off\", \"checkoutRoot\": \"${rootDirectory}\"},"),
+                json);
+        assertEquals(
+                List.of(tsv.get(0), DiagnosticsReport.COUNTS_HEADER, "core\tFAILED\t0\t0\t1\t0\t0"),
+                Files.readAllLines(dir.resolve(DiagnosticsReport.COUNTS)));
         assertTrue(json.contains("\"errorsOutOfScope\": 2, \"warningsOutOfScope\": 3"), json);
         assertTrue(json.contains("\"patterns\": [\"B01\", \"B04\"]"), json);
         assertTrue(Files.exists(dir.resolve(DiagnosticsReport.BY_PACKAGE)));
         assertFalse(Files.exists(dir.resolve(DiagnosticsReport.BY_PATTERN)), "only with a rule table");
         assertTrue(summary.line(dir).startsWith("all-errors: modules reached=1 built=0 failed=1"));
         assertTrue(summary.line(dir).contains("out of scope: errors=2 warnings=3"));
+    }
+
+    /** Round 5: the identity is appended to the selector line; a reader of the round-4 line still works. */
+    @Test
+    void roundFourSelectorLineReadersStillWork() {
+        Map<String, String> selectors =
+                new ReportScope(List.of("com.acme.**"), List.of(), List.of(), List.of(), null).describe();
+        ReportIdentity odd = new ReportIdentity("c0ffee", "my dist; r5", true, true, null, null, "pass", "none");
+        String line = DiagnosticsReport.selectorLine(selectors, odd);
+        String roundFour =
+                "# maven-all-errors/2 selectors: packages=com.acme.**; includes=; excludes=; keys=; patterns=";
+
+        assertTrue(line.startsWith(roundFour + "; identity.commit=c0ffee; "), line);
+        assertFalse(line.contains("\t") || line.contains("\n"), line);
+        Map<String, String> read = new LinkedHashMap<>();
+        for (String pair :
+                line.substring("# maven-all-errors/2 selectors: ".length()).split("; ")) {
+            int equals = pair.indexOf('=');
+            assertTrue(equals > 0, pair);
+            read.put(pair.substring(0, equals), pair.substring(equals + 1));
+        }
+        assertEquals(
+                List.of("packages", "includes", "excludes", "keys", "patterns"),
+                List.copyOf(read.keySet()).subList(0, 5),
+                "selectors first, in their order");
+        selectors.forEach((key, value) -> assertEquals(value, read.get(key), key));
+        assertEquals("my_dist__r5", read.get("identity.dist"));
+        assertEquals("none", read.get("identity.compilePolicy"));
+    }
+
+    @Test
+    void countsRootsCascadesAndWarningsPerModule() {
+        List<DiagnosticsReport.ModuleStatus> modules = List.of(
+                new DiagnosticsReport.ModuleStatus("core", "k", "core", "FAILED", false, List.of(), 3, 1),
+                new DiagnosticsReport.ModuleStatus("app", "a", "app", "SUCCESS", false, List.of(), 0, 0));
+        List<DiagnosticRecord> records = List.of(
+                tagged(null, "compiler.err.x", DiagnosticRecord.ERROR, false),
+                tagged(null, "compiler.err.x", DiagnosticRecord.ERROR, true),
+                tagged(null, "compiler.warn.y", DiagnosticRecord.WARNING, false),
+                new DiagnosticRecord(
+                        "k", "core", "validate", "pmd", "F.java", 1, 1, "error", "R", "m", false, null, null),
+                new DiagnosticRecord(
+                        "x", "other", "validate", "pmd", "F.java", 1, 1, "note", "R", "m", false, null, null));
+
+        assertEquals(
+                List.of(
+                        "# line 1",
+                        DiagnosticsReport.COUNTS_HEADER,
+                        "core\tFAILED\t2\t1\t1\t1\t1",
+                        "app\tSUCCESS\t0\t0\t0\t0\t0",
+                        "other\t-\t0\t0\t0\t0\t0"),
+                DiagnosticsReport.counts("# line 1", modules, records).lines().toList());
     }
 
     @Test

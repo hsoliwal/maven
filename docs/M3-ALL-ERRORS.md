@@ -25,7 +25,7 @@ mvn -Dmaven.allErrors=true verify                # same core behaviour without t
 | Class files of a compilation with errors | those of the classes javac finished before its first error, in its source order | none (`-XDcompilePolicy=simple`), so tests and dependants see the same classes on every checkout path |
 | Compiler failure | aborts the module at `compile` | deferred: `test-compile` still runs; the module fails before its first mojo after `test-compile` or at its end |
 | Gate failure (checkstyle, pmd, spotless, license, enforcer, antrun, ..., also tests) | aborts the module, e.g. before `compile` | deferred: compilation, tests and later gates still run; the module fails before `install`/`deploy` or at its end |
-| Diagnostics | log lines | `target/all-errors/DIAGNOSTICS.tsv` and `.json` of the top-level project, plus `BY_PACKAGE.tsv`, `BY_KEY.tsv`, `BY_TOOL.tsv` |
+| Diagnostics | log lines | `target/all-errors/DIAGNOSTICS.tsv` and `.json` of the top-level project, plus `COUNTS.tsv`, `BY_PACKAGE.tsv`, `BY_KEY.tsv`, `BY_TOOL.tsv` |
 | Exit code | 1 on failure | 1 if any error (in or out of the report scope) |
 
 Each record has `module, package, phase, tool, file, line, column, severity, code, message, cascade, patterns`.
@@ -75,6 +75,23 @@ plugin failure naming `file:/D:/work/tree/module/pom.xml`) has it replaced by `$
 (`file:${rootDirectory}/module/pom.xml`), with either separator and, on Windows, in any case. javac numbers a
 captured wildcard by an identity hash code (`capture#3 of ?` in one order, `capture#4 of ?` in another); captures are
 renumbered `capture#1`, `capture#2`, ... by first appearance in each message.
+
+## Report identity
+
+Line 1 of `DIAGNOSTICS.tsv` and `COUNTS.tsv` lists the selectors and then the build that wrote the report, all as
+`key=value` pairs separated by `; ` (a reader of the selectors alone is unaffected; `DIAGNOSTICS.json` has the same
+values as its `identity` object). No value holds a path.
+
+| Pair | Value |
+|---|---|
+| `identity.commit` | commit maven-core was built from (`buildNumber`; `NON_CANONICAL` if built outside git: build with `-Dmaven.buildNumber.skip=true -DbuildNumber=<sha>`) |
+| `identity.dist` | directory name of `maven.home` |
+| `identity.allErrors`, `identity.lint` | whether `--all-errors` and `--lint-all` are on |
+| `identity.compilePolicy`, `identity.shouldStop`, `identity.doclint` | javac policies passed (`none`: javac's default) and the DocLint placement |
+| `identity.checkoutRoot` | how messages lose the checkout directory: `${rootDirectory}`, with `,ignoreCase` on Windows |
+
+`COUNTS.tsv` has per module `status`, `error_roots`, `error_cascades`, `warnings`, `javac_error_roots`,
+`javac_error_cascades` (a root is an error not marked `cascade`).
 
 ## Gates and linters
 

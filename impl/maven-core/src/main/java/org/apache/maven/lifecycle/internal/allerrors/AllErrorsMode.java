@@ -170,6 +170,19 @@ public final class AllErrorsMode {
         return policy.equals("none") ? null : policy;
     }
 
+    /** {@return the build and switches of the session for the report header ({@code maven.home} names the dist)} */
+    static ReportIdentity identity(MavenSession session, CheckoutRoot root) {
+        return new ReportIdentity(
+                ReportIdentity.buildCommit(),
+                ReportIdentity.distName(property(session, "maven.home")),
+                isEnabled(session),
+                isLint(session),
+                compilePolicy(session),
+                shouldStop(session),
+                doclint(session),
+                root.describe());
+    }
+
     /** {@return the comma-separated values of a property, trimmed, without empty entries} */
     static List<String> list(MavenSession session, String key) {
         String value = property(session, key);

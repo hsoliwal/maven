@@ -38,6 +38,8 @@ final class CheckoutRoot {
 
     private final Pattern pattern;
 
+    private final boolean ignoreCase;
+
     /**
      * @param root the absolute checkout root; a file system root (no name element) replaces nothing
      */
@@ -46,6 +48,7 @@ final class CheckoutRoot {
     }
 
     CheckoutRoot(Path root, boolean ignoreCase) {
+        this.ignoreCase = ignoreCase;
         if (root == null || root.getNameCount() == 0) {
             this.pattern = null;
             return;
@@ -56,6 +59,14 @@ final class CheckoutRoot {
         String drive = text.length() > 1 && text.charAt(1) == ':' ? "(?:/(?=[A-Za-z]:))?" : "";
         this.pattern = Pattern.compile(
                 drive + body + "(?=[\\\\/]|$|[\\s\"'<>|;,)\\]])", ignoreCase ? Pattern.CASE_INSENSITIVE : 0);
+    }
+
+    /**
+     * {@return how messages are normalised, recorded in the report identity: {@value #TOKEN}, followed by
+     * {@code ,ignoreCase} on Windows, or {@code none} for a file system root}
+     */
+    String describe() {
+        return pattern == null ? "none" : ignoreCase ? TOKEN + ",ignoreCase" : TOKEN;
     }
 
     /** {@return the text with every occurrence of the root replaced, or the text itself} */

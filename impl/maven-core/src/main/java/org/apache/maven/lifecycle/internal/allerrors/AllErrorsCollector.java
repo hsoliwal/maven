@@ -961,7 +961,14 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                         .count(),
                 errorsOutOfScope,
                 warningsOutOfScope);
-        DiagnosticsReport.write(state.reportDirectory, summary, scope.describe(), modules, reported, rules);
+        DiagnosticsReport.write(
+                state.reportDirectory,
+                summary,
+                scope.describe(),
+                AllErrorsMode.identity(session, state.checkoutRoot),
+                modules,
+                reported,
+                rules);
         String line = summary.line(state.reportDirectory.resolve(DiagnosticsReport.TSV))
                 + fixPack(state, session, entries, moduleDirectories);
         if (errors + errorsOutOfScope > 0) {
