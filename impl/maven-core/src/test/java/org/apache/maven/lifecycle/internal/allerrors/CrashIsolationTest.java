@@ -263,6 +263,7 @@ class CrashIsolationTest {
     }
 
     @Test
+    @SuppressWarnings("deprecation") // the string source roots maven-compiler-plugin 3.x reads
     void sourcesComeFromTheIncrementalSourceListSortedByTheirPathInTheirRoot() throws Exception {
         MavenProject project = project("m1");
         Path main = root.resolve("m1/src/main/java");
@@ -496,6 +497,7 @@ class CrashIsolationTest {
                 options, selected.stream().sorted().toList(), null);
     }
 
+    @SuppressWarnings("deprecation") // the string source roots maven-compiler-plugin 3.x reads
     private List<String[]> isolatedRun(Map<String, String> properties, List<MojoExecution> probes) throws Exception {
         Path a = source("A", "    int a() {\n        return \"a\";\n    }\n");
         Path y = source(

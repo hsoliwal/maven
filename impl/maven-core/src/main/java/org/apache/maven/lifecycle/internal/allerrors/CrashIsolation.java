@@ -371,8 +371,9 @@ final class CrashIsolation {
     /**
      * {@return the sources of a compiler execution, sorted by their path in their source root, each with that path:
      * the {@code inputFiles.lst} its incremental build wrote, whose files must lie in the project's (test) source
-     * roots}
+     * roots}; the string source roots are those maven-compiler-plugin 3.x compiles, as the collector reads them
      */
+    @SuppressWarnings("deprecation")
     static Map<String, String> includes(MavenProject project, MojoExecution execution) throws IOException {
         Path list = Paths.get(
                 project.getBuild().getDirectory(),
