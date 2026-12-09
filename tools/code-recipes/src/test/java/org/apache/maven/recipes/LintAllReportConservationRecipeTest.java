@@ -18,7 +18,7 @@
  */
 package org.apache.maven.recipes;
 
-import static org.openrewrite.text.Assertions.text;
+import static org.openrewrite.test.SourceSpecs.text;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -40,18 +40,18 @@ class LintAllReportConservationRecipeTest implements RewriteTest {
 
     @Test
     void producesExactSourceBoundReportReaderPostimage() {
-        rewriteRun(text(source("original.java.txt"), source("expected.java.txt"), spec -> spec.path(PATH)));
+        rewriteRun(text(source("original.java.txt"), source("expected.java.txt"), spec -> spec.path(PATH).noTrim()));
     }
 
     @Test
     void postimageIsAnIdempotentFixedPoint() {
-        rewriteRun(text(source("expected.java.txt"), spec -> spec.path(PATH)));
+        rewriteRun(text(source("expected.java.txt"), spec -> spec.path(PATH).noTrim()));
     }
 
     @Test
     void unrelatedPathsAreNotModified() {
         rewriteRun(text("class LintAllReport { boolean broken = true; }\n",
-                spec -> spec.path("src/test/java/org/example/LintAllReport.java")));
+                spec -> spec.path("src/test/java/org/example/LintAllReport.java").noTrim()));
     }
 
     private static String source(String name) {

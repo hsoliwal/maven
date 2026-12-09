@@ -35,4 +35,30 @@ per-invocation/source/toolchain freshness, or no-invalid-artifact-publication.
 Native `--lint-all install/deploy` behavior requires isolated negative proof.
 Pending source-context and release gates are recorded in `STATUS.tsv` and
 `P0_DEFECT_AND_ADMISSION.tsv`. Preserve public interfaces, original analyzer
-owners, append-only develop history and review-only PR state.
+owners, append-only develop history and review-only PR state (see immutable evidence custody below).
+
+## Immutable evidence license and custody (2026-12-09)
+
+The seven named log/TSV records below are original project-generated PR #368
+verification evidence accompanying this Apache-2.0 contribution. They are data,
+not source files, and retain the original contents, upstream names and
+provenance. Adding a header would change their historical bytes and TSV
+structure. The root RAT configuration therefore contains only these exact
+file exceptions; the existing root Enforcer validates each normalized UTF-8
+SHA-256. No source, tests, or other records are exempted by this change.
+
+| File | Original Git blob | SHA-256 (UTF-8, UNIX line endings) |
+| --- | --- | --- |
+| `JAVA17_TARGET_20_CASES.log` | `ae559be240020387e632e2b27b57ca9e8040b59b` | `ff00206df6b720aad2b3d6ba17498dd5a3710bfa6fe397d3f49f3689b17a6d93` |
+| `JAVA21_20_CASES.log` | `ae559be240020387e632e2b27b57ca9e8040b59b` | `ff00206df6b720aad2b3d6ba17498dd5a3710bfa6fe397d3f49f3689b17a6d93` |
+| `LOCAL_JDK21_RECIPE_REPLAY.log` | `bcb3cdc733e6f8991a2897659eefccc4f85f2fcc` | `5f530ffaef257ab97491c03625a1f1e14f65d37beb0a2ef30b5d9d35b964abf8` |
+| `OWNER_MATRIX.tsv` | `15105630db5497955f3c5fa551f8278b5dba0765` | `1eb41a5d53c09b59555f6079e250610fc5c132f136cb2268cb13ca82df4c161a` |
+| `P0_DEFECT_AND_ADMISSION.tsv` | `c10b7561b80cfd211a71b9b5dd0c4202916ddd0e` | `9971d7c9ce7641b0936071b5bf56b2ae3a2057a7eecf139a99f31da3ff8e71a9` |
+| `SOURCE_CUSTODY.tsv` | `0229110166ef0a6b2880533d684bf79231b27929` | `a7844a6e72f4f3cd77adff5d7b9a0ddffbdbe76c7c234cabe760870ca8376ac2` |
+| `STATUS.tsv` | `bc2316a751d44dd07c1cc7a0525dc7cc2117fb65` | `0afc92ebad548ad86c01671b00eac01468afbf85b893a15e8cb8c5c3d1af4f6b` |
+
+License provenance: this directory's original Apache-2.0 README and the
+project's LICENSE/NOTICE, with original contribution and execution lineage
+in PR #368 and the linked Synexia donor. The raw records remain unchanged.
+The hosted RAT failure on PR #378 is recorded at
+https://github.com/hsoliwal/maven/actions/runs/47855420375/job/146754937666.
