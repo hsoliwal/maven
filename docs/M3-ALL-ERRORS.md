@@ -135,7 +135,9 @@ cd $MAVEN_HOME && find boot lib -name '*.jar' | LC_ALL=C sort | while read -r f;
 ```
 
 Two copies of one distribution (an unpacked archive and a renamed directory) write the same identity; a rebuild
-whose jars differ in any byte (another JDK, another `buildNumber`) does not.
+whose jars differ in any byte (another JDK, another `buildNumber`) does not. Two builds of one commit with the same
+JDK and `-DbuildNumber` write the same identity because every jar of the distribution is reproducible
+(`project.build.outputTimestamp`, also set in the two parentless `tools/` modules that `lib/ext` ships).
 
 `COUNTS.tsv` has per module `status`, `error_roots`, `error_cascades`, `warnings`, `javac_error_roots`,
 `javac_error_cascades` (a root is an error not marked `cascade`). Two reports are compared with

@@ -16,6 +16,8 @@
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- reproducible jar: apache-maven ships it in lib/ext, and DIST_ID hashes every jar of the distribution -->
+    <project.build.outputTimestamp>2026-10-20T15:36:21Z</project.build.outputTimestamp>
   </properties>
   <dependencies>
     <dependency>
