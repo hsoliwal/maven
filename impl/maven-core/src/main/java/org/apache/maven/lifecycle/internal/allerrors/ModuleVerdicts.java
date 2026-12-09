@@ -74,7 +74,6 @@ final class ModuleVerdicts {
     static final String SUCCESS = "SUCCESS";
     private static final List<String> VERDICTS = List.of(BETTER, WORSE, SAME, MIXED, UNMASKED);
     private static final String REACTOR_HEADER = "module\treactor_status";
-    private static final int RECORD_COLUMNS = DiagnosticsReport.HEADER.split("\t").length;
 
     /**
      * One report.
@@ -100,14 +99,15 @@ final class ModuleVerdicts {
                 if (first == null || !first.startsWith(DiagnosticsReport.SELECTOR_PREFIX)) {
                     throw new IOException(file + ": line 1 is not a " + DiagnosticsReport.SCHEMA + " selector line");
                 }
-                if (!DiagnosticsReport.HEADER.equals(in.readLine())) {
+                int columns = DiagnosticsReport.columns(in.readLine());
+                if (columns < 0) {
                     throw new IOException(file + ": line 2 is not the DIAGNOSTICS.tsv header" + " ("
                             + DiagnosticsCompare.PER_MODULE + " reads rows, not counts)");
                 }
                 int number = 2;
                 for (String line = in.readLine(); line != null; line = in.readLine()) {
                     number++;
-                    add(line.split("\t", -1), counts, rows, file + ":" + number);
+                    add(line.split("\t", -1), columns, counts, rows, file + ":" + number);
                 }
             }
             Map<String, String> status = new LinkedHashMap<>();
@@ -116,9 +116,13 @@ final class ModuleVerdicts {
         }
 
         private static void add(
-                String[] cells, Map<String, long[]> counts, Map<String, Map<List<String>, Long>> rows, String where)
+                String[] cells,
+                int columns,
+                Map<String, long[]> counts,
+                Map<String, Map<List<String>, Long>> rows,
+                String where)
                 throws IOException {
-            if (cells.length != RECORD_COLUMNS) {
+            if (cells.length != columns) {
                 throw new IOException(where + ": " + cells.length + " columns");
             }
             if (!"true".equals(cells[10]) && !"false".equals(cells[10])) {

@@ -46,8 +46,10 @@ import java.util.stream.Stream;
  * <ul>
  *   <li>{@code DIAGNOSTICS.tsv}: line 1 is a {@code #} comment with the selectors, then the
  *       {@link ReportIdentity} as {@code identity.*} pairs and its informational {@code info.*} pairs, line 2 the
- *       column header, then one record per line (backslash, tab, CR and LF escaped);</li>
- *   <li>{@code DIAGNOSTICS.json}: selectors, identity, info, summary, modules, diagnostics;</li>
+ *       column header, then one record per line (backslash, tab, CR and LF escaped); with crash isolation on
+ *       ({@link CrashIsolation}) a last column {@code isolated};</li>
+ *   <li>{@code DIAGNOSTICS.json}: selectors, identity, info, summary, modules, diagnostics (with crash isolation on,
+ *       each with {@code isolated});</li>
  *   <li>{@code COUNTS.tsv}: line 1 as in {@code DIAGNOSTICS.tsv}, then error roots, error cascades and warnings per
  *       module (all tools, and javac alone);</li>
  *   <li>{@code BY_PACKAGE.tsv}: counts per package, module, key and severity;</li>
@@ -68,6 +70,9 @@ final class DiagnosticsReport {
     static final String SELECTOR_PREFIX = "# " + SCHEMA + " selectors: ";
     static final String HEADER =
             "module\tpackage\tphase\ttool\tfile\tline\tcolumn\tseverity\tcode\tmessage\tcascade\tpatterns";
+    /** The {@code DIAGNOSTICS.tsv} header with crash isolation on ({@link ReportIdentity#crashIsolation()}). */
+    static final String HEADER_ISOLATED = HEADER + "\tisolated";
+
     static final String COUNTS_HEADER =
             "module\tstatus\terror_roots\terror_cascades\twarnings\tjavac_error_roots\tjavac_error_cascades";
     static final List<String> PHASES = List.of(
@@ -152,6 +157,11 @@ final class DiagnosticsReport {
 
     private DiagnosticsReport() {}
 
+    /** {@return the number of columns of a {@code DIAGNOSTICS.tsv} header line, -1 if it is not one} */
+    static int columns(String header) {
+        return HEADER.equals(header) || HEADER_ISOLATED.equals(header) ? header.split("\t").length : -1;
+    }
+
     /** {@return the order of records: reactor order, lifecycle phase, tool, file, position, severity, code, text} */
     static Comparator<DiagnosticRecord> order(Map<String, Integer> reactorOrder) {
         return Comparator.<DiagnosticRecord>comparingInt(
@@ -184,7 +194,7 @@ final class DiagnosticsReport {
         Files.createDirectories(directory);
         String selectorLine = selectorLine(selectors, identity);
         try (Writer out = Files.newBufferedWriter(directory.resolve(TSV), StandardCharsets.UTF_8)) {
-            writeTsv(out, selectorLine, records);
+            writeTsv(out, selectorLine, records, identity.crashIsolation());
         }
         try (Writer out = Files.newBufferedWriter(directory.resolve(JSON), StandardCharsets.UTF_8)) {
             writeJson(out, summary, selectors, identity, modules, records, rules);
@@ -214,32 +224,44 @@ final class DiagnosticsReport {
     static String tsv(Map<String, String> selectors, ReportIdentity identity, List<DiagnosticRecord> records) {
         StringWriter out = new StringWriter();
         try {
-            writeTsv(out, selectorLine(selectors, identity), records);
+            writeTsv(out, selectorLine(selectors, identity), records, identity.crashIsolation());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
         return out.toString();
     }
 
-    /** Streams the TSV report, one record per line. */
+    /** Streams the TSV report, one record per line, without the {@code isolated} column. */
     static void writeTsv(Writer out, String selectorLine, List<DiagnosticRecord> records) throws IOException {
-        out.append(selectorLine).append('\n').append(HEADER).append('\n');
+        writeTsv(out, selectorLine, records, false);
+    }
+
+    /** Streams the TSV report, one record per line; with {@code isolation} the last column is {@code isolated}. */
+    static void writeTsv(Writer out, String selectorLine, List<DiagnosticRecord> records, boolean isolation)
+            throws IOException {
+        out.append(selectorLine)
+                .append('\n')
+                .append(isolation ? HEADER_ISOLATED : HEADER)
+                .append('\n');
         for (DiagnosticRecord r : records) {
             out.append(String.join(
-                            "\t",
-                            cell(r.module()),
-                            cell(r.packageName()),
-                            cell(r.phase()),
-                            cell(r.tool()),
-                            cell(r.file()),
-                            number(r.line()),
-                            number(r.column()),
-                            cell(r.severity()),
-                            cell(r.code()),
-                            cell(r.message()),
-                            Boolean.toString(r.cascade()),
-                            patterns(r)))
-                    .append('\n');
+                    "\t",
+                    cell(r.module()),
+                    cell(r.packageName()),
+                    cell(r.phase()),
+                    cell(r.tool()),
+                    cell(r.file()),
+                    number(r.line()),
+                    number(r.column()),
+                    cell(r.severity()),
+                    cell(r.code()),
+                    cell(r.message()),
+                    Boolean.toString(r.cascade()),
+                    patterns(r)));
+            if (isolation) {
+                out.append('\t').append(Boolean.toString(r.isolated()));
+            }
+            out.append('\n');
         }
     }
 
@@ -510,7 +532,11 @@ final class DiagnosticsReport {
                     .append(r.cascade())
                     .append(", \"patterns\": [")
                     .append(r.patterns().stream().map(DiagnosticsReport::string).collect(Collectors.joining(", ")))
-                    .append("]}");
+                    .append(']');
+            if (identity.crashIsolation()) {
+                out.append(", \"isolated\": ").append(r.isolated());
+            }
+            out.append('}');
             writer.append(out);
         }
         writer.write(records.isEmpty() ? "]\n}\n" : "\n  ]\n}\n");

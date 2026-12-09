@@ -53,7 +53,9 @@ import java.util.stream.Collectors;
  * copies of one distribution under different directory names compare. {@value #ALLOW_LEGACY} accepts a report written
  * before the identity, or one of its pairs, existed and a commit or distribution {@code unknown}, and prints a
  * {@code # --allow-legacy: waived: ...} line for each; it still refuses {@code NON_CANONICAL}, {@code MODIFIED} and
- * a value present in both reports that differs.
+ * a value present in both reports that differs. Crash isolation ({@code identity.crashIsolation}, written only when
+ * on) is compared as on or off, also with {@value #ALLOW_LEGACY}: a report with it is never compared with one without
+ * it, the rows of an isolated module differ from those of the crashed compilation by design.
  *
  * <p>Otherwise it prints the shared identity ({@code # maven-all-errors/2 compare: ...}), a {@code # note:} line per
  * selector that differs, one when the checkout directories differ ({@code info.checkoutPath}), one per module with a
@@ -80,7 +82,6 @@ public final class DiagnosticsCompare {
     static final String TOTAL = "(total)";
     private static final String USAGE = "usage: DiagnosticsCompare [" + PER_MODULE + "] [" + ALLOW_LEGACY + "]"
             + " <A/DIAGNOSTICS.tsv|COUNTS.tsv|A> <B/DIAGNOSTICS.tsv|COUNTS.tsv|B>";
-    private static final int RECORD_COLUMNS = DiagnosticsReport.HEADER.split("\t").length;
     private static final int COUNT_COLUMNS = DiagnosticsReport.COUNTS_HEADER.split("\t").length;
 
     /**
@@ -99,7 +100,8 @@ public final class DiagnosticsCompare {
                     throw new IOException(file + ": line 1 is not a " + DiagnosticsReport.SCHEMA + " selector line");
                 }
                 String header = in.readLine();
-                boolean records = DiagnosticsReport.HEADER.equals(header);
+                int recordColumns = DiagnosticsReport.columns(header);
+                boolean records = recordColumns > 0;
                 if (!records && !DiagnosticsReport.COUNTS_HEADER.equals(header)) {
                     throw new IOException(file + ": line 2 is neither the DIAGNOSTICS.tsv nor the COUNTS.tsv header");
                 }
@@ -110,7 +112,7 @@ public final class DiagnosticsCompare {
                 for (String line = in.readLine(); line != null; line = in.readLine()) {
                     number++;
                     String[] cells = line.split("\t", -1);
-                    if (cells.length != (records ? RECORD_COLUMNS : COUNT_COLUMNS)) {
+                    if (cells.length != (records ? recordColumns : COUNT_COLUMNS)) {
                         throw new IOException(file + ":" + number + ": " + cells.length + " columns");
                     }
                     long[] count = counts.computeIfAbsent(cells[0], k -> new long[3]);
@@ -249,6 +251,12 @@ public final class DiagnosticsCompare {
         List<String> legacy = waived != null ? waived : refusals;
         Map<String, String> identityA = identity(a);
         Map<String, String> identityB = identity(b);
+        boolean isolationA = Boolean.parseBoolean(identityA.remove(ReportIdentity.CRASH_ISOLATION));
+        boolean isolationB = Boolean.parseBoolean(identityB.remove(ReportIdentity.CRASH_ISOLATION));
+        if (isolationA != isolationB) {
+            refusals.add("crash isolation differs: " + ReportIdentity.CRASH_ISOLATION + " A=" + isolationA + " B="
+                    + isolationB + " (an isolated module reports rows its crashed compilation did not)");
+        }
         if (identityA.isEmpty() || identityB.isEmpty()) {
             legacy.add((identityA.isEmpty() ? identityB.isEmpty() ? "A and B have" : "A has" : "B has")
                     + " no identity.* pairs in line 1 (written before the report identity existed)");

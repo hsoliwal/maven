@@ -40,6 +40,8 @@ import java.util.Objects;
  * @param cascade whether the record mentions a symbol of a failed upstream module
  * @param packageName the package declared by the source file, {@code (default)}, or {@code "-"}
  * @param patterns ids of pattern rules matching the source region of the record
+ * @param isolated whether crash isolation found the record ({@link CrashIsolation}): a diagnostic of the sources
+ *     javac did not crash on that the crashed compilation had not reported, or the crash of one file
  */
 public record DiagnosticRecord(
         String projectKey,
@@ -54,7 +56,8 @@ public record DiagnosticRecord(
         String message,
         boolean cascade,
         String packageName,
-        List<String> patterns) {
+        List<String> patterns,
+        boolean isolated) {
 
     public static final String ERROR = "error";
     public static final String WARNING = "warning";
@@ -72,6 +75,39 @@ public record DiagnosticRecord(
         message = text(message);
         packageName = text(packageName);
         patterns = patterns != null ? List.copyOf(patterns) : List.of();
+    }
+
+    /** A record that crash isolation did not find. */
+    @SuppressWarnings("checkstyle:ParameterNumber")
+    public DiagnosticRecord(
+            String projectKey,
+            String module,
+            String phase,
+            String tool,
+            String file,
+            int line,
+            int column,
+            String severity,
+            String code,
+            String message,
+            boolean cascade,
+            String packageName,
+            List<String> patterns) {
+        this(
+                projectKey,
+                module,
+                phase,
+                tool,
+                file,
+                line,
+                column,
+                severity,
+                code,
+                message,
+                cascade,
+                packageName,
+                patterns,
+                false);
     }
 
     /** {@return whether this record is an error} */
@@ -96,7 +132,8 @@ public record DiagnosticRecord(
                         message,
                         value,
                         packageName,
-                        patterns);
+                        patterns,
+                        isolated);
     }
 
     /** {@return a copy with the given message, or this record when the message is unchanged} */
@@ -116,7 +153,8 @@ public record DiagnosticRecord(
                         newMessage,
                         cascade,
                         packageName,
-                        patterns);
+                        patterns,
+                        isolated);
     }
 
     /** {@return a copy with the given code, package and pattern ids} */
@@ -134,7 +172,29 @@ public record DiagnosticRecord(
                 message,
                 cascade,
                 newPackage,
-                newPatterns);
+                newPatterns,
+                isolated);
+    }
+
+    /** {@return a copy with the given isolation flag, or this record when it is unchanged} */
+    DiagnosticRecord withIsolated(boolean value) {
+        return value == isolated
+                ? this
+                : new DiagnosticRecord(
+                        projectKey,
+                        module,
+                        phase,
+                        tool,
+                        file,
+                        line,
+                        column,
+                        severity,
+                        code,
+                        message,
+                        cascade,
+                        packageName,
+                        patterns,
+                        value);
     }
 
     private static String text(String value) {

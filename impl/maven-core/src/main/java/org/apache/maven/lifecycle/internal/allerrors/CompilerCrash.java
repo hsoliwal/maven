@@ -44,8 +44,8 @@ import java.util.regex.Pattern;
  * sources were checked follows the order javac got them in, which maven-compiler-plugin 3.x derives from their
  * absolute paths: the rows of such a module can differ between checkout directories.
  *
- * <p>One {@link Run} per compiler execution counts the error diagnostics and keeps the error texts that are not
- * diagnostics; {@link #message(Collection, String, Throwable)} builds the record message from those texts, the
+ * <p>One {@link Run} per compiler execution counts the error diagnostics, keeps its diagnostics (for
+ * {@link CrashIsolation}) and the error texts that are not diagnostics; {@link #message(Collection, String, Throwable)} builds the record message from those texts, the
  * execution's standard error ({@link StderrCapture}) and the mojo's failure.
  */
 final class CompilerCrash {
@@ -70,6 +70,7 @@ final class CompilerCrash {
     static final class Run {
         private final AtomicInteger errors = new AtomicInteger();
         private final Queue<String> texts = new ConcurrentLinkedQueue<>();
+        private final Queue<DiagnosticRecord> records = new ConcurrentLinkedQueue<>();
 
         /** Counts one error diagnostic of the execution. */
         void error() {
@@ -81,6 +82,16 @@ final class CompilerCrash {
             if (text != null && !text.isBlank() && texts.size() < MAX_TEXTS) {
                 texts.add(text);
             }
+        }
+
+        /** Keeps a diagnostic of the execution. */
+        void record(DiagnosticRecord record) {
+            records.add(record);
+        }
+
+        /** {@return the diagnostics of the execution, in log order} */
+        List<DiagnosticRecord> records() {
+            return List.copyOf(records);
         }
 
         /** {@return the number of error diagnostics} */

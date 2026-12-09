@@ -33,13 +33,16 @@ import java.nio.charset.Charset;
  *
  * <p>{@link #begin()} installs a tee as {@code System.err} (once) and starts a bounded per-thread buffer; every
  * byte is still written to the previous stream unchanged, from every thread. {@link #end()} returns the text and
- * stops the buffer; {@link #uninstall()} puts the previous stream back if the tee is still installed.
+ * stops the buffer; {@link #uninstall()} puts the previous stream back if the tee is still installed. A quiet capture
+ * ({@link #begin(boolean)}, for the probes of {@link CrashIsolation}) keeps what its thread writes without forwarding
+ * it: a probe that crashes javac again does not print the crash report again.
  */
 final class StderrCapture {
     /** Bytes kept per compiler execution; the head of a crash report is what names its cause. */
     static final int LIMIT = 64 * 1024;
 
     private static final ThreadLocal<ByteArrayOutputStream> BUFFER = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> QUIET = new ThreadLocal<>();
     private static PrintStream previous;
     private static Tee installed;
 
@@ -53,13 +56,17 @@ final class StderrCapture {
 
         @Override
         public void write(int b) {
-            super.write(b);
+            if (QUIET.get() == null) {
+                super.write(b);
+            }
             keep(new byte[] {(byte) b}, 0, 1);
         }
 
         @Override
         public void write(byte[] buf, int off, int len) {
-            super.write(buf, off, len);
+            if (QUIET.get() == null) {
+                super.write(buf, off, len);
+            }
             keep(buf, off, len);
         }
 
@@ -73,8 +80,21 @@ final class StderrCapture {
 
     /** Installs the tee if needed and starts (or restarts) the calling thread's buffer. */
     static void begin() {
+        begin(false);
+    }
+
+    /**
+     * Installs the tee if needed and starts (or restarts) the calling thread's buffer; a quiet one does not forward
+     * what the thread writes until {@link #end()}.
+     */
+    static void begin(boolean quiet) {
         install();
         BUFFER.set(new ByteArrayOutputStream());
+        if (quiet) {
+            QUIET.set(Boolean.TRUE);
+        } else {
+            QUIET.remove();
+        }
     }
 
     /** {@return what the calling thread wrote since {@link #begin()}, empty if it does not capture} */
@@ -87,6 +107,7 @@ final class StderrCapture {
     static String end() {
         String text = current();
         BUFFER.remove();
+        QUIET.remove();
         return text;
     }
 

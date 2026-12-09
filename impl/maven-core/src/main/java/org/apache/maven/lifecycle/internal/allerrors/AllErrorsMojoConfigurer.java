@@ -226,7 +226,8 @@ public final class AllErrorsMojoConfigurer {
         return arguments;
     }
 
-    private static XmlNode appendArguments(XmlNode compilerArgs, List<String> arguments) {
+    /** {@return {@code compilerArgs} with the arguments appended, unchanged if it already ends with them} */
+    static XmlNode appendArguments(XmlNode compilerArgs, List<String> arguments) {
         List<XmlNode> children = new ArrayList<>(compilerArgs.children());
         List<String> present = children.stream().map(XmlNode::value).toList();
         if (present.size() >= arguments.size()

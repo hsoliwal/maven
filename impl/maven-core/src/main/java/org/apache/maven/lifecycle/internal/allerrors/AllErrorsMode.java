@@ -109,6 +109,13 @@ public final class AllErrorsMode {
      */
     public static final String LINT_TESTS = "maven.allErrors.lintTests";
 
+    /**
+     * Crash isolation, off by default: when javac crashes in a compiler execution, the execution runs again on subsets
+     * of its sources to find the files javac crashes on, then on all its other sources; what that run reports beyond
+     * the crashed run is reported with {@code isolated=true} ({@link CrashIsolation}). The report identity records it.
+     */
+    public static final String CRASH_ISOLATION = "maven.allErrors.crashIsolation";
+
     static final String DEFAULT_SHOULD_STOP = "FLOW";
 
     static final String DEFAULT_COMPILE_POLICY = "simple";
@@ -146,6 +153,11 @@ public final class AllErrorsMode {
     static boolean isLintTests(MavenSession session) {
         String value = property(session, LINT_TESTS);
         return isLint(session) && (value == null || value.isBlank() || Boolean.parseBoolean(value.trim()));
+    }
+
+    /** {@return whether crash isolation is on ({@link #CRASH_ISOLATION}); {@code false} outside the mode} */
+    static boolean isCrashIsolation(MavenSession session) {
+        return isEnabled(session) && flag(session, CRASH_ISOLATION);
     }
 
     /** {@return the DocLint placement: {@code pass}, {@code inline} or {@code off}; {@code off} without lint-all} */
@@ -199,7 +211,8 @@ public final class AllErrorsMode {
                 SourceOrder.of(session),
                 root.describe(),
                 ReportIdentity.distName(mavenHome),
-                rootPath != null ? rootPath.toString() : null);
+                rootPath != null ? rootPath.toString() : null,
+                isCrashIsolation(session));
     }
 
     /** {@return the comma-separated values of a property, trimmed, without empty entries} */

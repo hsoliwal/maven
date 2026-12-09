@@ -57,7 +57,7 @@ import static org.mockito.Mockito.when;
  */
 final class AllErrorsHarness {
     final Path root;
-    final AllErrorsCollector collector = new AllErrorsCollector();
+    final AllErrorsCollector collector;
     final DefaultMavenExecutionResult result = new DefaultMavenExecutionResult();
     final MavenSession session;
     final List<MavenProject> projects = new ArrayList<>();
@@ -95,7 +95,20 @@ final class AllErrorsHarness {
      * @param modules module artifact ids
      */
     AllErrorsHarness(Path root, Map<String, String> properties, String... modules) {
+        this(root, new AllErrorsCollector(), properties, modules);
+    }
+
+    /**
+     * Creates a reactor of a root project and the given modules under {@code root}, driving the given collector.
+     *
+     * @param root the root directory
+     * @param collector the collector
+     * @param properties user properties, all-errors mode is always on
+     * @param modules module artifact ids
+     */
+    AllErrorsHarness(Path root, AllErrorsCollector collector, Map<String, String> properties, String... modules) {
         this.root = root;
+        this.collector = collector;
         MavenExecutionRequest request = new DefaultMavenExecutionRequest();
         request.getUserProperties().setProperty(AllErrorsMode.ENABLED, "true");
         properties.forEach(request.getUserProperties()::setProperty);

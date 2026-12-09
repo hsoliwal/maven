@@ -21,7 +21,9 @@ package org.apache.maven.lifecycle.internal.allerrors;
 // SPDX-FileCopyrightText: 2026 Hitesh Soliwal and Contributors to the Synexia Project
 // SPDX-License-Identifier: Apache-2.0
 
+import javax.inject.Inject;
 import javax.inject.Named;
+import javax.inject.Provider;
 import javax.inject.Singleton;
 
 import java.io.File;
@@ -44,6 +46,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -59,6 +62,7 @@ import org.apache.maven.execution.MojoExecutionEvent;
 import org.apache.maven.execution.MojoExecutionListener;
 import org.apache.maven.execution.ProjectDependencyGraph;
 import org.apache.maven.lifecycle.LifecycleExecutionException;
+import org.apache.maven.plugin.BuildPluginManager;
 import org.apache.maven.plugin.Mojo;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.PluginParameterExpressionEvaluator;
@@ -75,7 +79,8 @@ import org.slf4j.LoggerFactory;
  *       is parsed by {@link CompilerMessageParser};</li>
  *   <li>compiler crashes: an execution without an error diagnostic that failed or logged a non-diagnostic error, and
  *       one that left a javac crash report (also after error diagnostics: javac stopped early) is one
- *       {@link CompilerCrash#CODE} error;</li>
+ *       {@link CompilerCrash#CODE} error; with crash isolation one per file javac crashes on, and the diagnostics of
+ *       the other sources ({@link CrashIsolation});</li>
  *   <li>tests: surefire {@code test} and failsafe {@code integration-test} reports written by the execution;</li>
  *   <li>other failures: one {@code maven} record per failed mojo or module.</li>
  * </ul>
@@ -111,6 +116,28 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
     private static final Map<String, String> TEST_TOOLS = Map.of(
             "org.apache.maven.plugins:maven-surefire-plugin:test", "surefire",
             "org.apache.maven.plugins:maven-failsafe-plugin:integration-test", "failsafe");
+
+    /** Runs the probes of crash isolation; {@code null} without one (crash isolation then gives up). */
+    private final Provider<BuildPluginManager> pluginManager;
+
+    /** A collector without a plugin manager: crash isolation gives up. */
+    public AllErrorsCollector() {
+        this(null);
+    }
+
+    /**
+     * A collector whose crash isolation runs its probes through the plugin manager.
+     *
+     * @param pluginManager the plugin manager (a provider: the plugin manager calls this collector back)
+     */
+    @Inject
+    public AllErrorsCollector(Provider<BuildPluginManager> pluginManager) {
+        this.pluginManager = pluginManager;
+    }
+
+    private BuildPluginManager pluginManager() {
+        return pluginManager != null ? pluginManager.get() : null;
+    }
 
     /** Per-session state, shared by the per-project session clones through {@link SessionData}. */
     static final class State {
@@ -239,6 +266,14 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
 
     @Override
     public void beforeMojoExecution(MojoExecutionEvent event) throws AllErrorsDeferredException {
+        CrashIsolation.Capture probe = CrashIsolation.current();
+        if (probe != null) {
+            Mojo mojo = event.getMojo();
+            if (mojo != null && mojo.getLog() != null) {
+                mojo.setLog(probe.log(mojo.getLog()));
+            }
+            return;
+        }
         MavenSession session = event.getSession();
         State state = state(session);
         if (state == null || event.getProject() == null || event.getExecution() == null) {
@@ -276,6 +311,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         if (state == null
                 || project == null
                 || execution == null
+                || CrashIsolation.current() != null
                 || !AllErrorsMojoConfigurer.isCompiler(execution)
                 || !"pass".equals(AllErrorsMode.doclint(session))) {
             return;
@@ -429,10 +465,17 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                 case ProjectSkipped -> state.skipped.add(key);
                 case ProjectSucceeded -> state.succeeded.add(key);
                 case ProjectFailed -> onProjectFailed(state, project, executionEvent.getException());
-                case MojoSucceeded -> onMojoFinished(state, session, project, executionEvent.getMojoExecution(), null);
+                case MojoSucceeded ->
+                    onMojoFinished(
+                            state, session, project, executionEvent.getMojoExecution(), null, this::pluginManager);
                 case MojoFailed ->
                     onMojoFinished(
-                            state, session, project, executionEvent.getMojoExecution(), executionEvent.getException());
+                            state,
+                            session,
+                            project,
+                            executionEvent.getMojoExecution(),
+                            executionEvent.getException(),
+                            this::pluginManager);
                 case SessionEnded -> finish(state, session);
                 default -> {
                     // not used
@@ -452,15 +495,30 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
             State state, MavenProject project, MojoExecution execution, String severity, String text) {
         CompilerCrash.Run run =
                 state.compilerRuns.computeIfAbsent(executionKey(project, execution), k -> new CompilerCrash.Run());
-        Optional<CompilerMessageParser.Parsed> diagnostic = CompilerMessageParser.parse(text, severity);
+        Optional<DiagnosticRecord> diagnostic = compilerRecord(state, project, execution, severity, text);
         if (diagnostic.isEmpty()) {
             if (DiagnosticRecord.ERROR.equals(severity)) {
                 run.text(text);
             }
             return;
         }
+        DiagnosticRecord record = diagnostic.get();
+        state.addCompiler(record);
+        run.record(record);
+        if (record.isError()) {
+            run.error();
+        }
+    }
+
+    /** {@return the record of an error or warning text of a compiler execution, empty if it is not a diagnostic} */
+    private static Optional<DiagnosticRecord> compilerRecord(
+            State state, MavenProject project, MojoExecution execution, String severity, String text) {
+        Optional<CompilerMessageParser.Parsed> diagnostic = CompilerMessageParser.parse(text, severity);
+        if (diagnostic.isEmpty()) {
+            return Optional.empty();
+        }
         CompilerMessageParser.Parsed parsed = diagnostic.get();
-        DiagnosticRecord record = new DiagnosticRecord(
+        return Optional.of(new DiagnosticRecord(
                 key(project),
                 state.module(project),
                 phase(execution),
@@ -473,11 +531,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                 parsed.message(),
                 false,
                 null,
-                null);
-        state.addCompiler(record);
-        if (record.isError()) {
-            run.error();
-        }
+                null));
     }
 
     /**
@@ -485,11 +539,17 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
      * report, also after error diagnostics (javac then stopped early, {@link CompilerCrash#partial(int)}), or no error
      * diagnostic and a failure or an error text that is not a diagnostic.
      * Without a failure the record is a pending COMPILE error, so the module fails; a failure fails it by itself.
+     * With crash isolation the crash is isolated first ({@link #isolate}).
      *
      * @return whether a crash was recorded
      */
     private static boolean compilerCrashed(
-            State state, MavenProject project, MojoExecution execution, Exception failure) {
+            State state,
+            MavenSession session,
+            MavenProject project,
+            MojoExecution execution,
+            Exception failure,
+            Supplier<BuildPluginManager> plugins) {
         CompilerCrash.Run run = state.compilerRuns.remove(executionKey(project, execution));
         String stderr = StderrCapture.end();
         Throwable cause = failure != null && !deferred(failure) ? cause(failure) : null;
@@ -512,23 +572,93 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
                 false,
                 null,
                 null);
-        if (cause == null) {
-            state.addCompiler(record);
-        } else {
-            state.add(record);
-            state.broken.add(key);
-            if ("compile".equals(record.phase())) {
-                state.mainCompileFailed.add(key);
-            }
-            state.toolRecorded.add(key);
-        }
         LOGGER.error(
                 "all-errors: the compiler crashed in {} of {}; recorded as {}: {}",
                 describe(execution),
                 state.module(project),
                 CompilerCrash.CODE,
                 record.message());
+        List<DiagnosticRecord> crashes = AllErrorsMode.isCrashIsolation(session)
+                ? isolate(state, session, project, execution, run, record, plugins.get())
+                : List.of(record);
+        for (DiagnosticRecord crash : crashes) {
+            if (cause == null) {
+                state.addCompiler(crash);
+            } else {
+                state.add(crash);
+                state.broken.add(key);
+                if ("compile".equals(crash.phase())) {
+                    state.mainCompileFailed.add(key);
+                }
+                state.toolRecorded.add(key);
+            }
+        }
         return true;
+    }
+
+    /**
+     * Isolates the crash of a compiler execution ({@link CrashIsolation}): adds what the execution reports without
+     * the files javac crashes on beyond what the crashed run reported, {@code isolated}.
+     *
+     * @return the crash records: one per crash file, {@code isolated}; or the crashed run's record with the reason
+     *     isolation gave up
+     */
+    private static List<DiagnosticRecord> isolate(
+            State state,
+            MavenSession session,
+            MavenProject project,
+            MojoExecution execution,
+            CompilerCrash.Run run,
+            DiagnosticRecord crash,
+            BuildPluginManager plugins) {
+        CrashIsolation.Outcome outcome = CrashIsolation.isolate(
+                plugins,
+                session,
+                project,
+                execution,
+                (severity, text) -> compilerRecord(state, project, execution, severity, text));
+        if (outcome.failure() != null) {
+            LOGGER.warn(
+                    "all-errors: crash isolation of {} in {} gave up after {} probe(s): {}",
+                    describe(execution),
+                    state.module(project),
+                    outcome.probes(),
+                    outcome.failure());
+            return List.of(crash.withMessage(crash.message() + " | crash isolation: " + outcome.failure()));
+        }
+        List<DiagnosticRecord> fresh =
+                CrashIsolation.unreported(run.records(), outcome.rest().records());
+        fresh.forEach(r -> state.addCompiler(r.withIsolated(true)));
+        List<String> files = outcome.crashFiles().stream().map(state::relative).toList();
+        String partial = CompilerCrash.partial(run.errors()) + " | ";
+        String message = run.errors() > 0 && crash.message().startsWith(partial)
+                ? crash.message().substring(partial.length())
+                : crash.message();
+        LOGGER.warn(
+                "all-errors: crash isolation of {} in {}: javac crashes on {} ({} probes); the other sources report {}"
+                        + " more row(s), isolated=true",
+                describe(execution),
+                state.module(project),
+                String.join(", ", files),
+                outcome.probes(),
+                fresh.size());
+        return files.stream()
+                .map(file -> new DiagnosticRecord(
+                        crash.projectKey(),
+                        crash.module(),
+                        crash.phase(),
+                        crash.tool(),
+                        file,
+                        0,
+                        0,
+                        DiagnosticRecord.ERROR,
+                        CompilerCrash.CODE,
+                        CrashIsolation.crashMessage(message),
+                        false,
+                        null,
+                        null,
+                        true))
+                .toList();
     }
 
     /**
@@ -559,7 +689,12 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
     }
 
     private static void onMojoFinished(
-            State state, MavenSession session, MavenProject project, MojoExecution execution, Exception failure)
+            State state,
+            MavenSession session,
+            MavenProject project,
+            MojoExecution execution,
+            Exception failure,
+            Supplier<BuildPluginManager> plugins)
             throws IOException {
         if (project == null || execution == null) {
             return;
@@ -568,7 +703,7 @@ public final class AllErrorsCollector extends AbstractEventSpy implements MojoEx
         if (compiler) {
             sourceOrder(state, project, execution);
         }
-        if (compiler && compilerCrashed(state, project, execution, failure)) {
+        if (compiler && compilerCrashed(state, session, project, execution, failure, plugins)) {
             return;
         }
         String key = key(project);

@@ -62,6 +62,34 @@ or a compiler mojo failure) never reports `SUCCESS`: its deferred failure is rea
 end, and if a builder still ends it as a success, the end of the session turns that into a failure in the reactor
 summary, the report (`DIAGNOSTICS.json` module status) and the exit code.
 
+### Crash isolation (`-Dmaven.allErrors.crashIsolation=true`, off by default)
+
+With crash isolation a compiler execution of maven-compiler-plugin 3.x that crashed runs again on subsets of its
+sources (probes), to report what javac would have reported without the files it crashes on:
+
+1. The sources are the execution's `inputFiles.lst` (written by the plugin's incremental build), sorted by their path
+   in their source root. A probe is a copy of the execution with `includes` (`testIncludes`) set to a subset and
+   `-implicit:none -XDshould-stop.ifNoError=FLOW` appended to `compilerArgs`: javac checks only the subset (the other
+   sources stay on the source path, so their types resolve) and writes no class file.
+2. The first crash file ends the shortest prefix of the sources that crashes (binary search); the search goes on after
+   it until the sources after the last crash file compile without a crash.
+3. The execution runs on all sources but the crash files. Its rows that the crashed run had not reported (same file,
+   position, severity, code and message, counted) are added with `isolated=true`; the crashed run's `compiler.crash`
+   row is replaced by one `compiler.crash` row per crash file, naming it (line and column `-`), also `isolated=true`.
+   The module still fails.
+
+Isolation gives up, keeping the crashed run's single row with `| crash isolation: <reason>` appended, when no probe
+compiles without a crash (the crash does not follow the sources: a compiler plugin or an annotation processor that
+cannot be loaded, the synthetic seeds m6 to m9), when javac crashes on more than 8 files, after 64 probes, when the
+sources without the crash files still crash, when the plugin skips a probe (`Nothing to compile`), for
+maven-compiler-plugin 4.x, and without `inputFiles.lst`. Probes are quiet: their log goes to debug and their crash
+reports are not printed again. One line per isolated execution says which files crash and how many rows were added.
+
+The report identity records it (`identity.crashIsolation=true`, written only when on); `DIAGNOSTICS.tsv` then has a
+13th column `isolated` and every `DIAGNOSTICS.json` record an `isolated` field. With the switch off the report is
+byte-identical to before. `DiagnosticsCompare` refuses (exit 2) to compare a report with crash isolation and one
+without, also with `--allow-legacy`.
+
 ## Checkout path and source order
 
 The same sources give the same class files in every checkout directory. javac's default policy (`bytodo`) attributes,

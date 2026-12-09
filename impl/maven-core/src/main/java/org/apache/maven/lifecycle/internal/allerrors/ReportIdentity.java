@@ -56,6 +56,8 @@ import java.util.Properties;
  *     escape for it), else {@code unknown}; with the plugin's own source order javac can get the sources of a module
  *     in an order that follows their absolute paths, so a module whose compilation javac stops early can report other
  *     rows in another checkout directory ({@link SourceOrder})
+ * @param crashIsolation whether crash isolation is on ({@link CrashIsolation}); the pair is written only then, so a
+ *     report without it was written with crash isolation off (also every report written before it existed)
  */
 record ReportIdentity(
         String commit,
@@ -68,19 +70,50 @@ record ReportIdentity(
         String sourceOrder,
         String checkoutRoot,
         String distDir,
-        String checkoutPath) {
+        String checkoutPath,
+        boolean crashIsolation) {
     static final String PREFIX = "identity.";
     static final String INFO_PREFIX = "info.";
     static final String CHECKOUT_ROOT = PREFIX + "checkoutRoot";
     static final String COMMIT = PREFIX + "commit";
     static final String DIST_ID = PREFIX + "distId";
     static final String SOURCE_ORDER = PREFIX + "sourceOrder";
+    static final String CRASH_ISOLATION = PREFIX + "crashIsolation";
     static final String DIST_DIR = INFO_PREFIX + "distDir";
     static final String CHECKOUT_PATH = INFO_PREFIX + "checkoutPath";
     static final String UNKNOWN = "unknown";
     static final String NONE = "none";
     static final String NON_CANONICAL = "NON_CANONICAL";
     private static final String BUILD_PROPERTIES = "/org/apache/maven/messages/build.properties";
+
+    /** An identity with crash isolation off. */
+    @SuppressWarnings("checkstyle:ParameterNumber")
+    ReportIdentity(
+            String commit,
+            String distId,
+            boolean allErrors,
+            boolean lint,
+            String compilePolicy,
+            String shouldStop,
+            String doclint,
+            String sourceOrder,
+            String checkoutRoot,
+            String distDir,
+            String checkoutPath) {
+        this(
+                commit,
+                distId,
+                allErrors,
+                lint,
+                compilePolicy,
+                shouldStop,
+                doclint,
+                sourceOrder,
+                checkoutRoot,
+                distDir,
+                checkoutPath,
+                false);
+    }
 
     /** {@return the identity pairs in report order; values hold no {@code ;} and no white space} */
     Map<String, String> pairs() {
@@ -94,6 +127,9 @@ record ReportIdentity(
         pairs.put(PREFIX + "doclint", token(doclint));
         pairs.put(SOURCE_ORDER, token(sourceOrder));
         pairs.put(CHECKOUT_ROOT, token(checkoutRoot));
+        if (crashIsolation) {
+            pairs.put(CRASH_ISOLATION, Boolean.TRUE.toString());
+        }
         return pairs;
     }
 
