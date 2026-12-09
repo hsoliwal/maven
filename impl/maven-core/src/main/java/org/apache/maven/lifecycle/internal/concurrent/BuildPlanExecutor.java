@@ -224,6 +224,11 @@ public class BuildPlanExecutor {
     }
 
     private static boolean requiresDependencyOrdering(MojoDescriptor descriptor) {
+        if (descriptor.isForking()) {
+            // Its forked executions run inside it and may resolve dependencies, but they are calculated
+            // only when it runs; so it waits for the upstream projects, as with the default builder.
+            return true;
+        }
         if (descriptor.isV4Api()) {
             return !descriptor.getMojoDescriptorV4().getResolutions().isEmpty();
         }
