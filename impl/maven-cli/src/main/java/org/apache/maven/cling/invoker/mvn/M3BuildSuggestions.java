@@ -326,14 +326,14 @@ final class M3BuildSuggestions {
         return out.toString();
     }
 
+    /**
+     * Refuse production native advice until this CLI has an authenticated host-admission handoff.
+     * Caller opt-ins and matching artifact hashes establish no independent invocation authority.
+     * Keep refusal before provider configuration or process creation; the caller retains CPU advice.
+     */
     private static String nativeAdvice(Properties user, Properties system, boolean offline, String prompt)
             throws Exception {
-        // This method is reached only after both opt-ins and useful completed diagnostics.
-        int timeout = Integer.parseInt(property(user, system, "m3.smart.llmTimeoutSeconds", "120"));
-        if (timeout < 1 || timeout > 120) {
-            throw new IllegalArgumentException("advisory timeout outside 1..120 seconds");
-        }
-        return runProcess(nativeCommand(user, system, offline, timeout), prompt, timeout);
+        throw new IOException("MOP_HOLD: host-admitted Maven invocation required");
     }
 
     /** Admit only explicit local artifacts or complete pinned tuples for the existing lazy provider. */

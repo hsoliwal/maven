@@ -160,6 +160,31 @@ class M3BuildSuggestionsTest {
     }
 
     @Test
+    void productionNativeAdviceRequiresHostAdmissionBeforeReadingProviderConfiguration() {
+        for (boolean systemOptIn : List.of(false, true)) {
+            for (int route = 0; route < 3; route++) {
+                Properties config = new GuardedProperties(Set.of("m3.smart.suggest", "optionllm"));
+                config.setProperty("m3.smart.suggest", "true");
+                config.setProperty("optionllm", "true");
+                Properties user = systemOptIn ? null : config;
+                Properties system = systemOptIn ? config : null;
+                List<String> lines = new ArrayList<>();
+                if (route == 0) {
+                    M3BuildSuggestions.afterBuild(user, system, M3BuildSuggestionsTest::failed, lines::add);
+                } else {
+                    M3BuildSuggestions.afterBuild(user, system, route == 2, M3BuildSuggestionsTest::failed, lines::add);
+                }
+                assertEquals(
+                        List.of(
+                                "[M3] Build suggestions (review only): projects=2, exceptions=1.",
+                                "[M3] Review the failed plugin goal and its compiler or test reports before retrying the same goals.",
+                                "[M3] Build suggestions unavailable; Maven's result is unchanged."),
+                        lines);
+            }
+        }
+    }
+
+    @Test
     void disabledAndOptionllmOnlyDoNotReadSnapshotConfigOrProvider() {
         for (boolean llmOnly : List.of(false, true)) {
             Properties user = properties(false, llmOnly);
