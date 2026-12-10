@@ -118,11 +118,18 @@ class LintAllOptionsTest {
     @Test
     void diagnosticModeRejectsDirectAndPluginQualifiedPublicationGoals() {
         for (String goal : List.of(
-                "install", "deploy", "site-deploy", "install:install",
-                "install:install-file", "deploy:deploy", "deploy:deploy-file",
-                "site:deploy", "org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy@default-deploy",
+                "install",
+                "deploy",
+                "site-deploy",
+                "install:install",
+                "install:install-file",
+                "deploy:deploy",
+                "deploy:deploy-file",
+                "site:deploy",
+                "org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy@default-deploy",
                 "org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file",
-                "release:prepare", "release:perform",
+                "release:prepare",
+                "release:perform",
                 "org.apache.maven.plugins:maven-release-plugin:3.3.0:perform",
                 "nexus-staging:deploy")) {
             IllegalArgumentException error = assertThrows(
@@ -133,10 +140,16 @@ class LintAllOptionsTest {
 
     @Test
     void diagnosticModeStillAllowsLocalAnalysisAndBuildGoals() {
-        assertDoesNotThrow(() -> LintAll.rejectPublicationGoals(
-                List.of("clean", "compile", "test", "verify", "dependency:tree",
-                        "org.apache.maven.plugins:maven-compiler-plugin:3.16.0:compile",
-                        "release:help", "versions:set", "m3:lint-all")));
+        assertDoesNotThrow(() -> LintAll.rejectPublicationGoals(List.of(
+                "clean",
+                "compile",
+                "test",
+                "verify",
+                "dependency:tree",
+                "org.apache.maven.plugins:maven-compiler-plugin:3.16.0:compile",
+                "release:help",
+                "versions:set",
+                "m3:lint-all")));
     }
 
     @Test

@@ -104,9 +104,11 @@ class LintAllInvokerTest extends MavenInvokerTestSupport {
         String c = row(tsv, G + ":c");
         assertTrue(c.startsWith(G + ":c\tOBSERVED_CLEAN_UNBOUND\t"), c);
         assertTrue(c.contains(G + ":a") && c.contains(G + ":b"), "upstream modules with errors: " + c);
-        assertTrue(c.contains("\tUNBOUND_V1\tfalse"),
+        assertTrue(
+                c.contains("\tUNBOUND_V1\tfalse"),
                 "an observed clean compiler report is not proof of current-invocation freshness");
-        assertTrue(row(tsv, G + ":d").startsWith(G + ":d\tPARTIAL_FILTERED\t"),
+        assertTrue(
+                row(tsv, G + ":d").startsWith(G + ":d\tPARTIAL_FILTERED\t"),
                 "unrecorded findings may not be described as skipped clean");
         assertTrue(row(tsv, G + ":e").startsWith(G + ":e\tNOT_COMPILED\t"), "compiled nothing");
         assertTrue(row(tsv, G + ":root").startsWith(G + ":root\tNO_LINT_DATA\t"));
@@ -117,7 +119,8 @@ class LintAllInvokerTest extends MavenInvokerTestSupport {
         int first = md.indexOf("1. `" + G + ":a` (ERRORS)");
         int second = md.indexOf("3. `" + G + ":b` (ERRORS)");
         assertTrue(first > 0 && second > first, md);
-        assertTrue(md.contains("2. `" + G + ":d` (PARTIAL_FILTERED)"),
+        assertTrue(
+                md.contains("2. `" + G + ":d` (PARTIAL_FILTERED)"),
                 "filtered diagnostics must precede dependent cascades in the root-first review order");
         assertTrue(md.contains("possible cascade: upstream `" + G + ":a`"), md);
         assertTrue(md.contains("### `compiler.err.cant.resolve.location` x3"), md);

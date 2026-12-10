@@ -18,6 +18,11 @@
  */
 package org.apache.maven.cling.invoker.mvn;
 
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
+
 import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -43,11 +48,6 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-
-import javax.xml.stream.XMLInputFactory;
-import javax.xml.stream.XMLStreamConstants;
-import javax.xml.stream.XMLStreamException;
-import javax.xml.stream.XMLStreamReader;
 
 import org.apache.maven.execution.BuildFailure;
 import org.apache.maven.execution.BuildSuccess;
@@ -92,10 +92,10 @@ public final class LintAllReport {
     private static final int MAX_REPORT_FILES = 10_000;
     private static final int MAX_TSV_ROWS = 200_001;
     private static final int MAX_TSV_LINE = 1 << 20;
-    private static final Set<String> SUMMARY_COLUMNS = Set.of(
-            "module", "scope", "sources", "matched_sources", "diagnostics", "recorded", "capture");
-    private static final Set<String> DIAGNOSTIC_COLUMNS = Set.of(
-            "module", "scope", "kind", "code", "file", "line", "column", "message", "detail");
+    private static final Set<String> SUMMARY_COLUMNS =
+            Set.of("module", "scope", "sources", "matched_sources", "diagnostics", "recorded", "capture");
+    private static final Set<String> DIAGNOSTIC_COLUMNS =
+            Set.of("module", "scope", "kind", "code", "file", "line", "column", "message", "detail");
     private static final Set<String> KINDS = Set.of("ERROR", "WARNING", "MANDATORY_WARNING", "NOTE", "OTHER");
 
     private volatile MavenSession session;
@@ -168,8 +168,14 @@ public final class LintAllReport {
     }
 
     private static void writeReport(Path target, String text) throws IOException {
-        Files.writeString(target, text, StandardCharsets.UTF_8, StandardOpenOption.CREATE,
-                StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+        Files.writeString(
+                target,
+                text,
+                StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.TRUNCATE_EXISTING,
+                StandardOpenOption.WRITE,
+                LinkOption.NOFOLLOW_LINKS);
     }
 
     // ------------------------------------------------------------------------------------------------------------
@@ -195,10 +201,7 @@ public final class LintAllReport {
                 }
             }
             inputs.add(new ModuleInput(
-                    id(project),
-                    buildDirectory(project),
-                    upstream,
-                    build(result.getBuildSummary(project))));
+                    id(project), buildDirectory(project), upstream, build(result.getBuildSummary(project))));
         }
         return inputs;
     }
@@ -300,8 +303,12 @@ public final class LintAllReport {
         }
 
         boolean problem() {
-            return errors > 0 || failed() || invalidReceipt || seen > recorded
-                    || "NOT_BUILT".equals(input.build()) || otherToolProblem;
+            return errors > 0
+                    || failed()
+                    || invalidReceipt
+                    || seen > recorded
+                    || "NOT_BUILT".equals(input.build())
+                    || otherToolProblem;
         }
     }
 
@@ -429,7 +436,10 @@ public final class LintAllReport {
                 int d = number(cell(row, sh, "diagnostics"));
                 int r = number(cell(row, sh, "recorded"));
                 String capture = cell(row, sh, "capture");
-                if (m > s || r > d || !Set.of("javax.tools", "compiler-messages", "not-compiled").contains(capture)) {
+                if (m > s
+                        || r > d
+                        || !Set.of("javax.tools", "compiler-messages", "not-compiled")
+                                .contains(capture)) {
                     throw new IllegalArgumentException("invalid summary counters or capture");
                 }
                 sources = Math.addExact(sources, s);
@@ -456,9 +466,16 @@ public final class LintAllReport {
                 }
                 number(cell(row, dh, "line"));
                 number(cell(row, dh, "column"));
-                accepted.add(new Row(cell(row, dh, "module"), cell(row, dh, "scope"), kind,
-                        cell(row, dh, "code"), cell(row, dh, "file"), cell(row, dh, "line"),
-                        cell(row, dh, "column"), cell(row, dh, "message"), cell(row, dh, "detail")));
+                accepted.add(new Row(
+                        cell(row, dh, "module"),
+                        cell(row, dh, "scope"),
+                        kind,
+                        cell(row, dh, "code"),
+                        cell(row, dh, "file"),
+                        cell(row, dh, "line"),
+                        cell(row, dh, "column"),
+                        cell(row, dh, "message"),
+                        cell(row, dh, "detail")));
             }
             module.compilations = summaries.size() - 1;
             module.sources = sources;
@@ -478,14 +495,17 @@ public final class LintAllReport {
             throw new IllegalArgumentException("missing or unreadable receipt");
         }
         Map<String, Integer> fields = header(rows.get(0));
-        if (fields.size() != rows.get(0).length || fields.containsKey("") || !fields.keySet().containsAll(required)) {
+        if (fields.size() != rows.get(0).length
+                || fields.containsKey("")
+                || !fields.keySet().containsAll(required)) {
             throw new IllegalArgumentException("invalid receipt header");
         }
         return fields;
     }
 
     private static void checkedRow(String[] row, Map<String, Integer> fields, String module) {
-        if (row.length != fields.size() || !module.equals(cell(row, fields, "module"))
+        if (row.length != fields.size()
+                || !module.equals(cell(row, fields, "module"))
                 || !Set.of("main", "test").contains(cell(row, fields, "scope"))) {
             throw new IllegalArgumentException("invalid row identity or width");
         }
@@ -497,8 +517,11 @@ public final class LintAllReport {
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_SCANNED_BYTES) {
                 return new ArrayList<>();
             }
-            return readBoundedTsv(Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS),
-                    MAX_SCANNED_BYTES, MAX_TSV_LINE, MAX_TSV_ROWS);
+            return readBoundedTsv(
+                    Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS),
+                    MAX_SCANNED_BYTES,
+                    MAX_TSV_LINE,
+                    MAX_TSV_ROWS);
         } catch (IOException | RuntimeException e) {
             // Invalid or unreadable evidence cannot publish a partial set of rows.
             return new ArrayList<>();
@@ -506,10 +529,11 @@ public final class LintAllReport {
     }
 
     /** Bound bytes before decoding, and characters before adding them to a line. Owns the input stream. */
-    static List<String[]> readBoundedTsv(InputStream input, long maxBytes, int maxLine, int maxRows) throws IOException {
+    static List<String[]> readBoundedTsv(InputStream input, long maxBytes, int maxLine, int maxRows)
+            throws IOException {
         List<String[]> rows = new ArrayList<>();
-        try (InputStreamReader reader = new InputStreamReader(
-                new BoundedReceiptInput(input, maxBytes), StandardCharsets.UTF_8.newDecoder())) {
+        try (InputStreamReader reader =
+                new InputStreamReader(new BoundedReceiptInput(input, maxBytes), StandardCharsets.UTF_8.newDecoder())) {
             char[] chunk = new char[8192];
             StringBuilder line = new StringBuilder();
             boolean previousCr = false;
@@ -696,7 +720,8 @@ public final class LintAllReport {
                             counts[i] = testCounter(value, "skipped".equals(counter));
                         }
                         // Subtraction avoids overflow even at the largest admitted counter.
-                        if (counts[1] > counts[0] || counts[2] > counts[0] - counts[1]
+                        if (counts[1] > counts[0]
+                                || counts[2] > counts[0] - counts[1]
                                 || counts[3] > counts[0] - counts[1] - counts[2]) {
                             throw new IOException("inconsistent test report counters");
                         }
@@ -876,7 +901,8 @@ public final class LintAllReport {
                             : "- Filters: " + filterText()
                                     + " (partial report: only matching diagnostics were recorded)");
             head.add("- Totals: " + totalsText() + ".");
-            head.add("- Coverage: legacy v1 receipts are unbound to the current invocation; observed counts are not release proof.");
+            head.add(
+                    "- Coverage: legacy v1 receipts are unbound to the current invocation; observed counts are not release proof.");
             if (notRecorded > 0) {
                 head.add("- Not recorded because of the filters: " + notRecorded + " diagnostics.");
             }
@@ -889,7 +915,8 @@ public final class LintAllReport {
             body.add("## Fix order (roots first)");
             body.add("");
             if (order.isEmpty()) {
-                body.add("No recorded problem; legacy receipt freshness and complete analyzer coverage are not established.");
+                body.add(
+                        "No recorded problem; legacy receipt freshness and complete analyzer coverage are not established.");
             }
             int n = 0;
             for (ModuleResult m : order) {
