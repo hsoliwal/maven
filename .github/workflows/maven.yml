@@ -380,6 +380,25 @@ jobs:
         shell: bash
         run: mvn verify -Papache-release -Dgpg.skip=true -e -B -V
 
+      - name: Verify Clean no-follow Windows junctions on Java 27
+        if: runner.os == 'Windows' && matrix.java == '27'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn -B -ntp -V -f plugins/maven-clean-plugin/pom.xml \
+            '-Dtest=CleanMojoTest#testFollowLinksWithWindowsJunction' clean test
+          python -B - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          report = Path("plugins/maven-clean-plugin/target/surefire-reports")
+          suite = ET.parse(report / "TEST-org.apache.maven.plugins.clean.CleanMojoTest.xml")
+          cases = suite.findall("testcase")
+          if (len(cases) != 1 or cases[0].get("name") != "testFollowLinksWithWindowsJunction"
+                  or any(cases[0].find(tag) is not None for tag in ("skipped", "failure", "error"))):
+              raise SystemExit("The Windows junction test must run and pass on Java 27")
+          print("PASS: Clean no-follow Windows junction test on Java 27")
+          PY
+
       - name: Package with the inline plugins
         shell: bash
         run: mvn package -Papache-release,plugins -Dgpg.skip=true -DskipTests -e -B -V
