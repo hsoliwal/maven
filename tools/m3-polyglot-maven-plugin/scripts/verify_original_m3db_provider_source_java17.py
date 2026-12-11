@@ -20,8 +20,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1] / 'src' / 'main' / 'java' / 'io' / 'synexia' / 'maven' / 'polyglot'
 PIN = {
     'InputStamps.java': '8fb567eee72a2fbbc8f750fd5d9e49732c29548f9e1eb95540b67eb6a6ceacad',
-    'ModuleStateDb.java': 'd5df5ed73e15d6430bf0a7af631fe694761223b99f3696900f9e34e5808fac8d',
-    'M3DbModuleStore.java': '6a0689922ce8a6037b4ef44cf2948dd32f1711ccad163f6a27c197a6768d8700',
+    'ModuleStateDb.java': 'f6ccc49279c329310dadde1aa48f301d5e8a76497dc3caa46db3a9083b60a0fd',
+    'M3DbModuleStore.java': 'd1a33805dc043f0717ad2909055900e435dbf53b33f2a444e94106e9ab29f388',
     'M3ModuleJdbcStorage.java': 'f3578d9939db344959054ee42c7599dc9084dc1f87b2a46975cc5230722f8dc9',
     'M3ModuleDbRunLock.java': '44a0f4ccff1547acfc0019a27bcd57337e4c218b9c0760457262108dc64b794d',
     'StateFiles.java': '5c1e8d3596c465388e73c4eb32c7747eea2f7839b8bf4d0012b3f3a02222b0ba',

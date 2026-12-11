@@ -201,6 +201,11 @@ The original full compiler handles unqualified input, missing or modified
 outputs, source additions and removals, and unsupported edits. Failures from
 the original compiler continue to fail the build.
 
+A switch to a portable backend starts a fresh generation and keeps source-content
+checks active for this compiler binding. The original compiler performs a full
+compilation when those checks find a miss. Returning to a native backend seeds
+a new catalogue from a full compile before selective compilation can resume.
+
 Surefire, Failsafe and other verification goals run with their original Maven
 configuration on every invocation. This option remains off by default.
 

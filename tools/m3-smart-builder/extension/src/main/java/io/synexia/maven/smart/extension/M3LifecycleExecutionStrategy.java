@@ -106,11 +106,11 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
         boolean enabled = "true".equals(property(session, "m3.lifecycle.incremental", "false"));
         for (MojoExecution goal : goals) {
             boolean known = known(goal);
-            boolean testCandidate = requestsTestDelta(session, goal)
+            boolean testCandidate = requestsTestCompilerPolicy(session, goal)
                     && !Boolean.TRUE.equals(project.getContextValue(UNQUALIFIED_TEST_DELTA));
             if ("maven-compiler-plugin".equals(goal.getArtifactId()) && "testCompile".equals(goal.getGoal())
                     && "true".equals(property(session, "m3.lifecycle.testCompilerDelta", "false"))) {
-                LOG.debug("M3DB receiving {} with source {}, phase {}, ordinary={}, selected={}, prerequisite veto={}",
+                LOG.debug("M3DB receiving {} with source {}, phase {}, ordinary={}, test policy={}, prerequisite veto={}",
                         goal.getExecutionId(), goal.getSource(), goal.getLifecyclePhase(), known, testCandidate,
                         project.getContextValue(UNQUALIFIED_TEST_DELTA));
             }
@@ -131,7 +131,7 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
             final GoalPaths paths;
             final List<Path> resolved;
             final List<Path> testClasspath;
-            boolean testDelta = testCandidate;
+            boolean testDelta = testCandidate && ("m3db".equals(backend) || "native".equals(backend));
             final List<Artifact> attachments;
             try {
                 paths = paths(session, goal, root);
@@ -368,7 +368,7 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
                 || goal.getExecutionId().equals(".") || goal.getExecutionId().equals("..")) {
             throw new IOException("unsupported goal execution identity");
         }
-        boolean pluginTest = "maven-plugin".equals(project.getPackaging()) && requestsTestDelta(session, goal);
+        boolean pluginTest = "maven-plugin".equals(project.getPackaging()) && requestsTestCompilerPolicy(session, goal);
         if ((!"jar".equals(project.getPackaging()) && !pluginTest) || !project.getBuildExtensions().isEmpty()
                 || !qualifiedAttachments(project)) throw new IOException("unqualified packaging or extension");
         Path build = M3LifecycleFingerprint.path(root, project.getBuild().getDirectory());
@@ -601,10 +601,8 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
         Object resolved = value.getValue() == null ? null : evaluator.evaluate(value.getValue());
         return resolved != null && !resolved.toString().isBlank();
     }
-    private static boolean requestsTestDelta(MavenSession session, MojoExecution goal) {
-        String backend = property(session, "m3.lifecycle.backend", "embedded");
-        return ("m3db".equals(backend) || "native".equals(backend))
-                && "true".equals(property(session, "m3.lifecycle.testCompilerDelta", "false"))
+    private static boolean requestsTestCompilerPolicy(MavenSession session, MojoExecution goal) {
+        return "true".equals(property(session, "m3.lifecycle.testCompilerDelta", "false"))
                 && "org.apache.maven.plugins".equals(goal.getGroupId())
                 && "maven-compiler-plugin".equals(goal.getArtifactId()) && "3.14.1".equals(goal.getVersion())
                 && "testCompile".equals(goal.getGoal()) && "default-testCompile".equals(goal.getExecutionId())
