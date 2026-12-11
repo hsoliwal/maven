@@ -16,10 +16,11 @@ integration test or claim the older Clang 20 / MSVC 14.52 combination is qualifi
 The **opt-in, additive** `m3-llvm-windows-stl-compat.yml` workflow runs on
 `windows-latest` and pins the separately obtained upstream host-toolchain
 LLVM **22.1.8**, rather than assuming whichever Clang is bundled on the runner.
-The Chocolatey package's official installer URL and SHA-256
-`16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c`
-are checked against the installed package recipe; six installed executable
-SHA-256 values are retained in the host receipt. A real C++20 `<iostream>`
+The preflight downloads the official full LLVM archive
+`clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz` and checks its SHA-256
+`d96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234`
+before extraction. The host receipt records SHA-256 values for all six tools
+`clang`, `clang++`, `llc`, `opt`, `llvm-as` and `llvm-link`. A real C++20 `<iostream>`
 compile/link/execute smoke test must print `42`, then the **unchanged original**
 `LlvmCompilerIntegrationTestMain --required` runs against that installation
 through Maven's real `TaskRunner`. An absent driver, wrong version, failed
@@ -45,13 +46,12 @@ host packages remain distinct; neither can authorize native output-cache reuse.
 ## Read-only CI source-owner and trigger admission
 
 The `.github/scripts/verify-m3-llvm-windows-triggers.py` check runs **before**
-the compiler installer. It admits exactly 23 literal path triggers, the master
+the compiler download. It admits exactly 24 literal path triggers, the master
 PR destination, the explicitly enumerated opened/reopened/synchronize/review
 events, manual dispatch, and a read-only contents permission. Its Python
-standard-library self-test generates **24 negative mutations** and requires
-each to fail, including trigger removal/duplication, wildcard/alias entry,
-unexpected event, missing required native assertion, missing post-run SHA-256
-verification, changed LLVM version or installer digest, and forbidden bypasses.
+standard-library self-test checks refusals for invalid triggers, missing native
+assertions or post-run verification, changed release identity, extraction before
+archive checksum validation, missing tool names or hashes, and installer bypasses.
 The standalone verifier also checks that every triggering owner file exists
 and is not an escaping symlink. The validator is read-only; it neither
 downloads compilers nor rewrites Maven or its code.
