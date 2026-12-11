@@ -50,69 +50,7 @@ public final class ReportConservationRegressionTest {
         try {
             Path build = Files.createDirectories(root.resolve("target"));
             Path lint = Files.createDirectory(build.resolve("lint-all"));
-            // All fixture cases use the original report reader, not a parallel imitation.
-            check(
-                    root,
-                    lint,
-                    "filtered severity unknown",
-                    "m:a\tmain\t2\t1\t1\t0\tjavax.tools\n",
-                    "",
-                    "SUCCESS",
-                    new Expectation("PARTIAL_FILTERED", true));
-            check(
-                    root,
-                    lint,
-                    "truncated receipt",
-                    "m:a\tmain\t2\t2\t2\t2\tjavax.tools\n",
-                    "",
-                    "SUCCESS",
-                    new Expectation("INVALID_RECEIPT", true));
-            check(
-                    root,
-                    lint,
-                    "stale unbuilt module",
-                    "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n",
-                    "",
-                    "NOT_BUILT",
-                    new Expectation("NOT_BUILT", true));
-            Path tests = Files.createDirectory(build.resolve("surefire-reports"));
-            Files.writeString(
-                    tests.resolve("TEST-a.xml"),
-                    "<testsuite tests=\"1\" failures=\"1\" errors=\"0\" skipped=\"0\"></testsuite>\n");
-            check(
-                    root,
-                    lint,
-                    "counted test failure",
-                    "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n",
-                    "",
-                    "SUCCESS",
-                    new Expectation("OTHER_TOOL_PROBLEM", true));
-            Files.delete(tests.resolve("TEST-a.xml"));
-            Files.delete(tests);
-            check(
-                    root,
-                    lint,
-                    "clean observation only",
-                    "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n",
-                    "",
-                    "SUCCESS",
-                    new Expectation("OBSERVED_CLEAN_UNBOUND", false));
-            check(
-                    root,
-                    lint,
-                    "valid warning",
-                    "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n",
-                    WARN,
-                    "SUCCESS",
-                    new Expectation("WARNINGS", false));
-            check(
-                    root,
-                    lint,
-                    "valid error",
-                    "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n",
-                    ERROR,
-                    "SUCCESS",
-                    new Expectation("ERRORS", true));
+            testInitialReceiptStatuses(root, build, lint);
             check(
                     root,
                     lint,
@@ -210,6 +148,72 @@ public final class ReportConservationRegressionTest {
                 }
             }
         }
+    }
+
+    private static void testInitialReceiptStatuses(Path root, Path build, Path lint) throws Exception {
+        // All fixture cases use the original report reader, not a parallel imitation.
+        check(
+                root,
+                lint,
+                "filtered severity unknown",
+                "m:a\tmain\t2\t1\t1\t0\tjavax.tools\n",
+                "",
+                "SUCCESS",
+                new Expectation("PARTIAL_FILTERED", true));
+        check(
+                root,
+                lint,
+                "truncated receipt",
+                "m:a\tmain\t2\t2\t2\t2\tjavax.tools\n",
+                "",
+                "SUCCESS",
+                new Expectation("INVALID_RECEIPT", true));
+        check(
+                root,
+                lint,
+                "stale unbuilt module",
+                "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n",
+                "",
+                "NOT_BUILT",
+                new Expectation("NOT_BUILT", true));
+        Path tests = Files.createDirectory(build.resolve("surefire-reports"));
+        Files.writeString(
+                tests.resolve("TEST-a.xml"),
+                "<testsuite tests=\"1\" failures=\"1\" errors=\"0\" skipped=\"0\"></testsuite>\n");
+        check(
+                root,
+                lint,
+                "counted test failure",
+                "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n",
+                "",
+                "SUCCESS",
+                new Expectation("OTHER_TOOL_PROBLEM", true));
+        Files.delete(tests.resolve("TEST-a.xml"));
+        Files.delete(tests);
+        check(
+                root,
+                lint,
+                "clean observation only",
+                "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n",
+                "",
+                "SUCCESS",
+                new Expectation("OBSERVED_CLEAN_UNBOUND", false));
+        check(
+                root,
+                lint,
+                "valid warning",
+                "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n",
+                WARN,
+                "SUCCESS",
+                new Expectation("WARNINGS", false));
+        check(
+                root,
+                lint,
+                "valid error",
+                "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n",
+                ERROR,
+                "SUCCESS",
+                new Expectation("ERRORS", true));
     }
 
     /** Exercise the report reader through real Maven project/result objects. */
