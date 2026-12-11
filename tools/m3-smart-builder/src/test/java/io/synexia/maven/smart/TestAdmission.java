@@ -54,6 +54,10 @@ final class TestAdmission {
     }
     /** Retain precise transport exceptions in the protocol test, using a real gate and durable claim. */
     static String transport(McpAdviser.Config config, String task) throws Exception {
+        return transport(config, task, true);
+    }
+
+    static String transport(McpAdviser.Config config, String task, boolean expectLaunch) throws Exception {
         Path project = Files.createTempDirectory("transport-admission-");
         Path source = Files.createDirectories(project.resolve("src"));
         Files.writeString(source.resolve("A.java"), "class A {}\n");
@@ -74,6 +78,16 @@ final class TestAdmission {
                         ObservedMavenReceiver.require(session.observation(), session.roots());
                         claim.complete(reply.getBytes(StandardCharsets.UTF_8));
                         return reply;
+                    } catch (InterruptedException interrupted) {
+                        Thread.interrupted();
+                        try {
+                            claim.cancel("FIXTURE_TRANSPORT_INTERRUPTED");
+                        } catch (IOException persistenceFailure) {
+                            interrupted.addSuppressed(persistenceFailure);
+                        } finally {
+                            Thread.currentThread().interrupt();
+                        }
+                        throw interrupted;
                     } catch (Exception failure) {
                         claim.fail("FIXTURE_TRANSPORT_FAILED");
                         throw failure;
@@ -82,7 +96,8 @@ final class TestAdmission {
         try {
             return gate.invoke(gate.rootPermit(), binding, "fixture", provider, task).text();
         } finally {
-            if (!Files.exists(marker)) throw new AssertionError("protocol test did not actually start the fixture");
+            if (Files.exists(marker) != expectLaunch)
+                throw new AssertionError("protocol fixture launch did not match expected admission: " + expectLaunch);
         }
     }
     private static int run(List<String> args, BuildHookMain.Admission admission) {

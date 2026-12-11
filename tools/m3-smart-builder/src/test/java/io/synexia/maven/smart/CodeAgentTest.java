@@ -63,6 +63,7 @@ public final class CodeAgentTest {
         require(!Files.readString(project.resolve("target/m3-smart/code-agent.json")).contains("PRIVATE_SOURCE_MARKER"),
                 "raw source excluded from the report");
         String binding = (String) report.get("evidenceBindingSha256");
+        requireBoundPrompt(project, source, preparation, catalog, binding);
         Path candidate = project.resolve("candidate.json");
         String nomination = "{\"schema\":\"m3.smart.code-agent.candidate.v1\",\"evidenceSha256\":\""
                 + binding + "\",\"recipeId\":\"iteration-loop\",\"confidence\":\"MEDIUM\"}";
@@ -100,9 +101,14 @@ public final class CodeAgentTest {
         refused(plus(options, "--candidate-file", other.toString()), project,
                 "model candidate cannot be read outside the checkout");
         Path link = project.resolve("linked-catalog.tsv");
-        Files.createSymbolicLink(link, catalog);
-        refused(plus(withoutCatalog(options), "--recipe-catalog", "linked-catalog.tsv"), project,
-                "symlinked catalog rejected");
+        try {
+            Files.createSymbolicLink(link, catalog);
+            refused(plus(withoutCatalog(options), "--recipe-catalog", "linked-catalog.tsv"), project,
+                    "symlinked catalog rejected");
+        } catch (java.nio.file.FileSystemException unavailable) {
+            if (!System.getProperty("os.name").startsWith("Windows")) throw unavailable;
+            System.out.println("CODE AGENT SKIP symbolic-link fixture unavailable on this Windows account");
+        }
         require(run(options) == 0, "offline mode still works after failures");
 
         Path operatorLedger = receipts.resolve("machine.tsv");
@@ -136,6 +142,9 @@ public final class CodeAgentTest {
         Files.writeString(operators, operatorRows);
         Files.writeString(candidate, nomination);
         require(run(options) == 0, "legacy nomination retains its original evidence contract");
+        Files.writeString(candidate, "fake MCP advisory");
+        refused(selectedOptions, project, "unstructured advice cannot nominate a recipe");
+        Files.writeString(candidate, nomination);
         String fixtureJar = System.getProperty("m3.smart.fixtureJar");
         if (fixtureJar != null) {
             Path executable = Files.writeString(project.resolve("synthetic-llama-bin"), "not actually llama.cpp");
@@ -144,18 +153,35 @@ public final class CodeAgentTest {
             provider.addAll(List.of("--backend", "cli", "--chrome-llm-jar", fixtureJar,
                     "--llama-bin", executable.toString(), "--model", profile.toString(),
                     "--timeout-seconds", "7"));
-            refused(provider, project, "synthetic MCP prose cannot masquerade as a structured recipe nomination");
-            require(Files.exists(Path.of(profile + ".invoked")), "existing ChromeLLM MCP provider launched");
-            String request = Files.readString(Path.of(profile + ".request"));
-            require(request.contains("m3.smart.code-agent.candidate.v1") && request.contains(binding),
-                    "ChromeLLM receives bound recipe schema and evidence");
-            require(request.contains("Machine-Oriented Programming") && request.contains("SimHash")
-                            && request.contains("atom-leaf") && request.contains("pattern-order")
-                            && request.contains("logic-hash") && request.contains("EXTERNAL_GATE"),
-                    "ChromeLLM receives the versioned M3 rule packet with explicit authority distinctions");
-            require(!request.contains("PRIVATE_SOURCE_MARKER"), "model prompt excludes raw source content");
+            refused(provider, project, "code-agent requires host admission before sending recipe evidence");
+            require("IOException".equals(result(project).get("errorType")), "model dispatch reported a refusal");
+            require(Files.notExists(Path.of(profile + ".invoked")) && Files.notExists(Path.of(profile + ".request")),
+                    "unadmitted code-agent never starts an adviser or sends source evidence");
         }
         System.out.println("CODE AGENT TESTS PASS: " + checks + " (synthetic evidence only)");
+    }
+
+    private static void requireBoundPrompt(Path project, Path source, Path preparation, Path catalog, String binding)
+            throws Exception {
+        // Inspect the pure renderer without calling an adviser or minting dispatch authority.
+        var render = CodeAgentMain.class.getDeclaredMethod("prompt", String.class, AtomPatternEvidence.Summary.class,
+                MachineEvidence.Summary.class, MachineOperatorCatalog.Summary.class,
+                MachineOperatorProofRegistry.Summary.class, MachineRulebook.Policy.class, RecipeCatalog.class,
+                List.class, String.class, boolean.class);
+        render.setAccessible(true);
+        String prepared = CanonicalPreparationEvidence.inspect(project, source, preparation);
+        var atoms = AtomPatternEvidence.inspect(project, source, project.resolve("synthetic-checkpoints.tsv"));
+        var recipes = RecipeCatalog.load(project, catalog);
+        Map<?, ?> patternCounts = object(object(TinyJson.parse(prepared)).get("patternCounts"));
+        String prompt = (String) render.invoke(null, prepared, atoms, null, null, null, MachineRulebook.load(),
+                recipes, recipes.applicable(patternCounts), binding, false);
+        require(prompt.contains("m3.smart.code-agent.candidate.v1") && prompt.contains(binding),
+                "prompt binds recipe schema and deterministic evidence");
+        require(prompt.contains("Machine-Oriented Programming") && prompt.contains("SimHash")
+                        && prompt.contains("atom-leaf") && prompt.contains("pattern-order")
+                        && prompt.contains("logic-hash") && prompt.contains("EXTERNAL_GATE"),
+                "prompt carries the versioned M3 rule packet and authority distinctions");
+        require(!prompt.contains("PRIVATE_SOURCE_MARKER"), "prompt excludes raw source content");
     }
 
     private static List<String> withoutCatalog(List<String> options) {
