@@ -89,13 +89,58 @@ jobs:
           set -euo pipefail
           verifier=tools/code-recipes/src/test/scripts/verify_lint_native_receipts.py
           python3 "$verifier" --self-test
-          python3 "$verifier" --prepare
+          python3 "$verifier" --prepare \
+            --assertion-receipt "$RUNNER_TEMP/m3-report-conservation/DIRECT_ASSERTION_RECEIPT.tsv"
+      - name: Probe the official Maven Central HTTPS endpoints
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/m3-report-conservation"
+          artifacts=(
+            org/openrewrite/rewrite-bom/8.89.0/rewrite-bom-8.89.0.pom
+            org/junit/junit-bom/5.14.4/junit-bom-5.14.4.pom
+            org/apache/maven/maven-parent/50/maven-parent-50.pom
+          )
+          printf 'endpoint\tartifact\thttp_status\n' > "$evidence/CENTRAL_HTTPS.tsv"
+          selected=
+          for endpoint in https://repo1.maven.org/maven2 https://repo.maven.apache.org/maven2; do
+            ready=true
+            for artifact in "${artifacts[@]}"; do
+              code="$(curl --disable --silent --connect-timeout 5 --max-time 10 --proto '=https' \
+                --output /dev/null --write-out '%{http_code}' "$endpoint/$artifact")" || code=000
+              printf '%s\t%s\t%s\n' "$endpoint" "$artifact" "$code" >> "$evidence/CENTRAL_HTTPS.tsv"
+              if [[ "$code" != 200 ]]; then
+                ready=false
+              fi
+            done
+            if [[ "$ready" == true && -z "$selected" ]]; then
+              selected="$endpoint"
+            fi
+          done
+          reason=all-pinned-probes-returned-200
+          if [[ -z "$selected" ]]; then
+            selected=https://repo.maven.apache.org/maven2
+            reason=standard-endpoint-after-incomplete-probes
+          fi
+          cat "$evidence/CENTRAL_HTTPS.tsv"
+          printf 'endpoint=%s\nreason=%s\n' "$selected" "$reason" | tee "$evidence/CENTRAL_SELECTION.txt"
+          cat > "$evidence/central-settings.xml" <<SETTINGS
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+            <mirrors>
+              <mirror>
+                <id>central-official-https</id>
+                <mirrorOf>central</mirrorOf>
+                <url>$selected</url>
+              </mirror>
+            </mirrors>
+          </settings>
+          SETTINGS
       - name: Execute the actual OpenRewrite Maven recipe test on exact source
         id: rewrite
         shell: bash
         run: |
           set -euo pipefail
-          mvn -B -ntp -f tools/code-recipes/pom.xml \
+          mvn -B -ntp -C -s "$RUNNER_TEMP/m3-report-conservation/central-settings.xml" -f tools/code-recipes/pom.xml \
             -Dtest=LintAllReportConservationRecipeTest test \
             2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/REWRITE_TEST.log"
       - name: Compile Maven CLI and execute full original test closure
@@ -105,7 +150,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mvn -B -ntp -pl impl/maven-cli -am test \
+          export M3_LINT_JUNIT_ASSERTION_RECEIPT="$RUNNER_TEMP/m3-report-conservation/DIRECT_ASSERTION_RECEIPT.tsv"
+          mvn -B -ntp -C -s "$RUNNER_TEMP/m3-report-conservation/central-settings.xml" -pl impl/maven-cli -am test \
             2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/MAVEN_CLI_TESTS.log"
       - name: Conserve exact named native JUnit receipts
         if: always()
@@ -120,6 +166,7 @@ jobs:
             --head "$(git rev-parse HEAD)" \
             --prepare-outcome "$PREPARE_OUTCOME" --rewrite-outcome "$REWRITE_OUTCOME" \
             --cli-outcome "$CLI_OUTCOME" \
+            --assertion-receipt "$RUNNER_TEMP/m3-report-conservation/DIRECT_ASSERTION_RECEIPT.tsv" \
             --output "$RUNNER_TEMP/m3-report-conservation/NATIVE_TEST_RECEIPT.json"
       - name: Publish no artifacts beyond review-only CI receipts
         if: always()
@@ -132,6 +179,8 @@ jobs:
             ${{ runner.temp }}/m3-report-conservation/*.log
             ${{ runner.temp }}/m3-report-conservation/*.txt
             ${{ runner.temp }}/m3-report-conservation/NATIVE_TEST_RECEIPT.json
+            ${{ runner.temp }}/m3-report-conservation/DIRECT_ASSERTION_RECEIPT.tsv
+            ${{ runner.temp }}/m3-report-conservation/CENTRAL_HTTPS.tsv
             ${{ runner.temp }}/m3-report-conservation/replayed-relative-path.java
             ${{ runner.temp }}/m3-report-conservation/replayed-test-header.java
             ${{ runner.temp }}/m3-report-conservation/replayed-scope-conservation.java
