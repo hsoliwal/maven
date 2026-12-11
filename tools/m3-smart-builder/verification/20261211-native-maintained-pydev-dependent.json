@@ -1,0 +1,263 @@
+{
+  "schema": "m3.smart.builder.maintained-dependent-verification.v1",
+  "status": "PASS_CONTROLLED_MAINTAINED_SOURCE_DEPENDENT_AND_CLEAN_PARITY",
+  "maintained_source_revision": "77b800a283f9e5382f143d8eeb2935ab9132ae86",
+  "compiler_owner_commit": "cea1f83804d83206df01bc81a021323b5ad690dc",
+  "source_update": {
+    "file": "tools/m3-polyglot-maven-plugin/src/test/java/io/synexia/maven/polyglot/M3TestPyDevEvidenceProvider.java",
+    "dependent": "tools/m3-polyglot-maven-plugin/src/test/java/io/synexia/maven/polyglot/M3EclipseLanguageEvidenceServiceContractTestMain.java",
+    "kind": "Controlled body-only edit to a maintained Maven test provider",
+    "description": "Return the same provider id through a local variable.",
+    "source_before_sha256": "526a006bd3a9207c61aa22ab19f8e002fdcec50c36888b05f74ea2684295bf3e",
+    "source_after_sha256": "f7f0d0d4554d0361b92ab6e682379990f053aded5e1a6c3dc0a9ed8d97c9eff0",
+    "unchanged_test_source_count": 45,
+    "warm_javac_trace": {
+      "parsed": [
+        "M3EclipseLanguageEvidenceServiceContractTestMain.java",
+        "M3TestPyDevEvidenceProvider.java"
+      ],
+      "written": [
+        "M3EclipseLanguageEvidenceServiceContractTestMain$2.class",
+        "M3EclipseLanguageEvidenceServiceContractTestMain$Checked.class",
+        "M3EclipseLanguageEvidenceServiceContractTestMain$1.class",
+        "M3EclipseLanguageEvidenceServiceContractTestMain.class",
+        "M3TestPyDevEvidenceProvider.class"
+      ]
+    },
+    "test_source_compilations_avoided": 44
+  },
+  "maven": {
+    "fresh_processes": 3,
+    "lifecycle": "verify",
+    "seed": {
+      "maven_exit": 0,
+      "javac_test_sources": 46,
+      "javac_test_classes_written": 89,
+      "wall_seconds": 295.483,
+      "maven_jvm_cpu_seconds": 134.04688,
+      "maven_jvm_peak_working_set_bytes": 898572288,
+      "log_sha256": "c38d10b385f8909c5935447bc72277f4755cfb0d3b96298de863c2fbab9c037f"
+    },
+    "warm": {
+      "maven_exit": 0,
+      "javac_test_sources": 2,
+      "javac_test_classes_written": 5,
+      "wall_seconds": 237.9444,
+      "maven_jvm_cpu_seconds": 68.9375,
+      "maven_jvm_peak_working_set_bytes": 762662912,
+      "log_sha256": "3da5d1f73ad1b9993b168eb1169e3e869e1ed99e7a51c3b9d9f246cbb4089349"
+    },
+    "stock_clean": {
+      "maven_exit": 0,
+      "javac_test_sources": 46,
+      "javac_test_classes_written": 89,
+      "wall_seconds": 221.4268,
+      "maven_jvm_cpu_seconds": 83.40625,
+      "maven_jvm_peak_working_set_bytes": 1008472064,
+      "log_sha256": "3d0c85920bbf5e54f037438047a269f2a716aa0831dd105b083dba6e8e29720a"
+    },
+    "same_original_named_gate_count": 43,
+    "same_original_named_gates": [
+      {
+        "execution": "task-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "provider-reuse-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "provider-reuse-execution",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "portable-optional-backend-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "hsqldb-offline-and-optional-real-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "derby-offline-and-optional-real-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "module-state-db-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "module-store-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "native-vacuum-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "m3-array-receipt-model-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "packed-sha-receipt-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "index-store-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "module-state-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "backend-state-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "portable-db-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "build-cache-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "build-cache-state-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "quality-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "m3-provider-spi-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "llvm-selection-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "llvm-real-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "llvm-compilation-database-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "llvm-native-integration-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "llvm-packaged-example-plan",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "mavenizer-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "portable-cli-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "cargo-test-report-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "ctest-report-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "eclipse-model-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "eclipse-model-reconciliation-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "tycho-final-p2-facts-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "generic-language-evidence-spi-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "cargo-build-facts-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "cdt-compiler-facts-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "jdt-compiler-facts-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "eclipse-invocation-handoff-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "eclipse-configuration-wire-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "eclipse-builder-owner-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "llvm-installation-selection-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "ecj-provider-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "llvm-provider-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "dotnet-reports-contract",
+        "module": "m3-polyglot-maven-plugin"
+      },
+      {
+        "execution": "lifecycle-admission-contract",
+        "module": "smart-maven-extension"
+      }
+    ],
+    "clean_matching_output_files": 277,
+    "timing_scope": "One workstation run per phase. Warm replay saved compilation, Maven JVM CPU and peak working set. Stock clean completed sooner."
+  },
+  "native_catalogue": {
+    "seed_reopened_in_separate_jvm": {
+      "catalogue_sha256": "b826a9e68987a43915c7063a1e355da9cd425823647a21ed3b7c0ad45ecbfcec",
+      "classes": 89,
+      "context": "c4a03628094b0f75465f20b12b19bd5e0c60334b0a7411444e99e7e910d8a645",
+      "input_sha256": "9a01ba1454c9a0a7d68954dbde915f5aeb51e1754ffea965424e2825b452bc79",
+      "occurrences": 3638,
+      "sources": 46
+    },
+    "warm_reopened_in_separate_jvm": {
+      "catalogue_sha256": "6d25c4a66b2ffb7ef13c4be0c24defc49b3ef6f5f11d79bf628f40346b4bf2cb",
+      "classes": 89,
+      "context": "c4a03628094b0f75465f20b12b19bd5e0c60334b0a7411444e99e7e910d8a645",
+      "input_sha256": "008f76f77f3e9968e12e8e09ffc8be2c69af390d29387dc71f20d01f9b0314e7",
+      "occurrences": 3638,
+      "sources": 46
+    },
+    "typed_comparison_log_sha256": "22d0ab3a631c591fe85ec991e1ec236914421c4085c9d0b10e42c1764b7b3d30",
+    "unchanged_source_keys": 45,
+    "byte_identical_unchanged_java_stamps": 36,
+    "byte_identical_unchanged_opaque_facts": 9,
+    "byte_identical_dependency_rows": 3638,
+    "typed_comparison_baseline": "Preserved pre-edit catalogue from the same maintained source revision under an older compiler context.",
+    "runtime_fact_counters": "Unavailable in the Maven logger for this run."
+  },
+  "raw_execution_receipt_sha256": "5f89a7c4e015d8421256e73f28589182c0ffd3147f5a722adda928692ad03af7"
+}
