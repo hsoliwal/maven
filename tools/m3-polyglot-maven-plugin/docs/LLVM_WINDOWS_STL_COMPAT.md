@@ -81,6 +81,14 @@ retained in `post-native-binary-identity.log` beside the original preflight
 receipt. The source-contract refusal tests, real Windows/MSVC acceptance, and
 required Java 27 matrix jobs each retain their own verification results.
 
+## Windows Maven distribution entry point
+
+On Windows, Java CI checks the `mvn.cmd --version` banner and the quiet
+`mvn.cmd -qv` result against the filtered version properties in the extracted
+Maven ZIP. This verifies the launcher Maven supplies to Windows consumers before
+the full-build Maven commands. Native LLVM execution and binary closure retain
+their own receipts.
+
 ## Windows external-provider state admission
 
 The December 11 Windows provider run reached the Clang 20.1.8 / MSVC 14.52

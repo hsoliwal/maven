@@ -350,6 +350,26 @@ jobs:
             echo "$maven_home/bin" >> "$GITHUB_PATH"
           fi
 
+      - name: Verify the packaged Windows Maven version banner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $launcher = Join-Path $env:MAVEN_HOME 'bin/mvn.cmd'
+          $metadata = Join-Path $env:MAVEN_HOME 'bin/maven.version.properties'
+          $version = @(Select-String -LiteralPath $metadata -Pattern '^version=([0-9][A-Za-z0-9.+-]*)$')
+          if ($version.Count -ne 1) { throw 'The Maven package must contain one resolved version.' }
+          $expected = $version[0].Matches[0].Groups[1].Value
+          $banner = @(& $launcher --version)
+          if ($LASTEXITCODE -ne 0 -or -not ($banner -match "^Apache Maven $([regex]::Escape($expected))( |$)")) {
+            throw 'The packaged Windows Maven launcher did not print its version banner.'
+          }
+          $quietVersion = @(& $launcher -qv)
+          if ($LASTEXITCODE -ne 0 -or $quietVersion.Count -ne 1 -or $quietVersion[0].Trim() -cne $expected) {
+            throw 'The packaged Windows Maven launcher did not print its quiet version.'
+          }
+          "PASS: packaged Windows Maven $expected full and quiet version banners"
+
       - name: Verify original Palantir formatting under Java 25
         if: matrix.java == '25'
         shell: bash

@@ -264,7 +264,7 @@ def completion_distribution(maven: Path) -> dict:
             if names[0] in archive.namelist():
                 if names[1] not in archive.namelist():
                     raise AssertionError("Packaged advice owner has no original Maven invoker")
-                owners.append({"path": str(library.relative_to(home)),
+                owners.append({"path": library.relative_to(home).as_posix(),
                                "classes": {name: sha256(archive.read(name)) for name in names}})
     if len(owners) != 1:
         raise AssertionError("Exactly one packaged Maven optional-advice owner is required")
@@ -286,7 +286,7 @@ def completion_distribution(maven: Path) -> dict:
             if path.is_file():
                 inputs.append(path)
     return {"home": str(home), "owner": owners[0],
-            "inputs": {str(path.relative_to(home)): file_sha256(path) for path in inputs}}
+            "inputs": {path.relative_to(home).as_posix(): file_sha256(path) for path in inputs}}
 
 
 def completion_fixture(work: Path) -> dict[str, Path]:
@@ -324,7 +324,7 @@ def check_completion_inputs(fx: dict[str, Path], before: dict[str, str]) -> list
     paths = list(fx["fixture"].rglob("*"))
     if any(path.is_symlink() for path in paths):
         raise AssertionError("Completion fixture contains an unexpected symbolic link")
-    after = {str(path.relative_to(fx["fixture"])): file_sha256(path)
+    after = {path.relative_to(fx["fixture"]).as_posix(): file_sha256(path)
              for path in paths if path.is_file()}
     if any(after.get(name) != digest for name, digest in before.items()) or fx["forbidden-cache"].exists():
         raise AssertionError("Completion pass changed fixture inputs or initialized an inert provider cache")
@@ -341,7 +341,7 @@ def completion_acceptance(maven: str, repository: Path, work: Path,
     logs = work / "logs"
     logs.mkdir()
     fx = completion_fixture(work)
-    before = {str(p.relative_to(fx["fixture"])): file_sha256(p)
+    before = {p.relative_to(fx["fixture"]).as_posix(): file_sha256(p)
               for p in fx["fixture"].rglob("*") if p.is_file()}
     # User-installed extensions/settings are outside this distribution fixture.
     # Preserve installation configuration, but keep these offline cases independent
