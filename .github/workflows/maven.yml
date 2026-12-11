@@ -255,12 +255,6 @@ jobs:
       matrix:
         os: [ubuntu-26.04, macos-latest, windows-latest]
         java: ['21', '25', '27']
-    env:
-      # Inline Maven plugins inherit a pre-Java-25 Palantir from maven-parent 45.
-      # Keep the original spotless:check enabled, but use the first supported PJF
-      # runtime only on Java 25. JDK 21 remains on the original parent style;
-      # Java 27 needs the separate upstream JDK-8372948 fix.
-      MAVEN_ARGS: ${{ matrix.java == '25' && '-Dversion.palantirJavaFormat=2.71.0' || '' }}
     steps:
       - name: Set up JDK ${{ matrix.java }}
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -334,28 +328,29 @@ jobs:
           test ! -e maven-local
           mkdir -p "$maven_home"
           if [ "${{ runner.os }}" = "Windows" ]; then
-            unzip maven-dist/apache-maven-*-bin.zip -d "$maven_home"
-            # Get the name of the extracted directory
-            MAVEN_DIR=$(ls "$maven_home")
-            # Move contents up one level
-            mv "$maven_home/$MAVEN_DIR"/* "$maven_home/"
-            rm -r "$maven_home/$MAVEN_DIR"
+            # Git Bash may have GNU tar and no unzip. Windows includes bsdtar with ZIP support.
+            windows_tar="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"
+            zip_archives=(maven-dist/apache-maven-*-bin.zip)
+            test "${#zip_archives[@]}" -eq 1
+            test -f "${zip_archives[0]}"
+            "$windows_tar" xf "${zip_archives[0]}" -C "$maven_home" --strip-components 1
+            test -f "$maven_home/bin/mvn.cmd"
+            echo "MAVEN_HOME=$(cygpath -w "$maven_home")" >> "$GITHUB_ENV"
+            cygpath -w "$maven_home/bin" >> "$GITHUB_PATH"
           else
             tar xzf maven-dist/apache-maven-*-bin.tar.gz -C "$maven_home" --strip-components 1
+            echo "MAVEN_HOME=$maven_home" >> "$GITHUB_ENV"
+            echo "$maven_home/bin" >> "$GITHUB_PATH"
           fi
-          echo "MAVEN_HOME=$maven_home" >> "$GITHUB_ENV"
-          echo "$maven_home/bin" >> "$GITHUB_PATH"
 
       - name: Verify original Palantir formatting under Java 25
         if: matrix.java == '25'
         shell: bash
         run: |
           set -euo pipefail
+          export MAVEN_ARGS="${MAVEN_ARGS:-} -Dversion.palantirJavaFormat=2.71.0"
           bash .github/scripts/require-maven-jdk25-palantir-args.sh
-          actual="$(mvn -q -f plugins/maven-clean-plugin/pom.xml help:evaluate -Dexpression=version.palantirJavaFormat -DforceStdout)"
-          test "$actual" = "2.71.0"
-          # Genuine Spotless check of the failing inherited plugin's Java sources;
-          # no spotless.skip or formatter bypass is allowed on Java 25.
+          # Clean's JDK 25 profile supplies the formatter version to the inherited Spotless configuration.
           mvn --batch-mode --no-transfer-progress -f plugins/maven-clean-plugin/pom.xml com.diffplug.spotless:spotless-maven-plugin:check
 
       - name: Build with downloaded Maven
@@ -436,12 +431,6 @@ jobs:
       matrix:
         os: [ubuntu-26.04, macos-latest, windows-latest]
         java: ['21', '25', '27']
-    env:
-      # Inline Maven plugins inherit a pre-Java-25 Palantir from maven-parent 45.
-      # Keep the original spotless:check enabled, but use the first supported PJF
-      # runtime only on Java 25. JDK 21 remains on the original parent style;
-      # Java 27 needs the separate upstream JDK-8372948 fix.
-      MAVEN_ARGS: ${{ matrix.java == '25' && '-Dversion.palantirJavaFormat=2.71.0' || '' }}
     steps:
       - name: Set up JDK ${{ matrix.java }}
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -509,28 +498,29 @@ jobs:
           test ! -e maven-local
           mkdir -p "$maven_home"
           if [ "${{ runner.os }}" = "Windows" ]; then
-            unzip maven-dist/apache-maven-*-bin.zip -d "$maven_home"
-            # Get the name of the extracted directory
-            MAVEN_DIR=$(ls "$maven_home")
-            # Move contents up one level
-            mv "$maven_home/$MAVEN_DIR"/* "$maven_home/"
-            rm -r "$maven_home/$MAVEN_DIR"
+            # Git Bash may have GNU tar and no unzip. Windows includes bsdtar with ZIP support.
+            windows_tar="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"
+            zip_archives=(maven-dist/apache-maven-*-bin.zip)
+            test "${#zip_archives[@]}" -eq 1
+            test -f "${zip_archives[0]}"
+            "$windows_tar" xf "${zip_archives[0]}" -C "$maven_home" --strip-components 1
+            test -f "$maven_home/bin/mvn.cmd"
+            echo "MAVEN_HOME=$(cygpath -w "$maven_home")" >> "$GITHUB_ENV"
+            cygpath -w "$maven_home/bin" >> "$GITHUB_PATH"
           else
             tar xzf maven-dist/apache-maven-*-bin.tar.gz -C "$maven_home" --strip-components 1
+            echo "MAVEN_HOME=$maven_home" >> "$GITHUB_ENV"
+            echo "$maven_home/bin" >> "$GITHUB_PATH"
           fi
-          echo "MAVEN_HOME=$maven_home" >> "$GITHUB_ENV"
-          echo "$maven_home/bin" >> "$GITHUB_PATH"
 
       - name: Verify original Palantir formatting under Java 25
         if: matrix.java == '25'
         shell: bash
         run: |
           set -euo pipefail
+          export MAVEN_ARGS="${MAVEN_ARGS:-} -Dversion.palantirJavaFormat=2.71.0"
           bash .github/scripts/require-maven-jdk25-palantir-args.sh
-          actual="$(mvn -q -f plugins/maven-clean-plugin/pom.xml help:evaluate -Dexpression=version.palantirJavaFormat -DforceStdout)"
-          test "$actual" = "2.71.0"
-          # Genuine Spotless check of the failing inherited plugin's Java sources;
-          # no spotless.skip or formatter bypass is allowed on Java 25.
+          # Clean's JDK 25 profile supplies the formatter version to the inherited Spotless configuration.
           mvn --batch-mode --no-transfer-progress -f plugins/maven-clean-plugin/pom.xml com.diffplug.spotless:spotless-maven-plugin:check
 
       - name: Build Maven and ITs and run them

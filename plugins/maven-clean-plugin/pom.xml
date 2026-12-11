@@ -130,6 +130,33 @@ under the License.
 
   <profiles>
     <profile>
+      <id>jdk25-palantir-format</id>
+      <activation>
+        <property>
+          <name>java.specification.version</name>
+          <value>25</value>
+        </property>
+      </activation>
+      <build>
+        <pluginManagement>
+          <plugins>
+            <plugin>
+              <groupId>com.diffplug.spotless</groupId>
+              <artifactId>spotless-maven-plugin</artifactId>
+              <configuration>
+                <java>
+                  <!-- Parent 44 provides no formatter version. Palantir 2.71.0 supports JDK 25. -->
+                  <palantirJavaFormat>
+                    <version>2.71.0</version>
+                  </palantirJavaFormat>
+                </java>
+              </configuration>
+            </plugin>
+          </plugins>
+        </pluginManagement>
+      </build>
+    </profile>
+    <profile>
       <id>run-its</id>
       <build>
         <pluginManagement>

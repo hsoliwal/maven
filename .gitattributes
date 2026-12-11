@@ -8,6 +8,9 @@
 *.sql    text
 *.jar    binary
 *.war    binary
+# Preserve the sealed Maven Smart Builder rulebook bytes across checkout platforms.
+tools/m3-smart-builder/src/main/resources/io/synexia/maven/smart/mop-rules.tsv text eol=lf
+
 tools/m3-polyglot-maven-plugin/examples/llvm/m3-build.tsv text eol=lf
 tools/m3-polyglot-maven-plugin/src/test/resources/m3-cargo-build-facts-v1.fixture text eol=lf
 tools/m3-polyglot-maven-plugin/src/test/resources/m3-cdt-compiler-facts-v1.fixture text eol=lf
