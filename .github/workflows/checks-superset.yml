@@ -401,6 +401,18 @@ jobs:
         java: ['17', '21']
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Record native provider contract source revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse --verify HEAD)"
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "Expected source $GITHUB_SHA; checked out $actual" >&2
+            exit 1
+          fi
+          printf '%s\n' "$actual" > "$RUNNER_TEMP/m3-native-provider-head.txt"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -454,6 +466,7 @@ jobs:
           path: |
             ${{ runner.temp }}/m3-llvm-18-toolchain.txt
             ${{ runner.temp }}/m3-llvm-sixlang-result.txt
+            ${{ runner.temp }}/m3-native-provider-head.txt
           if-no-files-found: warn
           retention-days: 14
       - name: Packaged LLVM Maven consumer plan, execute and check output

@@ -6,6 +6,11 @@ on:
     paths:
       - 'tools/m3-polyglot-maven-plugin/**'
       - '.github/workflows/m3-external-provider-state-admission.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'tools/m3-polyglot-maven-plugin/**'
+      - '.github/workflows/m3-external-provider-state-admission.yml'
   workflow_dispatch:
 
 permissions:
@@ -24,6 +29,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Record external provider source revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse --verify HEAD)"
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "Expected source $GITHUB_SHA; checked out $actual" >&2
+            exit 1
+          fi
+          printf '%s\n' "$actual" > "$RUNNER_TEMP/m3-provider-state-head.txt"
       - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
         with:
           distribution: temurin
@@ -112,7 +128,7 @@ jobs:
           bash tools/m3-polyglot-maven-plugin/scripts/retry-maven-central-429.sh \
             mvn --batch-mode --no-transfer-progress \
             -f tools/m3-polyglot-maven-plugin/pom.xml verify \
-            | tee "$RUNNER_TEMP/m3-provider-state-${{ matrix.os }}-${{ matrix.java }}.log"
+            2>&1 | tee "$RUNNER_TEMP/m3-provider-state-${{ matrix.os }}-${{ matrix.java }}.log"
           grep -Eq 'PASS: [0-9]+ build-cache/module-state integration checks' \
             "$RUNNER_TEMP/m3-provider-state-${{ matrix.os }}-${{ matrix.java }}.log"
       - name: Preserve source-built proof
@@ -124,5 +140,7 @@ jobs:
             tools/m3-polyglot-maven-plugin/target/surefire-reports/**
             tools/m3-polyglot-maven-plugin/target/*.log
             ${{ runner.temp }}/m3-provider-msvc-probe/*.log
+            ${{ runner.temp }}/m3-provider-state-${{ matrix.os }}-${{ matrix.java }}.log
+            ${{ runner.temp }}/m3-provider-state-head.txt
           if-no-files-found: warn
           retention-days: 14
