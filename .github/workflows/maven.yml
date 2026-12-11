@@ -247,15 +247,22 @@ jobs:
   full-build:
     needs: initial-build
     runs-on: ${{ matrix.os }}
-    # The Java 27 legs stay in the matrix but cannot fail the run: Spotless with the inherited
-    # Palantir formatter does not run on Java 27 yet (#316, JDK-8372948 below).
-    continue-on-error: ${{ matrix.java == '27' }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-26.04, macos-latest, windows-latest]
         java: ['21', '25', '27']
     steps:
+      - name: Set up JDK 21 for the Java 27 formatter
+        if: matrix.java == '27'
+        id: formatter-jdk
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache-jdk: true
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
       - name: Set up JDK ${{ matrix.java }}
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -353,6 +360,22 @@ jobs:
           # Clean's JDK 25 profile supplies the formatter version to the inherited Spotless configuration.
           mvn --batch-mode --no-transfer-progress -f plugins/maven-clean-plugin/pom.xml com.diffplug.spotless:spotless-maven-plugin:check
 
+      - name: Check original Spotless formatting for Java 27 using Java 21
+        if: matrix.java == '27'
+        shell: bash
+        env:
+          JAVA_HOME: ${{ steps.formatter-jdk.outputs.path }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --stat --exit-code HEAD --
+          python=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
+          "$python" -B .github/scripts/check-maven-jdk27-spotless.py apache-release,plugins
+          git diff --stat --exit-code HEAD --
+          # The required formatting ran above. Avoid repeating it inside the unsupported runtime.
+          printf 'MAVEN_ARGS=%s -Dspotless.skip=true\n' "${MAVEN_ARGS:-}" >> "$GITHUB_ENV"
+
       - name: Build with downloaded Maven
         shell: bash
         run: mvn verify -Papache-release -Dgpg.skip=true -e -B -V
@@ -423,15 +446,22 @@ jobs:
   integration-tests:
     needs: initial-build
     runs-on: ${{ matrix.os }}
-    # As in full-build: the Java 27 legs stay in the matrix but cannot fail the run while Java 27
-    # is unsupported by the inherited Palantir formatter (#316).
-    continue-on-error: ${{ matrix.java == '27' }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-26.04, macos-latest, windows-latest]
         java: ['21', '25', '27']
     steps:
+      - name: Set up JDK 21 for the Java 27 formatter
+        if: matrix.java == '27'
+        id: formatter-jdk
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache-jdk: true
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
       - name: Set up JDK ${{ matrix.java }}
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -522,6 +552,22 @@ jobs:
           bash .github/scripts/require-maven-jdk25-palantir-args.sh
           # Clean's JDK 25 profile supplies the formatter version to the inherited Spotless configuration.
           mvn --batch-mode --no-transfer-progress -f plugins/maven-clean-plugin/pom.xml com.diffplug.spotless:spotless-maven-plugin:check
+
+      - name: Check original Spotless formatting for Java 27 using Java 21
+        if: matrix.java == '27'
+        shell: bash
+        env:
+          JAVA_HOME: ${{ steps.formatter-jdk.outputs.path }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --stat --exit-code HEAD --
+          python=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
+          "$python" -B .github/scripts/check-maven-jdk27-spotless.py run-its,mimir
+          git diff --stat --exit-code HEAD --
+          # The required formatting ran above. Avoid repeating it inside the unsupported runtime.
+          printf 'MAVEN_ARGS=%s -Dspotless.skip=true\n' "${MAVEN_ARGS:-}" >> "$GITHUB_ENV"
 
       - name: Build Maven and ITs and run them
         shell: bash
