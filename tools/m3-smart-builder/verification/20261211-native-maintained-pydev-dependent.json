@@ -257,7 +257,41 @@
     "byte_identical_unchanged_opaque_facts": 9,
     "byte_identical_dependency_rows": 3638,
     "typed_comparison_baseline": "Preserved pre-edit catalogue from the same maintained source revision under an older compiler context.",
-    "runtime_fact_counters": "Unavailable in the Maven logger for this run."
+    "runtime_fact_counters": "The full-verify run used default logging. The independent instrumented test-compile run below captured actual runtime counters."
   },
-  "raw_execution_receipt_sha256": "5f89a7c4e015d8421256e73f28589182c0ffd3147f5a722adda928692ad03af7"
+  "raw_execution_receipt_sha256": "5f89a7c4e015d8421256e73f28589182c0ffd3147f5a722adda928692ad03af7",
+  "instrumented_original_test_compile": {
+    "scope": "Diagnostic logger only, independent of the full-verify timing sample",
+    "loggerJarSha256": "ddfea59ac074c6d3e24ac2c38622d2d963895e17f70b38ed4bdae4d780be6964",
+    "baselineA": {
+      "elapsedSeconds": 47.8094,
+      "mavenJvmCpuSeconds": 107.51562,
+      "mavenJvmPeakWorkingSetBytes": 989704192,
+      "sourceFactsComputed": 46,
+      "sourceFactsReused": 0,
+      "testSourcesParsed": 46,
+      "testClassesWritten": 89,
+      "nativeCatalogueSha256": "e65eadae7f991d99482e6c024af5eed794f2d2db0a22e1c94219f34581eea4dc"
+    },
+    "warmB": {
+      "elapsedSeconds": 16.2664,
+      "mavenJvmCpuSeconds": 46.10938,
+      "mavenJvmPeakWorkingSetBytes": 700837888,
+      "sourceFactsComputed": 1,
+      "sourceFactsReused": 45,
+      "testSourcesParsed": 2,
+      "testClassesWritten": 5,
+      "nativeCatalogueSha256": "14bf47fbe40f3ed477dc4081fba2549b70ffb234d4e6e2156668a46514881c82"
+    },
+    "sameContextSha256": "61881554c0448f335b1bcbd31b4cf3f042dd80bd51451210a194ea39fb429e85",
+    "unchangedSourceFacts": 45,
+    "byteIdenticalBodyStamps": 36,
+    "identicalOpaqueFacts": 9,
+    "identicalOrderedDependencyOccurrences": 3638,
+    "traceability": {
+      "fullVerifyReceiptSha256": "5f89a7c4e015d8421256e73f28589182c0ffd3147f5a722adda928692ad03af7",
+      "runtimeCountersReceiptSha256": "69b67b40e7d0efe0af80c274c0f1c81d31199e5af4d353d713216a310cb65b7e",
+      "sameContextNativeComparisonSha256": "845bb08803abb60cde9e08b601857a3ed942eca3f5bddea4731c42dc86e4f91a"
+    }
+  }
 }
