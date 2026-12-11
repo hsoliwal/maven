@@ -211,9 +211,10 @@ def acceptance(maven: str, plugin: Path, repository: Path, work: Path,
     cache = fx["cache"]
     assert isinstance(cache, Path)
     cached = {path.name: file_sha256(path) for path in cache.iterdir()}
+    hook_receipt = output / "pre-build.json"
 
     def assert_admission_hold() -> None:
-        _, hook = assert_receipt(output / "pre-build.json", "m3.smart.build-hook.v1")
+        _, hook = assert_receipt(hook_receipt, "m3.smart.build-hook.v1")
         if (hook.get("adviceStatus") != "blocked-mop-admission" or hook.get("buildOutcome") != "not-run"
                 or hook.get("llmCandidate") != "" or hook.get("llmCandidateTrusted") is not False):
             raise AssertionError("Model configuration bypassed admission or changed the observed build outcome")
@@ -223,6 +224,7 @@ def acceptance(maven: str, plugin: Path, repository: Path, work: Path,
 
     goal("09-hook-unadmitted-model", "build-hook", settings, False)
     assert_admission_hold()
+    hook_receipt.rename(output / "09-hook-unadmitted-model.json")
     goal("10-hook-optional-refusal", "build-hook", settings + [
         f"-Dm3.smart.modelPath={fx['candidate']}", "-Dm3.smart.failOnError=false"], True)
     assert_admission_hold()

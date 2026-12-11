@@ -101,14 +101,9 @@ public final class CodeAgentTest {
         refused(plus(options, "--candidate-file", other.toString()), project,
                 "model candidate cannot be read outside the checkout");
         Path link = project.resolve("linked-catalog.tsv");
-        try {
-            Files.createSymbolicLink(link, catalog);
-            refused(plus(withoutCatalog(options), "--recipe-catalog", "linked-catalog.tsv"), project,
-                    "symlinked catalog rejected");
-        } catch (java.nio.file.FileSystemException unavailable) {
-            if (!System.getProperty("os.name").startsWith("Windows")) throw unavailable;
-            System.out.println("CODE AGENT SKIP symbolic-link fixture unavailable on this Windows account");
-        }
+        Files.createSymbolicLink(link, catalog);
+        refused(plus(withoutCatalog(options), "--recipe-catalog", "linked-catalog.tsv"), project,
+                "symlinked catalog rejected");
         require(run(options) == 0, "offline mode still works after failures");
 
         Path operatorLedger = receipts.resolve("machine.tsv");

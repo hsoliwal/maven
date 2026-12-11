@@ -6,11 +6,15 @@ on:
     paths:
       - 'tools/m3-polyglot-maven-plugin/**'
       - '.github/workflows/m3-external-provider-state-admission.yml'
+      - '.github/scripts/require-m3-llvm-windows-stl.ps1'
+      - '.github/scripts/verify-m3-llvm-windows-receipt.py'
   push:
     branches: [master]
     paths:
       - 'tools/m3-polyglot-maven-plugin/**'
       - '.github/workflows/m3-external-provider-state-admission.yml'
+      - '.github/scripts/require-m3-llvm-windows-stl.ps1'
+      - '.github/scripts/verify-m3-llvm-windows-receipt.py'
   workflow_dispatch:
 
 permissions:
@@ -44,93 +48,84 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-      - name: Verify the Windows LLVM and MSVC toolset pair
+      - name: Select a verified Maven Central HTTPS endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact=org/apache/maven/plugins/maven-plugin-plugin/3.15.2/maven-plugin-plugin-3.15.2.pom
+          expected=d63424fa6544a00d81e901fdad39344d9a73b9b88ca7118776336ad8634da314
+          report="$RUNNER_TEMP/m3-provider-central-selection.tsv"
+          probe="$(mktemp)"
+          trap 'rm -f "$probe"' EXIT
+          selected=
+          printf 'endpoint\thttp_status\tobserved_sha256\n' > "$report"
+          for endpoint in https://repo1.maven.org/maven2 https://repo.maven.apache.org/maven2 \
+              https://maven-central.storage-download.googleapis.com/maven2; do
+            status="$(curl --disable --silent --connect-timeout 5 --max-time 10 --proto '=https' \
+              --max-filesize 131072 --output "$probe" --write-out '%{http_code}' "$endpoint/$artifact")" || status=000
+            if [[ "$status" != 200 ]]; then
+              printf '%s\t%s\t-\n' "$endpoint" "$status" >> "$report"
+              continue
+            fi
+            observed="$(sha256sum "$probe")"
+            observed="${observed%% *}"
+            printf '%s\t%s\t%s\n' "$endpoint" "$status" "$observed" >> "$report"
+            if [[ "$observed" != "$expected" ]]; then
+              echo "Maven Central returned a changed pinned Maven Plugin Plugin POM at $endpoint" >&2
+              exit 1
+            fi
+            selected="$endpoint"
+            break
+          done
+          selected="${selected:-https://repo.maven.apache.org/maven2}"
+          printf 'selected\t%s\n' "$selected" | tee -a "$report"
+          cat > "$RUNNER_TEMP/m3-provider-central-settings.xml" <<SETTINGS
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+            <mirrors>
+              <mirror>
+                <id>central-official-https</id>
+                <mirrorOf>central</mirrorOf>
+                <url>$selected</url>
+              </mirror>
+            </mirrors>
+          </settings>
+          SETTINGS
+      - name: Install pinned LLVM 22 for the Windows MSVC STL
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $clang = (Get-Command clang++ -CommandType Application).Source
-          $probe = Join-Path $env:RUNNER_TEMP 'm3-provider-msvc-probe'
-          New-Item -ItemType Directory -Path $probe | Out-Null
-          $source = Join-Path $probe 'probe.cpp'
-          $executable = Join-Path $probe 'probe.exe'
-          $log = Join-Path $probe 'toolset.log'
-          Set-Content -LiteralPath $source -Encoding ascii -Value @(
-            '#include <iostream>',
-            'int main() { std::cout << "M3_HOSTED_LLVM_MSVC_PASS" << std::endl; }'
-          )
-          & $clang --version | Tee-Object -FilePath $log
-          if ($LASTEXITCODE -ne 0) { throw 'The original clang++ is unavailable' }
-
-          function Invoke-Probe($capture) {
-            $ErrorActionPreference = 'Continue'
-            & $clang -std=c++17 $source -o $executable *> $capture
-            return $LASTEXITCODE
-          }
-
-          $initial = Join-Path $probe 'original-msvc.log'
-          $toolset = [ordered]@{}
-          if ((Invoke-Probe $initial) -ne 0) {
-            Get-Content -LiteralPath $initial
-            if (-not (Select-String -LiteralPath $initial -Pattern 'STL1000.*expected Clang' -Quiet)) {
-              throw 'The original LLVM toolchain could not compile and link the Windows probe'
-            }
-            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-            $installation = (& $vswhere -latest -products '*' `
-              -requires Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64 `
-              -property installationPath | Select-Object -First 1)
-            if ($LASTEXITCODE -ne 0 -or -not $installation) { throw 'The runner requires its installed MSVC 14.44 compatibility tools' }
-            $vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvarsall.bat'
-            $query = Join-Path $probe 'query-vcvars.cmd'
-            Set-Content -LiteralPath $query -Encoding ascii -Value @(
-              '@echo off',
-              ('call "{0}" x64 -vcvars_ver=14.44 || exit /b 1' -f $vcvars),
-              'set INCLUDE',
-              'set LIB',
-              'set VCTools'
-            )
-            $configured = & $env:ComSpec /d /c $query
-            if ($LASTEXITCODE -ne 0) { throw 'MSVC 14.44 environment setup failed' }
-            foreach ($entry in $configured) {
-              if ($entry -match '^(INCLUDE|LIB|LIBPATH|VCToolsInstallDir|VCToolsVersion)=(.+)$') {
-                $toolset[$Matches[1]] = $Matches[2]
-              }
-            }
-            $required = 'INCLUDE', 'LIB', 'VCToolsInstallDir', 'VCToolsVersion'
-            if (($required | Where-Object { -not $toolset.Contains($_) }) -or
-                $toolset['VCToolsVersion'] -notmatch '^14\.44\.') {
-              throw 'MSVC compatibility environment was incomplete'
-            }
-            foreach ($entry in $toolset.GetEnumerator()) {
-              [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
-            }
-            $compatible = Join-Path $probe 'compatible-msvc.log'
-            if ((Invoke-Probe $compatible) -ne 0) {
-              Get-Content -LiteralPath $compatible
-              throw 'The original clang++ failed with MSVC 14.44'
-            }
-            "MSVC VCToolsVersion=$($toolset['VCToolsVersion'])" | Tee-Object -FilePath $log -Append
-          } else {
-            'The original runner toolset passed the probe' | Tee-Object -FilePath $log -Append
-          }
-          $result = & $executable
-          if ($LASTEXITCODE -ne 0 -or $result -ne 'M3_HOSTED_LLVM_MSVC_PASS') {
-            throw 'The compiled Windows LLVM probe did not run'
-          }
-          $result | Tee-Object -FilePath $log -Append
-          foreach ($entry in $toolset.GetEnumerator()) {
-            "$($entry.Key)=$($entry.Value)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          }
+          & (Join-Path $env:GITHUB_WORKSPACE '.github/scripts/require-m3-llvm-windows-stl.ps1')
       - name: Original Maven polyglot plugin compile, tests, and contract mains
         shell: bash
         run: |
           set -euo pipefail
+          log="$RUNNER_TEMP/m3-provider-state-${{ matrix.os }}-${{ matrix.java }}.log"
           bash tools/m3-polyglot-maven-plugin/scripts/retry-maven-central-429.sh \
-            mvn --batch-mode --no-transfer-progress \
+            mvn --batch-mode --no-transfer-progress -C -s "$RUNNER_TEMP/m3-provider-central-settings.xml" \
             -f tools/m3-polyglot-maven-plugin/pom.xml verify \
-            2>&1 | tee "$RUNNER_TEMP/m3-provider-state-${{ matrix.os }}-${{ matrix.java }}.log"
+            2>&1 | tee "$log"
           grep -Eq 'PASS: [0-9]+ build-cache/module-state integration checks' \
-            "$RUNNER_TEMP/m3-provider-state-${{ matrix.os }}-${{ matrix.java }}.log"
+            "$log"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            grep -F 'PASS: LLVM C17/C++20 compile/link/run' "$log"
+            grep -F 'PASS: LLVM IR llc object, clang link and native run' "$log"
+            grep -F 'PASS: Objective-C and both Objective-C++ spellings compile' "$log"
+            grep -E 'PASS: [1-9][0-9]* LLVM native integration assertions' "$log"
+          fi
+      - name: Close six Windows LLVM tool identities after provider verification
+        if: ${{ runner.os == 'Windows' && always() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:RUNNER_TEMP 'm3-llvm-windows-stl-proof'
+          [void](New-Item -ItemType Directory -Force -Path $evidence)
+          $closureLog = Join-Path $evidence 'post-native-binary-identity.log'
+          & python -B .github/scripts/verify-m3-llvm-windows-receipt.py 2>&1 |
+            Tee-Object -FilePath $closureLog
+          if ($LASTEXITCODE -ne 0) { throw 'Windows LLVM post-native toolchain receipt failed.' }
+          if (-not (Test-Path -LiteralPath $closureLog -PathType Leaf)) {
+            throw 'Post-native Windows LLVM binary identity log was not retained.'
+          }
       - name: Preserve source-built proof
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -139,8 +134,9 @@ jobs:
           path: |
             tools/m3-polyglot-maven-plugin/target/surefire-reports/**
             tools/m3-polyglot-maven-plugin/target/*.log
-            ${{ runner.temp }}/m3-provider-msvc-probe/*.log
+            ${{ runner.temp }}/m3-llvm-windows-stl-proof/
             ${{ runner.temp }}/m3-provider-state-${{ matrix.os }}-${{ matrix.java }}.log
             ${{ runner.temp }}/m3-provider-state-head.txt
+            ${{ runner.temp }}/m3-provider-central-selection.tsv
           if-no-files-found: warn
           retention-days: 14
