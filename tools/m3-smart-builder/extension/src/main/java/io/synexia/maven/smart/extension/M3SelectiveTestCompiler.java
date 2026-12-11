@@ -57,12 +57,18 @@ final class M3SelectiveTestCompiler {
         this.state = state;
     }
 
+    static boolean supportsCompiler(MavenSession session, String version) {
+        return "3.14.1".equals(version)
+                || ("3.16.0".equals(version)
+                        && "4.2.0-SNAPSHOT".equals(session.getSystemProperties().getProperty("maven.version")));
+    }
+
     static boolean qualifies(MavenSession session, MojoExecution goal, List<Path> classpath, ToolchainManager toolchains)
             throws Exception {
         String mavenVersion = session.getSystemProperties().getProperty("maven.version");
         if ((!"3.9.11".equals(mavenVersion) && !"4.2.0-SNAPSHOT".equals(mavenVersion))
                 || Runtime.version().feature() != 21 || !"maven-compiler-plugin".equals(goal.getArtifactId())
-                || !"3.14.1".equals(goal.getVersion()) || !"testCompile".equals(goal.getGoal())
+                || !supportsCompiler(session, goal.getVersion()) || !"testCompile".equals(goal.getGoal())
                 || !"default-testCompile".equals(goal.getExecutionId())
                 || toolchains.getToolchainFromBuildContext("jdk", session) != null) {
             return false;
