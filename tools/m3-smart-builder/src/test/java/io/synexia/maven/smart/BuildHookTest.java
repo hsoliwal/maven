@@ -32,9 +32,15 @@ public final class BuildHookTest {
             String post = Files.readString(project.resolve(".reports/m3-smart/post-build.json"));
             require(pre.contains("\"phase\":\"pre-build\""), "pre hook executed before clean");
             require(post.contains("\"phase\":\"post-build\""), "post hook executed after failure");
+            require(pre.contains("\"buildOutcome\":\"not-run\""), "pre hook records no assumed Maven result");
             require(post.contains("\"buildOutcome\":\"failure\""), "original build failure retained");
             require(hasCompilerFailure(post), "real Maven compiler failure classified with a positive count");
-            require(post.contains("\"adviceStatus\":\"available\""), "MCP returned a completed advisory response");
+            for (String report : List.of(pre, post)) {
+                require(report.contains("\"adviceStatus\":\"blocked-mop-admission\"")
+                                && report.contains("\"llmCandidate\":\"\"")
+                                && report.contains("\"llmCandidateTrusted\":false"),
+                        "fresh hook process reports its admission refusal without advice");
+            }
             require(pre.contains("\"atomPatternStatus\":\"structurally-validated\"")
                     && post.contains("\"atomPatternStatus\":\"structurally-validated\""), "both action calls validate receipt coverage");
             require(post.contains("\"semanticProofAuthenticated\":false"), "synthetic receipts cannot claim semantic proof");

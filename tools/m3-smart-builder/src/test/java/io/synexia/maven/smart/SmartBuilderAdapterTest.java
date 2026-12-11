@@ -22,6 +22,10 @@ import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+
+import org.apache.maven.plugin.AbstractMojo;
+import org.apache.maven.plugin.MojoExecutionException;
 
 /** Execute opt-in goals against stub Maven injections; no network or real Maven runtime. */
 public final class SmartBuilderAdapterTest {
@@ -34,6 +38,17 @@ public final class SmartBuilderAdapterTest {
     private static void require(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
     }
+    private static void requireHostAdmission(AbstractMojo mojo) throws Exception {
+        try {
+            mojo.execute();
+            throw new AssertionError(mojo.getClass().getSimpleName() + " admitted an untrusted invocation");
+        } catch (MojoExecutionException expected) {
+            require(expected.getCause() instanceof java.io.IOException
+                            && "MOP_HOLD: host-admitted Maven invocation required".equals(expected.getCause().getMessage()),
+                    "provider configuration must not substitute for host admission");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path parent = Path.of(System.getProperty("m3.smart.testRoot", "target")).toAbsolutePath();
         if (!Files.isDirectory(parent)) throw new IllegalArgumentException("existing test root required");
@@ -227,75 +242,67 @@ public final class SmartBuilderAdapterTest {
         int count = 11;
         String fixture = System.getProperty("m3.smart.fixtureJar");
         if (fixture != null) {
+            Path fixtureJar = Path.of(fixture).toAbsolutePath();
             Path llama = Files.writeString(project.resolve("llama fixture"), "not an executable");
             Path model = Files.writeString(project.resolve("mcp-valid.gguf"), "fixture model");
-            for (Object mojo : java.util.List.of(plan, diagnose, hook)) {
+            Path started = Path.of(model + ".started");
+            for (Object mojo : List.of(plan, diagnose, hook)) {
                 set(mojo, "llmBackend", "cli");
-                set(mojo, "chromeLlmJar", Path.of(fixture).toFile());
+                set(mojo, "chromeLlmJar", fixtureJar.toFile());
                 set(mojo, "llamaBin", llama.toFile());
                 set(mojo, "modelPath", model.toFile());
                 set(mojo, "llmTimeoutSeconds", 7);
             }
-            plan.execute();
-            diagnose.execute();
-            hook.execute();
-            for (String name : java.util.List.of("plan.json", "diagnose.json", "post-build.json")) {
-                require(Files.readString(build.resolve("m3-smart").resolve(name)).contains("backend=cli timeout=7"),
-                        "Maven adapter must select the real provider protocol arguments: " + name);
-                count++;
+            requireHostAdmission(plan);
+            requireHostAdmission(diagnose);
+            require(Files.readString(build.resolve("m3-smart/plan.json")).equals(first)
+                            && Files.readString(build.resolve("m3-smart/diagnose.json")).equals(diagnosis),
+                    "blocked provider attempts leave the prior reports intact");
+            try {
+                hook.execute();
+                throw new AssertionError("explicit build hook must require host admission");
+            } catch (MojoExecutionException expected) {
+                require(expected.getMessage().endsWith("status 2"), "required build hook reports refusal");
             }
-            Path observed = cache.resolve("lazy-fixture.gguf.arguments");
+            Path report = build.resolve("m3-smart/post-build.json");
+            String blocked = Files.readString(report);
+            require(blocked.contains("\"adviceStatus\":\"blocked-mop-admission\"")
+                            && blocked.contains("\"llmCandidate\":\"\"") && Files.notExists(started),
+                    "unadmitted Maven goals never launch the provider or supply advice");
+            count += 5;
+
+            Path observed = cache.resolve("lazy-fixture.gguf.started");
             set(hook, "modelPath", null);
             set(hook, "modelUrl", "https://example.invalid/licensed.gguf");
             set(hook, "modelSha256", digest);
             set(hook, "modelBytes", "4500000000");
             set(hook, "modelCacheDir", cache.toString());
-            hook.execute();
-            String selected = Files.readString(observed);
-            require(selected.contains("--model-bytes=4500000000") && selected.contains(digest)
-                    && selected.contains("--model-max-bytes=4500000000") && selected.contains("--offline=true")
-                    && selected.contains("--model-follow-redirects=false"), "pinned 4 GB model with offline defaults");
             set(hook, "llmAllowDownloads", true);
-            hook.execute();
-            require(Files.readString(observed).contains("--offline=false")
-                    && Files.readString(observed).contains("--model-download-timeout-seconds=3600"),
-                    "first-use model transfer has its own bounded online deadline");
             set(hook, "modelDownloadTimeoutSeconds", "10");
-            set(hook, "modelUrl", "https://example.invalid/slow-model.gguf");
-            set(hook, "llmTimeoutSeconds", 1);
-            hook.execute(); // The fixture takes 1.5 seconds before producing advice.
-            require(Files.readString(observed).contains("--model-download-timeout-seconds=10"),
-                    "cold model transfer can outlast the independent inference timeout");
-            Files.write(cache.resolve(digest + ".gguf"), bytes);
             set(hook, "failOnError", false);
             hook.execute();
-            Path report = build.resolve("m3-smart/post-build.json");
-            require(Files.readString(observed).contains("--model-download-timeout-seconds=1")
-                    && Files.readString(report).contains("\"adviceStatus\":\"failed\""),
-                    "warm-cache advice retains its short wall timeout");
-            set(hook, "llmTimeoutSeconds", 7);
-            set(hook, "modelUrl", "https://example.invalid/licensed.gguf");
-            set(hook, "offline", true);
-            hook.execute();
-            require(Files.readString(observed).contains("--offline=true")
-                    && Files.readString(report).contains("\"adviceStatus\":\"available\""),
-                    "subsequent offline execution reuses its normal budget");
-            Files.delete(observed);
-            set(hook, "modelPath", model.toFile());
-            hook.execute();
-            require(!Files.exists(observed) && Files.readString(report).contains("\"adviceStatus\":\"failed\""),
-                    "competing model sources refused before launch without failing the optional build");
-            set(hook, "modelPath", null);
-            set(hook, "modelSha256", "missing-digest");
-            hook.execute();
-            require(!Files.exists(observed) && Files.readString(report).contains("\"buildOutcome\":\"failure\""),
-                    "invalid integrity pin leaves the observed build result intact");
-            set(hook, "modelSha256", digest);
-            set(hook, "modelDownloadTimeoutSeconds", "3601");
-            hook.execute();
-            require(!Files.exists(observed) && Files.readString(report).contains("\"adviceStatus\":\"failed\""),
-                    "out-of-range acquisition timeout refused before the provider starts");
-            count += 8;
+            blocked = Files.readString(report);
+            require(blocked.contains("\"adviceStatus\":\"blocked-mop-admission\"")
+                            && blocked.contains("\"buildOutcome\":\"failure\"")
+                            && Files.notExists(observed) && Files.notExists(started),
+                    "optional hook preserves Maven failure and holds separately governed acquisition");
+            count++;
+
+            // Hosted Linux runs the same owner entry with the existing test-only host, gate and durable claim.
+            if ("Linux".equals(System.getProperty("os.name"))) {
+                int status = TestAdmission.hook(List.of("--project-dir", project.toString(), "--build-dir", build.toString(),
+                        "--source-root", source.toString(), "--phase", "post-build", "--build-outcome", "failure",
+                        "--log-file", log.toString(), "--backend", "cli", "--chrome-llm-jar", fixtureJar.toString(),
+                        "--llama-bin", llama.toString(), "--model", model.toString(), "--timeout-seconds", "7"));
+                require(status == 0 && Files.isRegularFile(started), "admitted hook starts the protocol fixture");
+                String admitted = Files.readString(report);
+                require(admitted.contains("\"adviceStatus\":\"available\"")
+                                && admitted.contains("backend=cli timeout=7")
+                                && admitted.contains("\"buildOutcome\":\"failure\"")
+                                && admitted.contains("\"llmCandidateTrusted\":false"),
+                        "admitted advice carries the configured transport and preserves the observed failure");
+                count += 2;
+            }
         }
         System.out.println("M3 SMART ADAPTER TESTS PASS: " + count);
     }

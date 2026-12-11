@@ -235,9 +235,24 @@ public final class SmartBuilderTest {
         Path jar = Path.of(System.getProperty("m3.smart.fixtureJar")).toAbsolutePath();
         Path cli = Files.writeString(root.resolve("mock-cli"), "fixture");
         Path model = Files.writeString(root.resolve("mock-model.gguf"), "fixture");
-        String result = McpAdviser.propose(new McpAdviser.Config(jar,"cli",cli,model,10),"Review only");
+        var local = new McpAdviser.Config(jar, "cli", cli, model, 10);
+        expectIOExceptionMessage("direct provider API requires host admission", "MOP_HOLD: host-admitted Maven invocation required",
+                () -> McpAdviser.propose(local, "Review only"));
+        require(Files.notExists(Path.of(model + ".started")), "direct API never launches the fixture");
+        passed++;
+        testMcpEntry(jar, cli);
+        testMcpFramedInput(jar, cli);
+        if ("Linux".equals(System.getProperty("os.name"))) testAdmittedMcp(jar, cli, model, local);
+    }
+
+    private static void testAdmittedMcp(Path jar, Path cli, Path model, McpAdviser.Config local) throws Exception {
+        String result = TestAdmission.transport(local, "Review only");
         require(result.equals("fake MCP advisory"),"MCP exchange");
         testMcpInitialization(model);
+        var jni = new McpAdviser.Config(jar, "jni", cli, model, 7);
+        require(TestAdmission.transport(jni, "FIXTURE_UNICODE").equals("Review é 🔧"), "JNI selection and UTF-8 reply");
+        require(Files.readString(Path.of(model + ".arguments")).contains("--jni-lib="), "admitted JNI arguments");
+        passed++;
         for (String scenario : List.of("init-wrong-id", "init-wrong-rpc", "init-error",
                 "init-wrong-version", "call-wrong-id", "call-wrong-rpc", "call-error",
                 "call-is-error", "call-no-success", "call-nontext", "call-empty")) {
@@ -253,14 +268,13 @@ public final class SmartBuilderTest {
                 case "call-empty" -> "invalid advisory text";
                 default -> throw new AssertionError("unmapped protocol scenario " + scenario);
             };
-            expectIOExceptionMessage("MCP rejects " + scenario, expectedMessage, () -> McpAdviser.propose(
+            expectIOExceptionMessage("MCP rejects " + scenario, expectedMessage, () -> TestAdmission.transport(
                     new McpAdviser.Config(jar, "cli", cli, invalid, 10), "Review only"));
             passed++;
         }
         passed++;
         testMcpText(jar, cli);
         testMcpLifecycle(jar, cli);
-        testMcpEntry(jar, cli);
     }
 
     private static void testMcpInitialization(Path model) throws Exception {
@@ -289,49 +303,43 @@ public final class SmartBuilderTest {
 
     private static void testMcpText(Path jar, Path cli) throws Exception {
         var config = config(jar, cli, "text", 7);
-        require(McpAdviser.propose(config, "FIXTURE_UNICODE").equals("Review é 🔧"), "native supplementary candidate");
-        require(McpAdviser.propose(config, "FIXTURE_BOUNDARY").getBytes(StandardCharsets.UTF_8).length == 32_768,
+        require(TestAdmission.transport(config, "FIXTURE_UNICODE").equals("Review é 🔧"), "native supplementary candidate");
+        require(TestAdmission.transport(config, "FIXTURE_BOUNDARY").getBytes(StandardCharsets.UTF_8).length == 32_768,
                 "exact candidate byte limit");
-        require(McpAdviser.propose(config, "FIXTURE_CONFIGURED_TIMEOUT").equals("configured timeout"),
+        require(TestAdmission.transport(config, "FIXTURE_CONFIGURED_TIMEOUT").equals("configured timeout"),
                 "configured native timeout");
-        require(McpAdviser.propose(config, "é".repeat(32_768)).equals("fake MCP advisory"),
-                "exact prompt byte limit");
+        require(TestAdmission.transport(config, "é".repeat(30_000)).equals("fake MCP advisory"),
+                "large UTF-8 task fits with the admitted role and policy framing");
         passed += 4;
         for (String mode : List.of("OVERSIZE_UTF8", "OVERSIZE_ASCII", "BLANK", "NUL", "HIGH_SURROGATE",
                 "LOW_SURROGATE", "BAD_UTF8", "BAD_ID", "BAD_ERROR", "NOT_TEXT")) {
-            expectIOException("invalid native candidate " + mode, () -> McpAdviser.propose(config, "FIXTURE_" + mode));
+            expectIOException("invalid native candidate " + mode, () -> TestAdmission.transport(config, "FIXTURE_" + mode));
             passed++;
         }
-        expectIOException("initialization response identity", () -> McpAdviser.propose(config(jar, cli, "bad-hello", 7), "review"));
+        expectIOException("initialization response identity", () -> TestAdmission.transport(config(jar, cli, "bad-hello", 7), "review"));
         passed++;
+    }
+
+    private static void testMcpFramedInput(Path jar, Path cli) throws Exception {
         var unused = config(jar, cli, "invalid-prompt-no-start", 7);
-        for (String prompt : new String[]{null, " ", "bad\0prompt", "\ud800", "\udc00", "é".repeat(32_769)}) {
-            expectIOException("invalid prompt before start", () -> McpAdviser.propose(unused, prompt));
-            require(!Files.exists(Path.of(unused.model() + ".started")), "invalid prompt did not start a provider");
+        for (String prompt : List.of("bad\0prompt", "é".repeat(32_768))) {
+            expectIOExceptionMessage("refused framed prompt", "invalid advisory text",
+                    () -> TestAdmission.transport(unused, prompt, false));
             passed++;
         }
-        Thread.currentThread().interrupt();
-        try {
-            McpAdviser.propose(unused, "review");
-            throw new AssertionError("pre-interrupted invocation accepted");
-        } catch (InterruptedException expected) {
-            require(Thread.currentThread().isInterrupted(), "pre-interruption retained");
-            require(!Files.exists(Path.of(unused.model() + ".started")), "pre-interruption did not start provider");
-        } finally { Thread.interrupted(); }
-        passed++;
     }
 
     private static void testMcpLifecycle(Path jar, Path cli) throws Exception {
         var timed = config(jar, cli, "deadline", 1);
         long before = System.nanoTime();
-        expectIOException("total MCP deadline", () -> McpAdviser.propose(timed, "FIXTURE_DESCENDANT_STALL"));
+        expectIOException("total MCP deadline", () -> TestAdmission.transport(timed, "FIXTURE_DESCENDANT_STALL"));
         require(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(5), "deadline bounded including cleanup");
         stopped(timed.model());
         passed++;
 
         var blockedInput = config(jar, cli, "blocked-native-stdin", 1);
         before = System.nanoTime();
-        expectIOException("blocked native stdin deadline", () -> McpAdviser.propose(blockedInput, "\"".repeat(65_536)));
+        expectIOException("blocked native stdin deadline", () -> TestAdmission.transport(blockedInput, "\"".repeat(24_000)));
         require(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(5), "blocked writer cannot hold cleanup");
         awaitFile(Path.of(blockedInput.model() + ".started"));
         require(!alive(Long.parseLong(Files.readString(Path.of(blockedInput.model() + ".started")))),
@@ -342,7 +350,7 @@ public final class SmartBuilderTest {
         AtomicReference<Throwable> outcome = new AtomicReference<>();
         Thread caller = new Thread(() -> {
             try {
-                McpAdviser.propose(cancelled, "FIXTURE_DESCENDANT_STALL");
+                TestAdmission.transport(cancelled, "FIXTURE_DESCENDANT_STALL");
                 outcome.set(new AssertionError("interrupted call returned a candidate"));
             } catch (InterruptedException expected) {
                 if (!Thread.currentThread().isInterrupted()) outcome.set(new AssertionError("interrupt flag lost"));
@@ -360,12 +368,12 @@ public final class SmartBuilderTest {
         passed++;
 
         var completed = config(jar, cli, "normal-descendant", 7);
-        require(McpAdviser.propose(completed, "FIXTURE_DESCENDANT").equals("fake MCP advisory"),
+        require(TestAdmission.transport(completed, "FIXTURE_DESCENDANT").equals("fake MCP advisory"),
                 "candidate survives normal cleanup");
         stopped(completed.model());
         passed++;
         for (int i = 0; i < 3; i++) {
-            require(McpAdviser.propose(config(jar, cli, "already-exiting-" + i, 7), "review").equals("fake MCP advisory"),
+            require(TestAdmission.transport(config(jar, cli, "already-exiting-" + i, 7), "review").equals("fake MCP advisory"),
                     "already exiting provider preserves candidate");
         }
         passed++;
@@ -373,14 +381,11 @@ public final class SmartBuilderTest {
 
     private static void testMcpEntry(Path jar, Path cli) throws Exception {
         var good = config(jar, cli, "main-unicode", 7);
-        Entry valid = entry(good, "FIXTURE_UNICODE".getBytes(StandardCharsets.UTF_8), null, null);
-        require(valid.exit() == 0 && valid.out().equals("Review é 🔧") && valid.err().isEmpty(),
-                "entry emits only exact UTF-8 candidate");
+        refused(entry(good, "FIXTURE_UNICODE".getBytes(StandardCharsets.UTF_8), null, null));
         passed++;
-        Entry jni = entry(new McpAdviser.Config(jar, "jni", cli, good.model(), 7),
-                "FIXTURE_UNICODE".getBytes(StandardCharsets.UTF_8), null, null);
-        require(jni.exit() == 0 && jni.out().equals("Review é 🔧") && jni.err().isEmpty(),
-                "entry preserves explicit JNI selection through existing transport");
+        refused(entry(new McpAdviser.Config(jar, "jni", cli, good.model(), 7),
+                "FIXTURE_UNICODE".getBytes(StandardCharsets.UTF_8), null, null));
+        require(Files.notExists(Path.of(good.model() + ".started")), "legacy entry never starts CLI or JNI");
         passed++;
         for (byte[] input : new byte[][]{new byte[0], {0}, {(byte) 0xc3, 0x28}, new byte[65_537]}) {
             var unused = config(jar, cli, "main-invalid-input-" + passed, 7);
@@ -411,15 +416,11 @@ public final class SmartBuilderTest {
                 "--binary", cli.toString(), "--timeout-seconds", "7",
                 "--model-url", "https://example.invalid/model.gguf", "--model-sha256", "1".repeat(64),
                 "--model-cache-dir", cache.toString(), "--model-bytes", "1234"));
-        Entry lazy = entry(args, "FIXTURE_UNICODE".getBytes(StandardCharsets.UTF_8));
-        require(lazy.exit() == 0 && lazy.out().equals("Review é 🔧"), "lazy model uses existing MCP exchange");
         Path receipt = cache.resolve("lazy-fixture.gguf.arguments");
-        String seen = Files.readString(receipt);
-        require(seen.contains("--offline=true") && seen.contains("--model-max-bytes=1234")
-                && seen.contains("--model-download-timeout-seconds=7"), "lazy acquisition defaults offline and stays bounded");
+        refused(entry(args, "FIXTURE_UNICODE".getBytes(StandardCharsets.UTF_8)));
         args.addAll(List.of("--offline", "false"));
-        require(entry(args, "review".getBytes(StandardCharsets.UTF_8)).exit() == 0, "explicit online command admitted");
-        require(Files.readString(receipt).contains("--offline=false"), "online permission reaches existing owner");
+        refused(entry(args, "review".getBytes(StandardCharsets.UTF_8)));
+        require(Files.notExists(receipt), "legacy entry cannot start offline or online acquisition");
         passed++;
 
         args.set(args.indexOf("--backend") + 1, "jni");
@@ -428,9 +429,9 @@ public final class SmartBuilderTest {
         args.remove(binary);
         args.addAll(List.of("--jni-url", "https://example.invalid/native.bin", "--jni-sha256", "2".repeat(64),
                 "--jni-cache-dir", root.resolve("uncreated-native-cache").toString(), "--jni-bytes", "5678"));
-        require(entry(args, "review".getBytes(StandardCharsets.UTF_8)).exit() == 0, "lazy JNI and model accepted together");
-        require(Files.readString(receipt).contains("--jni-bytes=5678"), "pinned JNI identity forwarded");
-        require(!Files.exists(root.resolve("uncreated-native-cache")), "adviser never creates a cache itself");
+        refused(entry(args, "review".getBytes(StandardCharsets.UTF_8)));
+        require(Files.notExists(receipt) && Files.notExists(root.resolve("uncreated-native-cache")),
+                "pinned JNI and model configuration does not authorize acquisition");
         passed++;
 
         for (String absent : List.of("--model-url", "--model-sha256", "--model-cache-dir", "--model-bytes",
@@ -439,10 +440,8 @@ public final class SmartBuilderTest {
             int at = invalid.indexOf(absent);
             invalid.remove(at + 1);
             invalid.remove(at);
-            Files.delete(receipt);
             refused(entry(invalid, "review".getBytes(StandardCharsets.UTF_8)));
             require(!Files.exists(receipt), "partial artifact refused before provider start");
-            Files.writeString(receipt, "next refusal marker");
             passed++;
         }
         for (String[] invalidValue : new String[][]{{"--offline", "yes"}, {"--model-bytes", "68719476737"},
@@ -515,11 +514,17 @@ public final class SmartBuilderTest {
     }
 
     private static Entry entryProcess(List<String> command, byte[] input) throws Exception {
-        Process child = new ProcessBuilder(command).start();
+        var builder = new ProcessBuilder(command);
+        builder.environment().keySet().removeIf(name -> "JDK_JAVA_OPTIONS".equalsIgnoreCase(name)
+                || "JAVA_TOOL_OPTIONS".equalsIgnoreCase(name) || "_JAVA_OPTIONS".equalsIgnoreCase(name));
+        Process child = builder.start();
         try {
             if (input != null) {
-                child.getOutputStream().write(input);
-                child.getOutputStream().close();
+                try (var out = child.getOutputStream()) {
+                    out.write(input);
+                } catch (IOException closedByRefusal) {
+                    // The legacy entry may close stdin as soon as it refuses the unadmitted call.
+                }
             }
             require(child.waitFor(8, TimeUnit.SECONDS), "entry total deadline");
             return new Entry(child.exitValue(), new String(child.getInputStream().readAllBytes(), StandardCharsets.UTF_8),
@@ -531,9 +536,9 @@ public final class SmartBuilderTest {
     }
 
     private static void refused(Entry result) {
-        require(result.exit() != 0 && result.out().isEmpty()
-                && result.err().equals("Native Maven advisory unavailable." + System.lineSeparator()),
-                "entry refusal is generic and candidate-free");
+        require(result.exit() == 1 && result.out().isEmpty()
+                && result.err().equals("MOP_HOLD: host-admitted Maven invocation required" + System.lineSeparator()),
+                "fresh process refuses without authority and publishes no candidate");
     }
     private static ArtifactManifest manifest() throws Exception { return ArtifactManifest.load(writeManifest(row()+"\n")); }
     private static String row() { return "webgpu-runtime\twebgpu-smoke\tnative-bin\thttps://downloads.example.org/runtime.bin\t"+Hashes.sha256(FIXTURE)+"\t1048576\ttrue"; }

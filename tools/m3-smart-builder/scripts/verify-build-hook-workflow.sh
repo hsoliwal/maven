@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Hitesh Soliwal and Contributors to the Synexia Project
 # SPDX-License-Identifier: Apache-2.0
-# Actual failed Maven compilation bracketed by the build-hook entry point (BuildHookMain, cli backend).
-# Inference uses the named protocol fixture, never a real model.
+# Actual failed Maven compilation bracketed by fresh, unadmitted BuildHookMain processes.
 set -euo pipefail
 tool=$(cd -- "$(dirname -- "$0")/.." && pwd)
 work=$(mktemp -d "$tool/target/hook-workflow.XXXXXX")
@@ -28,29 +27,33 @@ hook() { # hook <phase> [extra BuildHookMain options...]
         --backend cli --chrome-llm-jar "$module" --llama-bin "$work/llama" --model "$model" \
         --timeout-seconds 30 --require-atom-pattern true "$@"
 }
+held_hook() {
+    local status=0
+    hook "$@" || status=$?
+    test "$status" -eq 2
+    test ! -e "$model.invoked"
+    test ! -e "$model.started"
+}
 # This fixture checks structure and source binding, not semantic proof authenticity.
 java -cp "$tool/target/jdk-only" io.synexia.maven.smart.AtomPatternEvidenceTest \
   --write-action-fixture "$project" src
-if hook pre-build --atom-pattern-manifest absent.tsv; then
-  printf '%s\n' 'Missing required evidence unexpectedly reached inference' >&2
-  exit 1
-fi
-test ! -e "$model.invoked"
+held_hook pre-build --atom-pattern-manifest absent.tsv
 set +e
 (
   set -e
-  hook pre-build --atom-pattern-manifest synthetic-checkpoints.tsv
+  held_hook pre-build --atom-pattern-manifest synthetic-checkpoints.tsv
   status=0
   "${HOOK_TEST_MAVEN:-mvn}" -B -ntp -f "$project/pom.xml" clean verify > "$project/build.log" 2>&1 || status=$?
-  printf '%s' "$status" > "$work/maven-status"
   outcome=success
   [[ $status == 0 ]] || outcome=failure
-  hook post-build --atom-pattern-manifest synthetic-checkpoints.tsv --build-outcome "$outcome" --log-file build.log
+  held_hook post-build --atom-pattern-manifest synthetic-checkpoints.tsv --build-outcome "$outcome" --log-file build.log
+  printf '%s' "$status" > "$work/maven-status"
   exit "$status"
 )
 workflow_status=$?
 set -e
 test "$workflow_status" -ne 0
+test -s "$work/maven-status"
 test "$workflow_status" -eq "$(cat "$work/maven-status")"
 java -cp "$tool/target/jdk-only" io.synexia.maven.smart.BuildHookTest --workflow "$project"
-printf 'FAILED MAVEN WORKFLOW PASS: original exit=%s, both reports preserved\n' "$workflow_status"
+printf 'FAILED MAVEN WORKFLOW PASS: original exit=%s, both reports preserved, provider launches=0\n' "$workflow_status"
