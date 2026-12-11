@@ -184,7 +184,7 @@ class MavenRuntimeAcceptanceContract(unittest.TestCase):
     def test_completion_accepts_maven_outputs_but_refuses_input_and_provider_mutation(self):
         with tempfile.TemporaryDirectory() as temporary:
             fx = module.completion_fixture(Path(temporary))
-            before = {str(p.relative_to(fx["fixture"])): module.file_sha256(p)
+            before = {p.relative_to(fx["fixture"]).as_posix(): module.file_sha256(p)
                       for p in fx["fixture"].rglob("*") if p.is_file()}
             output = fx["ordinary"] / ".mvn/target/project-local-repo/consumer.pom"
             output.parent.mkdir(parents=True)
