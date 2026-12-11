@@ -118,7 +118,7 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
                     || (Boolean.TRUE.equals(project.getContextValue(UNQUALIFIED)) && !testCandidate)) {
                 if (!known && !alwaysRun(goal)) {
                     project.setContextValue(UNQUALIFIED, Boolean.TRUE);
-                    if (!standardDescriptorPrerequisite(goal)) {
+                    if (!standardDescriptorPrerequisite(session, goal, root)) {
                         project.setContextValue(UNQUALIFIED_TEST_DELTA, Boolean.TRUE);
                     }
                 }
@@ -612,11 +612,32 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
                 && goal.getForkedExecutions().isEmpty();
     }
 
-    private static boolean standardDescriptorPrerequisite(MojoExecution goal) {
-        return "org.apache.maven.plugins".equals(goal.getGroupId())
-                && "maven-plugin-plugin".equals(goal.getArtifactId()) && "3.15.2".equals(goal.getVersion())
-                && "descriptor".equals(goal.getGoal()) && goal.getSource() == MojoExecution.Source.LIFECYCLE
-                && ("default-descriptor".equals(goal.getExecutionId()) || "descriptor".equals(goal.getExecutionId()));
+    private static boolean standardDescriptorPrerequisite(MavenSession session, MojoExecution goal, Path root) {
+        if (!"org.apache.maven.plugins".equals(goal.getGroupId())
+                || !"maven-plugin-plugin".equals(goal.getArtifactId()) || !"descriptor".equals(goal.getGoal())
+                || goal.getSource() != MojoExecution.Source.LIFECYCLE) {
+            return false;
+        }
+        if ("3.15.2".equals(goal.getVersion())) {
+            return "default-descriptor".equals(goal.getExecutionId()) || "descriptor".equals(goal.getExecutionId());
+        }
+        // Maven 4 delivers the legacy process-classes binding as after:compile.
+        if (!"3.16.0".equals(goal.getVersion())
+                || !"4.2.0-SNAPSHOT".equals(session.getSystemProperties().getProperty("maven.version"))
+                || !"default-descriptor".equals(goal.getExecutionId())
+                || !"after:compile".equals(goal.getLifecyclePhase()) || goal.getMojoDescriptor() == null
+                || goal.getMojoDescriptor().isAggregator() || goal.getMojoDescriptor().isForking()
+                || !goal.getForkedExecutions().isEmpty()) {
+            return false;
+        }
+        try {
+            Path output = M3LifecycleFingerprint.path(root, session.getCurrentProject().getBuild().getOutputDirectory());
+            Path metadata = output.resolve("META-INF").resolve("maven");
+            return configuredPath(new PluginParameterExpressionEvaluator(session, goal), goal, root,
+                    "outputDirectory", metadata).equals(metadata);
+        } catch (Exception unsupported) {
+            return false;
+        }
     }
 
     static String value(PluginParameterExpressionEvaluator evaluator, MojoExecution goal,
