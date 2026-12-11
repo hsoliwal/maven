@@ -1,0 +1,114 @@
+{
+  "schema": "m3.smart.builder.windows-maven4-distribution-review.v1",
+  "status": "PASS_EXACT_MAVEN4_WINDOWS_PACKAGE_AND_AUTHENTIC_REVIEW",
+  "package": {
+    "status": "PASS_FRESH_EXACT_MERGED_413_WINDOWS_ZIP",
+    "head": "c89611000792cdc6e8ea85b9ebe65c8590b45b8c",
+    "tracked_changes": 0,
+    "zip_bytes": 17067980,
+    "archive_sha256": "7d33b089dda8b5743aa502401fc19dce279fd3043080f45700f51dc866f4a03f",
+    "launcher_sha256": "4e516abb2acb782b88664c3823e1d5499b4aa897e16d27fe936110b9d8a1c515",
+    "metadata_sha256": "d6f1d08a650f5e1047242e922a74507c51986b83451e4b9a36f3e520b8aeef90",
+    "metadata": [
+      "buildNumber=c89611000792cdc6e8ea85b9ebe65c8590b45b8c",
+      "version=4.2.0-SNAPSHOT"
+    ],
+    "original_filtered_resource_matches": 1,
+    "reactor_success_count": 45,
+    "raw_package_transcript_sha256": "3f4941c211e151b9c738ba9d70e7180cd0f02a22d50ca9b06f68fb3b697d045e",
+    "owner_workflow_blob": "63fbca45dc1aef72e09f75e92fa45c5a9c37fc25",
+    "owner_windows_guard_sha256": "59ab9d3191ba7c6c67cb078e9e9c81c155be6b263d00db48a20b74f5df350277",
+    "build": {
+      "bootstrap": "Apache Maven 3.9.16",
+      "jdk": 27,
+      "goal": "-pl apache-maven -am package",
+      "exit": 0,
+      "tests_executed": false,
+      "spotless_skipped": true,
+      "reactor_success_count": 45
+    },
+    "actual_unpacked_guards": [
+      {
+        "jdk": 17,
+        "gate_result": "PASS: packaged Windows Maven 4.2.0-SNAPSHOT full and quiet version banners",
+        "exit": 0,
+        "powershell": "5.1.26100.10248"
+      },
+      {
+        "jdk": 21,
+        "gate_result": "PASS: packaged Windows Maven 4.2.0-SNAPSHOT full and quiet version banners",
+        "exit": 0,
+        "powershell": "5.1.26100.10248"
+      },
+      {
+        "jdk": 27,
+        "gate_result": "PASS: packaged Windows Maven 4.2.0-SNAPSHOT full and quiet version banners",
+        "exit": 0,
+        "powershell": "5.1.26100.10248"
+      }
+    ],
+    "actual_quoted_maven_jdk27_validate": {
+      "real_exit": 0,
+      "version_banner_exact_count": 1,
+      "validation": "BUILD SUCCESS",
+      "quoted_repository": true,
+      "log_sha256": "1b10529963f6114b4f8c388d117342730c68210ea532397439b2e5c5070960e5"
+    }
+  },
+  "package_receipt_sha256": "84fe112812a6d6d643f40806e7940c08b1a28dcf1893e22245f114d6178b39f3",
+  "measurements": {
+    "receipt_sha256": "cedae0758c73a5a696a2aa0a78110bbda969abdb7830ebc74ad3eb3a8451dc60",
+    "reported_elapsed_seconds": 559,
+    "observed_maven_jvm_cpu_seconds_lower_bound": 454.671875,
+    "observed_maven_jvm_peak_working_set_bytes": 2904195072,
+    "scope": "Root package JVM sampled during execution. The CPU total is a lower bound and dependent JVM processes are outside these samples."
+  },
+  "actual_maven4_verify": {
+    "operator_sha256": "f4b7f59fdd5d2d4b1d8af4937ffe1d2fe7584784126d13b9ce9aaddf52cdd687",
+    "result_receipt_sha256": "bccebc708d4b5d34619ff9d28a6a0ce63dc6fd25e1c57716c86b11a6fed73a3a",
+    "case_evidence": [
+      {
+        "case": "success",
+        "maven_exit": 0,
+        "actual_tests": 2,
+        "javac_parse_events": 4,
+        "invocation_sha256": "1dd2d8e476236343534bea8e4857ac028739548510d5795d14fc7779dbb6f046",
+        "original_log_sha256": "8ac117ecadd346ef50206855bef4df0653131cd66969afe8a43edad8ce4f4bf5",
+        "review_receipt_sha256": "02e45b34d629bdadaa37d5852ed0d5945a32d7afd4126b1aa9f55768db9b8159",
+        "wall_seconds": 22.871
+      },
+      {
+        "case": "failure",
+        "maven_exit": 1,
+        "actual_tests": 2,
+        "javac_parse_events": 4,
+        "invocation_sha256": "086c4b96c61dad5010e31c02f2e12d8edfeef6b1a0999ccf5ae3d7b539142fc4",
+        "original_log_sha256": "b19f51c548e52a18bda7b83113436e96e20ce8947cc51ee3bd06014232687ec6",
+        "review_receipt_sha256": "88b4d221f4e8576493ac322c3cbe80ccd94db24caf1c53d62d6c23621e43692d",
+        "wall_seconds": 20.866
+      }
+    ],
+    "scope": "Two distinct regular Maven verify builds with the trusted Java review hook. Tests executed in both. The Maven exit code and exact raw log govern the review."
+  },
+  "unchanged_maven3_authority": {
+    "comparison_sha256": "9355659267d22e85220517cae156eb1df1f35d69056efcc258544ae093f5b2b8",
+    "authority_checks": [
+      {
+        "case": "success",
+        "maven_exit": 0,
+        "review_status": "available"
+      },
+      {
+        "case": "failure",
+        "maven_exit": 1,
+        "review_status": "available"
+      },
+      {
+        "case": "refused-junction",
+        "maven_exit": 0,
+        "review_status": "unavailable"
+      }
+    ]
+  },
+  "native_extension_scope": "The shipped native selective compiler guard admits Maven 3.9.11 with Java 21 and the qualified plugin/settings. Maven 4 ordinary compilation qualified here."
+}
