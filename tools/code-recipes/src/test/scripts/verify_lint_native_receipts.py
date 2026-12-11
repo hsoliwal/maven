@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import pathlib
+import re
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -16,7 +17,10 @@ import xml.etree.ElementTree as ET
 REWRITE = 'org.apache.maven.recipes.LintAllReportConservationRecipeTest'
 CONSERVATION = 'org.apache.maven.cling.invoker.mvn.LintAllReportConservationTest'
 INVOKER = 'org.apache.maven.cling.invoker.mvn.LintAllInvokerTest'
-MARKER = 'PASS: 125 report conservation and path cases; no full Maven invocation or producer freshness proof'
+REQUIRED_DIRECT_ASSERTIONS = 125
+MARKER_SUFFIX = ' report conservation and path cases; no full Maven invocation or producer freshness proof'
+MARKER = f'PASS: {REQUIRED_DIRECT_ASSERTIONS}' + MARKER_SUFFIX
+MARKER_PATTERN = re.compile(r'PASS: ([0-9]{1,9})' + re.escape(MARKER_SUFFIX))
 EXPECTED = {
     REWRITE: ('tools/code-recipes', (
         'producesExactSourceBoundReportReaderPostimage',
@@ -28,6 +32,7 @@ EXPECTED = {
         'withoutLintAllNothingChanges')),
 }
 REPORT_DIRS = ('surefire-reports', 'test-results-surefire')
+MAX_CONSERVATION_OUTPUT_BYTES = 2 * 1024 * 1024
 
 
 def report_paths(root, name):
@@ -36,20 +41,55 @@ def report_paths(root, name):
             for folder in REPORT_DIRS]
 
 
+def conservation_output_paths(root):
+    return [path.with_name(CONSERVATION + '-output.txt')
+            for path in report_paths(root, CONSERVATION)]
+
+
 def present(path):
     return path.exists() or path.is_symlink()
 
 
 def prepare(root):
     """Refuse pre-existing named reports rather than delete historical evidence."""
-    stale = [str(p.relative_to(root)) for name in EXPECTED
-             for p in report_paths(root, name) if present(p)]
+    paths = [p for name in EXPECTED for p in report_paths(root, name)]
+    paths.extend(conservation_output_paths(root))
+    stale = [str(p.relative_to(root)) for p in paths if present(p)]
     if stale:
         raise ValueError('pre-existing named native reports: ' + ', '.join(stale))
 
 
 def case_name(name):
     return name[:-2] if name.endswith('()') else name
+
+
+def conservation_output(root, report, result):
+    # Original Maven parent sets maven.test.redirectTestOutputToFile=true.
+    # Surefire emits the class's redirected console stream beside its XML.
+    candidates = [p for p in conservation_output_paths(root) if present(p)]
+    if not candidates:
+        return []
+    expected = report.with_name(CONSERVATION + '-output.txt')
+    problems = result['problems']
+    if candidates != [expected]:
+        problems.append('unexpected or duplicate redirected conservation output')
+        return []
+    if expected.is_symlink() or not expected.is_file() or not expected.resolve().is_relative_to(root.resolve()):
+        problems.append('redirected conservation output is not a regular local file')
+        return []
+    try:
+        with expected.open('rb') as stream:
+            raw = stream.read(MAX_CONSERVATION_OUTPUT_BYTES + 1)
+        if len(raw) > MAX_CONSERVATION_OUTPUT_BYTES:
+            problems.append('redirected conservation output exceeds byte budget')
+            return []
+        lines = raw.decode('utf-8').splitlines()
+    except (OSError, UnicodeDecodeError):
+        problems.append('unreadable redirected conservation output')
+        return []
+    result['regression_output_path'] = str(expected.relative_to(root))
+    result['regression_output_sha256'] = hashlib.sha256(raw).hexdigest()
+    return lines
 
 
 def inspect(root, name):
@@ -91,8 +131,21 @@ def inspect(root, name):
     if name == CONSERVATION:
         lines = [line.strip() for node in suite.iter('system-out')
                  for line in (node.text or '').splitlines()]
-        result['regression_marker_count'] = lines.count(MARKER)
-        if lines.count(MARKER) != 1 or any(line.startswith('SKIP ') for line in lines):
+        redirected = [line.strip() for line in conservation_output(root, path, result)]
+        streams = {'xml_system_out': lines, 'surefire_redirected_output': redirected}
+        markers = {key: [match for line in stream if (match := MARKER_PATTERN.fullmatch(line))]
+                   for key, stream in streams.items()}
+        assertions = {key: [int(match.group(1)) for match in matches] for key, matches in markers.items()}
+        skip_counts = {key: sum(line.startswith('SKIP ') for line in stream)
+                       for key, stream in streams.items()}
+        footers = [[match.group(0) for match in matches] for matches in markers.values() if matches]
+        # Surefire may report the same footer in both channels. Each channel
+        # that contains a footer must independently have the exact single footer.
+        exact = bool(footers) and all(values == [MARKER] for values in footers)
+        result['regression_observed_assertion_counts'] = assertions
+        result['regression_skip_counts'] = skip_counts
+        result['regression_marker_count'] = int(exact)
+        if not exact or any(skip_counts.values()):
             problems.append('required 125-case direct regression receipt absent or skipped')
     if not problems:
         result['status'] = 'PASS'
@@ -105,7 +158,7 @@ def verify(root, head, prepare_outcome, rewrite_outcome, cli_outcome):
     passed = all(x == 'success' for x in outcomes.values()) and all(s['status'] == 'PASS' for s in suites)
     return {'schema': 'm3-lint-native-test-receipt-v1', 'head': head,
             'native_step_outcomes': outcomes, 'required_junit_cases': sum(len(x[1]) for x in EXPECTED.values()),
-            'required_direct_regression_assertions': 125, 'suites': suites,
+            'required_direct_regression_assertions': REQUIRED_DIRECT_ASSERTIONS, 'suites': suites,
             'status': 'PASS' if passed else 'FAIL',
             'scope': 'named native lint tests only; not full repository or release admission'}
 
@@ -200,6 +253,67 @@ class ReceiptTests(unittest.TestCase):
         self.all_fixtures()
         self.fixture(CONSERVATION, update=lambda s: setattr(s.find('.//system-out'), 'text', 'SKIP link\n' + MARKER))
         self.check('FAIL')
+
+    def redirected_fixture(self, data=MARKER.encode('utf-8') + b'\n', *, alternate=False):
+        def no_inline_output(suite):
+            case = suite.find('testcase')
+            case.remove(case.find('system-out'))
+        self.fixture(CONSERVATION, alternate=alternate, update=no_inline_output)
+        path = conservation_output_paths(self.root)[int(alternate)]
+        path.write_bytes(data)
+        return path
+
+    def test_redirected_marker_binds_original_sidecar_hash(self):
+        self.all_fixtures()
+        report_paths(self.root, CONSERVATION)[0].unlink()
+        path = self.redirected_fixture(alternate=True)
+        result = self.check()
+        suite = next(s for s in result['suites'] if s['class'] == CONSERVATION)
+        self.assertEqual(1, suite['regression_marker_count'])
+        self.assertEqual(str(path.relative_to(self.root)), suite['regression_output_path'])
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), suite['regression_output_sha256'])
+
+    def test_stale_redirected_output_is_refused_even_without_xml(self):
+        path = conservation_output_paths(self.root)[1]
+        path.parent.mkdir(parents=True)
+        path.write_text(MARKER + '\n', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'pre-existing named native reports'):
+            prepare(self.root)
+
+    def test_matching_markers_from_mirrored_streams_are_one_receipt(self):
+        self.all_fixtures()
+        conservation_output_paths(self.root)[0].write_text(MARKER + '\n', encoding='utf-8')
+        result = self.check()
+        suite = next(s for s in result['suites'] if s['class'] == CONSERVATION)
+        self.assertEqual(1, suite['regression_marker_count'])
+        self.assertEqual({'xml_system_out': [125], 'surefire_redirected_output': [125]},
+                         suite['regression_observed_assertion_counts'])
+
+    def test_conflicting_or_duplicate_markers_in_streams_fail(self):
+        self.all_fixtures()
+        sidecar = conservation_output_paths(self.root)[0]
+        for data in (MARKER.replace('125', '108') + '\n', MARKER.replace('125', '00125') + '\n',
+                     (MARKER + '\n') * 2):
+            with self.subTest(reported=data[:12]):
+                sidecar.write_text(data, encoding='utf-8')
+                self.check('FAIL')
+
+    def test_redirects_in_both_report_directories_are_rejected(self):
+        self.all_fixtures()
+        self.redirected_fixture()
+        wrong = conservation_output_paths(self.root)[1]
+        wrong.parent.mkdir(parents=True, exist_ok=True)
+        wrong.write_text(MARKER + '\n', encoding='utf-8')
+        self.check('FAIL')
+
+    def test_redirected_partial_wrong_or_unreadable_marker_is_rejected(self):
+        self.all_fixtures()
+        for data in (MARKER.replace('125', '108').encode('utf-8'), b'\xff',
+                     ('SKIP link\n' + MARKER).encode('utf-8'),
+                     b'A' * (MAX_CONSERVATION_OUTPUT_BYTES + 1)):
+            with self.subTest(size=len(data), prefix=data[:12]):
+                self.redirected_fixture(data)
+                self.check('FAIL')
 
     def test_native_failure_not_overridden_by_xml(self):
         self.all_fixtures()
