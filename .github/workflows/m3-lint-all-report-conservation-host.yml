@@ -89,13 +89,80 @@ jobs:
           set -euo pipefail
           verifier=tools/code-recipes/src/test/scripts/verify_lint_native_receipts.py
           python3 "$verifier" --self-test
-          python3 "$verifier" --prepare
+          python3 "$verifier" --prepare \
+            --assertion-receipt "$RUNNER_TEMP/m3-report-conservation/DIRECT_ASSERTION_RECEIPT.tsv"
+      - name: Verify Maven Central endpoint model checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/m3-report-conservation"
+          pinned_models=(
+            'adc4a71c69260a49667c241d554ff4fd1679db0cec44da0badab8261e5ae9400 org/openrewrite/rewrite-bom/8.89.0/rewrite-bom-8.89.0.pom'
+            '5706e8f29a0a07f56efbbea4a0670793414194bb8d24d8143ba1e787a2f32856 org/junit/junit-bom/5.14.4/junit-bom-5.14.4.pom'
+            'cf9f5cddd094740deb8912cfe06ddeda81f8bd914779aa9037488c27d08fe7da org/apache/maven/maven-parent/50/maven-parent-50.pom'
+          )
+          official=https://repo.maven.apache.org/maven2
+          mirror=https://maven-central.storage-download.googleapis.com/maven2
+          printf 'endpoint\tartifact\thttp_status\texpected_sha256\tobserved_sha256\n' > "$evidence/CENTRAL_HTTPS.tsv"
+          selected=
+          official_mismatch=false
+          for endpoint in https://repo1.maven.org/maven2 "$official" "$mirror"; do
+            # Documented Central mirror, used only when neither canonical endpoint passed.
+            if [[ "$endpoint" == "$mirror" && -n "$selected" ]]; then
+              break
+            fi
+            ready=true
+            for model in "${pinned_models[@]}"; do
+              read -r expected artifact <<< "$model"
+              code="$(curl --disable --silent --connect-timeout 5 --max-time 10 --proto '=https' \
+                --max-filesize 131072 --output "$evidence/central-probe.pom" \
+                --write-out '%{http_code}' "$endpoint/$artifact")" || code=000
+              observed=-
+              if [[ "$code" == 200 ]]; then
+                observed="$(sha256sum "$evidence/central-probe.pom")"
+                observed="${observed%% *}"
+              fi
+              printf '%s\t%s\t%s\t%s\t%s\n' "$endpoint" "$artifact" "$code" "$expected" "$observed" \
+                >> "$evidence/CENTRAL_HTTPS.tsv"
+              if [[ "$observed" != "$expected" ]]; then
+                ready=false
+                if [[ "$endpoint" == "$official" && "$code" == 200 ]]; then
+                  official_mismatch=true
+                fi
+              fi
+            done
+            if [[ "$ready" == true && -z "$selected" ]]; then
+              selected="$endpoint"
+            fi
+          done
+          cat "$evidence/CENTRAL_HTTPS.tsv"
+          reason=all-pinned-models-matched-sha256
+          if [[ -z "$selected" ]]; then
+            if [[ "$official_mismatch" == true ]]; then
+              printf 'The standard endpoint returned a changed pinned Maven model.\n' >&2
+              exit 1
+            fi
+            selected="$official"
+            reason=standard-endpoint-after-incomplete-probes
+          fi
+          printf 'endpoint=%s\nreason=%s\n' "$selected" "$reason" | tee "$evidence/CENTRAL_SELECTION.txt"
+          cat > "$evidence/central-settings.xml" <<SETTINGS
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+            <mirrors>
+              <mirror>
+                <id>central-official-https</id>
+                <mirrorOf>central</mirrorOf>
+                <url>$selected</url>
+              </mirror>
+            </mirrors>
+          </settings>
+          SETTINGS
       - name: Execute the actual OpenRewrite Maven recipe test on exact source
         id: rewrite
         shell: bash
         run: |
           set -euo pipefail
-          mvn -B -ntp -f tools/code-recipes/pom.xml \
+          mvn -B -ntp -C -s "$RUNNER_TEMP/m3-report-conservation/central-settings.xml" -f tools/code-recipes/pom.xml \
             -Dtest=LintAllReportConservationRecipeTest test \
             2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/REWRITE_TEST.log"
       - name: Compile Maven CLI and execute full original test closure
@@ -105,7 +172,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mvn -B -ntp -pl impl/maven-cli -am test \
+          export M3_LINT_JUNIT_ASSERTION_RECEIPT="$RUNNER_TEMP/m3-report-conservation/DIRECT_ASSERTION_RECEIPT.tsv"
+          mvn -B -ntp -C -s "$RUNNER_TEMP/m3-report-conservation/central-settings.xml" -pl impl/maven-cli -am test \
             2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/MAVEN_CLI_TESTS.log"
       - name: Conserve exact named native JUnit receipts
         if: always()
@@ -120,6 +188,7 @@ jobs:
             --head "$(git rev-parse HEAD)" \
             --prepare-outcome "$PREPARE_OUTCOME" --rewrite-outcome "$REWRITE_OUTCOME" \
             --cli-outcome "$CLI_OUTCOME" \
+            --assertion-receipt "$RUNNER_TEMP/m3-report-conservation/DIRECT_ASSERTION_RECEIPT.tsv" \
             --output "$RUNNER_TEMP/m3-report-conservation/NATIVE_TEST_RECEIPT.json"
       - name: Publish no artifacts beyond review-only CI receipts
         if: always()
@@ -132,6 +201,8 @@ jobs:
             ${{ runner.temp }}/m3-report-conservation/*.log
             ${{ runner.temp }}/m3-report-conservation/*.txt
             ${{ runner.temp }}/m3-report-conservation/NATIVE_TEST_RECEIPT.json
+            ${{ runner.temp }}/m3-report-conservation/DIRECT_ASSERTION_RECEIPT.tsv
+            ${{ runner.temp }}/m3-report-conservation/CENTRAL_HTTPS.tsv
             ${{ runner.temp }}/m3-report-conservation/replayed-relative-path.java
             ${{ runner.temp }}/m3-report-conservation/replayed-test-header.java
             ${{ runner.temp }}/m3-report-conservation/replayed-scope-conservation.java

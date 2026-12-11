@@ -33,6 +33,11 @@ EXPECTED = {
 }
 REPORT_DIRS = ('surefire-reports', 'test-results-surefire')
 MAX_CONSERVATION_OUTPUT_BYTES = 2 * 1024 * 1024
+DIRECT_RECEIPT_PATTERN = re.compile(
+    r'schema\tm3-lint-junit-assertions-v1\nclass\t' + re.escape(CONSERVATION) +
+    r'\nmethod\tcatchesLossyFilteredOrStaleDiagnosticReceipts\n'
+    r'assertions\t(0|[1-9][0-9]{0,4})\nskipped_groups\t(0|[1-9][0-9]{0,4})\n')
+MAX_DIRECT_RECEIPT_BYTES = 512
 
 
 def report_paths(root, name):
@@ -50,13 +55,15 @@ def present(path):
     return path.exists() or path.is_symlink()
 
 
-def prepare(root):
+def prepare(root, assertion_receipt=None):
     """Refuse pre-existing named reports rather than delete historical evidence."""
     paths = [p for name in EXPECTED for p in report_paths(root, name)]
     paths.extend(conservation_output_paths(root))
     stale = [str(p.relative_to(root)) for p in paths if present(p)]
     if stale:
         raise ValueError('pre-existing named native reports: ' + ', '.join(stale))
+    if assertion_receipt is not None and present(assertion_receipt):
+        raise ValueError('pre-existing direct assertion receipt')
 
 
 def case_name(name):
@@ -92,7 +99,28 @@ def conservation_output(root, report, result):
     return lines
 
 
-def inspect(root, name):
+def read_assertion_receipt(path, result):
+    if not path.is_file() or path.is_symlink():
+        result['problems'].append('missing or non-regular direct assertion receipt')
+        return False
+    try:
+        with path.open('rb') as stream:
+            raw = stream.read(MAX_DIRECT_RECEIPT_BYTES + 1)
+        match = DIRECT_RECEIPT_PATTERN.fullmatch(raw.decode('ascii').replace('\r\n', '\n'))
+    except (OSError, UnicodeDecodeError):
+        result['problems'].append('unreadable direct assertion receipt')
+        return False
+    if not match or len(raw) > MAX_DIRECT_RECEIPT_BYTES:
+        result['problems'].append('malformed direct assertion receipt')
+        return False
+    assertions, skipped = (int(value) for value in match.groups())
+    result['regression_direct_receipt'] = {
+        'assertions': assertions, 'skipped_groups': skipped, 'sha256': hashlib.sha256(raw).hexdigest(),
+    }
+    return assertions == REQUIRED_DIRECT_ASSERTIONS and skipped == 0
+
+
+def inspect(root, name, assertion_receipt=None):
     _, expected = EXPECTED[name]
     result = {'class': name, 'required_cases': list(expected), 'status': 'FAIL', 'problems': []}
     paths = [p for p in report_paths(root, name) if present(p)]
@@ -141,20 +169,21 @@ def inspect(root, name):
         footers = [[match.group(0) for match in matches] for matches in markers.values() if matches]
         # Surefire may report the same footer in both channels. Each channel
         # that contains a footer must independently have the exact single footer.
-        exact = bool(footers) and all(values == [MARKER] for values in footers)
+        console_consistent = all(values == [MARKER] for values in footers)
+        asserted = bool(footers) if assertion_receipt is None else read_assertion_receipt(assertion_receipt, result)
         result['regression_observed_assertion_counts'] = assertions
         result['regression_skip_counts'] = skip_counts
-        result['regression_marker_count'] = int(exact)
-        if not exact or any(skip_counts.values()):
+        result['regression_marker_count'] = int(bool(footers) and console_consistent)
+        if not asserted or not console_consistent or any(skip_counts.values()):
             problems.append('required 125-case direct regression receipt absent or skipped')
     if not problems:
         result['status'] = 'PASS'
     return result
 
 
-def verify(root, head, prepare_outcome, rewrite_outcome, cli_outcome):
+def verify(root, head, prepare_outcome, rewrite_outcome, cli_outcome, assertion_receipt=None):
     outcomes = {'prepare': prepare_outcome, 'rewrite': rewrite_outcome, 'cli': cli_outcome}
-    suites = [inspect(root, name) for name in EXPECTED]
+    suites = [inspect(root, name, assertion_receipt) for name in EXPECTED]
     passed = all(x == 'success' for x in outcomes.values()) and all(s['status'] == 'PASS' for s in suites)
     return {'schema': 'm3-lint-native-test-receipt-v1', 'head': head,
             'native_step_outcomes': outcomes, 'required_junit_cases': sum(len(x[1]) for x in EXPECTED.values()),
@@ -188,10 +217,61 @@ class ReceiptTests(unittest.TestCase):
         for name in EXPECTED:
             self.fixture(name, alternate=name == INVOKER)
 
-    def check(self, expected='PASS', outcomes=('success', 'success', 'success')):
-        result = verify(self.root, 'fixture-head', *outcomes)
+    def check(self, expected='PASS', outcomes=('success', 'success', 'success'), *, assertion_receipt=None):
+        result = verify(self.root, 'fixture-head', *outcomes, assertion_receipt=assertion_receipt)
         self.assertEqual(expected, result['status'])
         return result
+
+    def direct_receipt(self, assertions=125, skipped=0):
+        receipt = self.root / 'direct-assertions.tsv'
+        receipt.write_bytes(
+            f'schema\tm3-lint-junit-assertions-v1\nclass\t{CONSERVATION}\n'
+            'method\tcatchesLossyFilteredOrStaleDiagnosticReceipts\n'
+            f'assertions\t{assertions}\nskipped_groups\t{skipped}\n'.encode('ascii'))
+        return receipt
+
+    def test_direct_receipt_accepts_empty_console_channels(self):
+        self.all_fixtures()
+        self.redirected_fixture(b'')
+        receipt = self.direct_receipt()
+        result = self.check(assertion_receipt=receipt)
+        suite = next(suite for suite in result['suites'] if suite['class'] == CONSERVATION)
+        self.assertEqual({'assertions': 125, 'skipped_groups': 0,
+                          'sha256': hashlib.sha256(receipt.read_bytes()).hexdigest()},
+                         suite['regression_direct_receipt'])
+        self.assertEqual({'xml_system_out': [], 'surefire_redirected_output': []},
+                         suite['regression_observed_assertion_counts'])
+        self.assertEqual(0, suite['regression_marker_count'])
+
+    def test_direct_receipt_remains_required_when_console_footer_exists(self):
+        self.all_fixtures()
+        missing = self.root / 'not-created.tsv'
+        self.check('FAIL', assertion_receipt=missing)
+        for count, skipped in ((108, 2), (125, 1), (124, 0), (126, 0)):
+            with self.subTest(count=count, skipped=skipped):
+                self.check('FAIL', assertion_receipt=self.direct_receipt(count, skipped))
+
+    def test_direct_receipt_rejects_wrong_producer_or_extra_records(self):
+        self.all_fixtures()
+        receipt = self.direct_receipt()
+        expected = receipt.read_bytes()
+        for invalid in (expected.replace(b'catchesLossy', b'wrongTest'), expected + expected,
+                        expected.replace(b'\t125\n', b'\t00125\n'), b'X' * 513, b'\xff'):
+            with self.subTest(invalid=invalid[:30]):
+                receipt.write_bytes(invalid)
+                self.check('FAIL', assertion_receipt=receipt)
+
+    def test_direct_receipt_keeps_the_named_junit_and_outcome_gates(self):
+        self.all_fixtures()
+        receipt = self.direct_receipt()
+        self.check('FAIL', ('success', 'success', 'failure'), assertion_receipt=receipt)
+        report_paths(self.root, CONSERVATION)[0].unlink()
+        self.check('FAIL', assertion_receipt=receipt)
+
+    def test_prepare_rejects_a_preexisting_direct_receipt(self):
+        receipt = self.direct_receipt()
+        with self.assertRaisesRegex(ValueError, 'pre-existing direct assertion receipt'):
+            prepare(self.root, receipt)
 
     def test_all_nine_named_cases_and_alternate_directory(self):
         self.all_fixtures()
@@ -338,6 +418,7 @@ def main():
     modes.add_argument('--verify', action='store_true')
     parser.add_argument('--root', type=pathlib.Path, default=pathlib.Path.cwd())
     parser.add_argument('--output', type=pathlib.Path)
+    parser.add_argument('--assertion-receipt', type=pathlib.Path)
     parser.add_argument('--head', default='')
     parser.add_argument('--prepare-outcome', default='')
     parser.add_argument('--rewrite-outcome', default='')
@@ -348,7 +429,7 @@ def main():
         return 0 if result.wasSuccessful() else 1
     if args.prepare:
         try:
-            prepare(args.root)
+            prepare(args.root, args.assertion_receipt)
         except ValueError as error:
             print(str(error))
             return 1
@@ -356,7 +437,8 @@ def main():
         return 0
     if not args.output or not args.head:
         parser.error('--verify requires --output and --head')
-    result = verify(args.root, args.head, args.prepare_outcome, args.rewrite_outcome, args.cli_outcome)
+    result = verify(args.root, args.head, args.prepare_outcome, args.rewrite_outcome, args.cli_outcome,
+                    args.assertion_receipt)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + '\n', encoding='utf-8')
     print('Named native lint-test receipt: ' + result['status'])
