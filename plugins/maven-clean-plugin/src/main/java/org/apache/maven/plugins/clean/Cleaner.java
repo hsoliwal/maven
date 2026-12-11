@@ -273,9 +273,9 @@ class Cleaner {
 
     private boolean isSymbolicLink(Path path) throws IOException {
         BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-        return attrs.isSymbolicLink()
-                // MCLEAN-93: NTFS junctions have isDirectory() and isOther() attributes set
-                || (attrs.isDirectory() && attrs.isOther());
+        // The caller has already established that this path resolves to a directory.
+        // MCLEAN-93: NTFS junctions report isOther(), but JDK 27 no longer also reports isDirectory().
+        return attrs.isSymbolicLink() || (attrs.isOther() && (ON_WINDOWS || attrs.isDirectory()));
     }
 
     /**
