@@ -1,0 +1,41 @@
+name: Dispatch exact Maven native qualification
+on:
+  push:
+    branches: ['codex/dispatch-maven-native-cea1f838']
+permissions: {}
+jobs:
+  dispatch:
+    if: ${{ github.repository == 'hsoliwal/maven' && github.event.before == 'cea1f83804d83206df01bc81a021323b5ad690dc' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Start the missing checks on the pinned master revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          expected='cea1f83804d83206df01bc81a021323b5ad690dc'
+          ref='codex/qualify-maven-cea1f838'
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)"
+          pinned="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$ref" --jq .object.sha)"
+          if [[ "$current" != "$expected" || "$pinned" != "$expected" ]]; then
+            echo "The source revision for this qualification has changed" >&2
+            exit 1
+          fi
+          workflows=(
+            m3-external-provider-state-admission.yml
+            m3db-exact-source-java17-preflight.yml
+            m3-cargo-gradle-real-evidence.yml
+            m3-cdt-gradle-real-evidence.yml
+            m3-eclipse-gradle-real-evidence.yml
+            m3-eclipse-language-spi-gradle-acceptance.yml
+            m3-projectdb-gradle-evidence.yml
+            m3-tycho-final-p2-gradle-evidence.yml
+          )
+          for workflow in "${workflows[@]}"; do
+            printf 'Dispatching %s at %s\n' "$workflow" "$expected"
+            gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "$ref"
+          done
