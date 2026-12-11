@@ -13,7 +13,7 @@ selection, OpenRewrite, M3DB or cache bug. Do not bypass the version check using
 `_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`, remove `<iostream>`, skip the native
 integration test or claim the older Clang 20 / MSVC 14.52 combination is qualified.
 
-The **opt-in, additive** `m3-llvm-windows-stl-compat.yml` workflow runs on
+The dedicated `m3-llvm-windows-stl-compat.yml` workflow runs on
 `windows-latest` and pins the separately obtained upstream host-toolchain
 LLVM **22.1.8**, rather than assuming whichever Clang is bundled on the runner.
 The preflight downloads the official full LLVM archive
@@ -37,11 +37,10 @@ production Maven Core, provider cache eligibility or the full Java CI matrix.
 
 The workflow entered `master` through PR #323 and its YAML was repaired by
 PR #334; PR #333 separately installed the pinned host toolchain in Java CI.
-Those merges did **not** supply a new Windows runtime qualification: the
-current GitHub Actions evidence remains unobserved. Keep subsequent proof
-changes in DRAFT/HOLD until the native job actually executes and retains its
-unskipped test evidence. Linux exact-source binaries and Windows upstream
-host packages remain distinct; neither can authorize native output-cache reuse.
+Those merges preceded the hosted runtime proof. Each reviewed master revision
+requires its own successful native job and retained test evidence. Source-built
+Linux and packaged Windows toolchains have separate admission receipts.
+Native output-cache reuse requires separate qualification.
 
 ## Read-only CI source-owner and trigger admission
 
@@ -79,9 +78,26 @@ after Windows native execution in both the isolated workflow and main Java CI.
 It rejects missing/altered tools, source-path substitutions and incomplete
 C++20 smoke proof records; its ordered six-digest post-run transcript is
 retained in `post-native-binary-identity.log` beside the original preflight
-receipt. Synthetic refusal tests are separate from the
-still-unrun Windows/MSVC acceptance. Main Java CI's earlier Java 27
-non-blocking policy remains a distinct unresolved gate.
+receipt. The source-contract refusal tests, real Windows/MSVC acceptance, and
+required Java 27 matrix jobs each retain their own verification results.
+
+## Windows external-provider state admission
+
+The December 11 Windows provider run reached the Clang 20.1.8 / MSVC 14.52
+`STL1000` error. The subsequent Visual Studio component lookup returned no
+installation for the MSVC 14.44 fallback. See the
+[Windows Java 21 provider job](https://github.com/hsoliwal/maven/actions/runs/48741686173/job/149835217678).
+
+The Windows Java 17 and 21 provider jobs use the shared LLVM 22.1.8
+preflight. It checks the archive digest before extraction and requires a real
+C++20 compile, link and execution with the runner's MSVC and Windows SDK.
+The original Maven provider `verify` and its build-cache/module-state
+assertion then run with the selected LLVM tools.
+
+After Maven runs, the shared receipt verifier checks the same six executable
+paths and digests. The provider artifact retains the Maven transcript, the
+preflight receipt, and the post-run identity transcript. Changes to either
+shared script trigger provider state admission.
 
 ## Exact provider-role CI invalidation — December 1, 2026
 
