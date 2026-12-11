@@ -1,0 +1,66 @@
+{
+  "schema": "m3.smart-builder.maven4-maintained-replay.v1",
+  "status": "PASS_SOURCE_BUILT_MAVEN4_MAINTAINED_REVISIONS_AND_INDEPENDENT_CLEAN",
+  "sourceBuiltMavenRevision": "9f43226161584a52cde9ea66d1274267efa0877f",
+  "sourceBuiltArchiveSha256": "57c0fb1903488030186b5194125bbc4deee64652dde1eb32212dd22b10eff0c5",
+  "nativeExtensionSha256": "669b8319d30c93551d21d2137008080b93599ebec5a5cd53e22dd7e2a3b14c3e",
+  "beforeRevision": "213e8fb2ee5300484298bb00dd6e9ab1b6cbff76",
+  "changedRevision": "77b800a283f9e5382f143d8eeb2935ab9132ae86",
+  "unchangedTrackedFiles": 207,
+  "changedPath": "tools/m3-polyglot-maven-plugin/src/test/java/io/synexia/maven/polyglot/ModuleStateDbContractTestMain.java",
+  "oldSourceSha256": "29ec3a55b5128bc90d7acbc78e79db0b1a7a230653192fe33d9cd8e9022b44c3",
+  "newSourceSha256": "36f942476263a233189241c595346e6d748739346dd7ec7c00efc96f2b0b263e",
+  "baselineNative": {
+    "testCompilerVersion": "3.14.1",
+    "testSourceParses": 46,
+    "originalNamedGates": 43,
+    "mavenJvmWallSeconds": 249.5574,
+    "mavenJvmCpuSeconds": 124.04688,
+    "mavenJvmPeakWorkingSetBytes": 1405452288,
+    "logSha256": "74ec2d2feb2975d4cd2a66efed63ae164a47ac794a4cf55e4a8f3fb3b6d8569b"
+  },
+  "changedNative": {
+    "testCompilerVersion": "3.14.1",
+    "testSourceParses": 1,
+    "originalNamedGates": 43,
+    "mavenJvmWallSeconds": 240.8856,
+    "mavenJvmCpuSeconds": 77.875,
+    "mavenJvmPeakWorkingSetBytes": 894054400,
+    "logSha256": "d87deac9e1e904695cb1340c3619044b2099b99f420ad90c17ba2a173eb7d262"
+  },
+  "changedIndependentStock": {
+    "testCompilerVersion": "3.14.1",
+    "testSourceParses": 46,
+    "originalNamedGates": 43,
+    "mavenJvmWallSeconds": 216.8312,
+    "mavenJvmCpuSeconds": 101.59375,
+    "mavenJvmPeakWorkingSetBytes": 1171120128,
+    "logSha256": "1b3f67e48f9d409b1a286d6b1fe94674c58a0faa524bc99d418c46314379046a"
+  },
+  "nativeTypedComparison": {
+    "catalogueSha256A": "9d7bf3cbb9e821b41c42f37f4a38e530e8203f821b25b43cf3832e15343ec385",
+    "catalogueSha256B": "8df75b6d609c1d6acf3011fd2d9f8eb0e69f365f53342cecdef588de762a2941",
+    "closuresInBothGenerations": 1,
+    "contextSha256": "d5f699bb098418120f2da62277460746dccb65149d859d495c38e68b303821cf",
+    "dependencyRowsA": 3634,
+    "dependencyRowsB": 3638,
+    "logSha256": "fabc40ae95e573e2d4903f282eb1d4b54e06cd8b4cf3f945c92bd73d1540b64f",
+    "replacedClassIdentities": 2,
+    "sourceMembership": 46,
+    "status": "PASS_INDEPENDENT_TYPED_NATIVE_COMPARISON",
+    "unchangedClassIdentities": 87,
+    "unchangedDependencyRows": 3426,
+    "unchangedOpaqueSources": 9,
+    "unchangedStampedSources": 36
+  },
+  "unchangedFactsReused": 45,
+  "factsRecomputed": 1,
+  "testSourceCompilationsAvoided": 45,
+  "byteIdenticalProducts": 277,
+  "receiptSha256": {
+    "directMeasurement": "389ccb5029aae7d20ab848b61a7ab50b282c03b2b0e8ff78ec988b7f26fa3658",
+    "typedAudit": "c8e0c8243dd2cecbae20ef65e7c259ea5b1a11b3a4f2df6ca97572179fba3d6b",
+    "driverLaunch": "9fa3cfb5f0eec97c55365b60e1b17b49ab462a9903e02a327a88477171152403",
+    "driverTerminal": "ce30ef5e9eb4e16dfc1ed59580665b1f7ed4dc009677b751c00cfa86fa21968d"
+  }
+}
