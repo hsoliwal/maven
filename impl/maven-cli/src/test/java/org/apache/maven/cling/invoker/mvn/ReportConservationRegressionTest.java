@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Properties;
+import java.util.function.Consumer;
 
 import org.apache.maven.execution.BuildSuccess;
 import org.apache.maven.execution.DefaultMavenExecutionRequest;
@@ -46,6 +47,11 @@ public final class ReportConservationRegressionTest {
     private ReportConservationRegressionTest() {}
 
     public static void main(String[] args) throws Exception {
+        run(System.out::println);
+    }
+
+    static synchronized void run(Consumer<String> receipt) throws Exception {
+        passed = 0;
         Path root = Files.createTempDirectory("lint-conservation-regression-");
         try {
             Path build = Files.createDirectories(root.resolve("target"));
@@ -135,11 +141,11 @@ public final class ReportConservationRegressionTest {
             testReportHeaderAdmission(root, lint);
             scopeConservation(root, lint);
             testCounterConservation(root, lint);
-            receiptDirectoryAdmission(root);
+            receiptDirectoryAdmission(root, receipt);
             boundedReceiptReading(root);
-            publicationBoundaries(root);
+            publicationBoundaries(root, receipt);
             reactorConservation(root);
-            System.out.println("PASS: " + passed
+            receipt.accept("PASS: " + passed
                     + " report conservation and path cases; no full Maven invocation or producer freshness proof");
         } finally {
             try (var walk = Files.walk(root)) {
@@ -549,7 +555,7 @@ public final class ReportConservationRegressionTest {
     }
 
     /** Absent optional receipts differ from invalid final directory entries. */
-    private static void receiptDirectoryAdmission(Path root) throws Exception {
+    private static void receiptDirectoryAdmission(Path root, Consumer<String> receipt) throws Exception {
         Path build = Files.createDirectory(root.resolve("receipt-directory-case"));
         Path directory = build.resolve("lint-all");
         checkDirectory(root, build, "NO_LINT_DATA", false, "absent receipt directory");
@@ -567,7 +573,7 @@ public final class ReportConservationRegressionTest {
                     && !(unavailable instanceof UnsupportedOperationException)) {
                 throw unavailable;
             }
-            System.out.println("SKIP receipt-directory links: link creation unavailable");
+            receipt.accept("SKIP receipt-directory links: link creation unavailable");
             return;
         }
         checkDirectory(root, build, "INVALID_RECEIPT", true, "linked empty receipt directory");
@@ -628,7 +634,7 @@ public final class ReportConservationRegressionTest {
     }
 
     /** Publication must not follow final directory or report-file links. */
-    private static void publicationBoundaries(Path root) throws Exception {
+    private static void publicationBoundaries(Path root, Consumer<String> receipt) throws Exception {
         Path base = root.resolve("publication");
         MavenProject top = project(base, "publish", "target");
         Path directory = base.resolve("target/lint-all");
@@ -660,7 +666,7 @@ public final class ReportConservationRegressionTest {
                     && !(unavailable instanceof UnsupportedOperationException)) {
                 throw unavailable;
             }
-            System.out.println("SKIP report publication links: link creation unavailable");
+            receipt.accept("SKIP report publication links: link creation unavailable");
             return;
         }
         warnings.clear();

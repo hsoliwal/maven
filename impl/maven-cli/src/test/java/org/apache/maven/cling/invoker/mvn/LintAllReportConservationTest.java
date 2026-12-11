@@ -18,12 +18,26 @@
  */
 package org.apache.maven.cling.invoker.mvn;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 
-/** Runs the source-bound 20-case report-reconciliation fixture under Maven's real JUnit test runner. */
+/** Runs the source-bound report-reconciliation fixtures under Surefire. */
 class LintAllReportConservationTest {
     @Test
     void catchesLossyFilteredOrStaleDiagnosticReceipts() throws Exception {
-        ReportConservationRegressionTest.main(new String[0]);
+        String destination = System.getenv("M3_LINT_CONSERVATION_RECEIPT");
+        if (destination == null) {
+            ReportConservationRegressionTest.main(new String[0]);
+            return;
+        }
+
+        List<String> receipt = new ArrayList<>();
+        ReportConservationRegressionTest.run(receipt::add);
+        Files.write(Path.of(destination), receipt, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
     }
 }

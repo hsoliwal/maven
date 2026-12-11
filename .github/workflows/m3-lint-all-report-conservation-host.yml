@@ -105,6 +105,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export M3_LINT_CONSERVATION_RECEIPT="$PWD/impl/maven-cli/target/lint-all-conservation-evidence.txt"
           mvn -B -ntp -pl impl/maven-cli -am test \
             2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/MAVEN_CLI_TESTS.log"
       - name: Conserve exact named native JUnit receipts
@@ -116,11 +117,12 @@ jobs:
           CLI_OUTCOME: ${{ steps.cli.outcome }}
         run: |
           set -euo pipefail
-          python3 tools/code-recipes/src/test/scripts/verify_lint_native_receipts.py --verify \
+          python3 tools/code-recipes/src/test/scripts/verify_lint_native_receipts.py --verify --require-direct-receipt \
             --head "$(git rev-parse HEAD)" \
             --prepare-outcome "$PREPARE_OUTCOME" --rewrite-outcome "$REWRITE_OUTCOME" \
             --cli-outcome "$CLI_OUTCOME" \
             --output "$RUNNER_TEMP/m3-report-conservation/NATIVE_TEST_RECEIPT.json"
+          cp impl/maven-cli/target/lint-all-conservation-evidence.txt "$RUNNER_TEMP/m3-report-conservation/"
       - name: Publish no artifacts beyond review-only CI receipts
         if: always()
         uses: actions/upload-artifact@v4

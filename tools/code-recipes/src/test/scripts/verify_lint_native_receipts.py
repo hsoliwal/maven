@@ -33,6 +33,8 @@ EXPECTED = {
 }
 REPORT_DIRS = ('surefire-reports', 'test-results-surefire')
 MAX_CONSERVATION_OUTPUT_BYTES = 2 * 1024 * 1024
+DIRECT_RECEIPT = pathlib.Path('impl/maven-cli/target/lint-all-conservation-evidence.txt')
+MAX_DIRECT_RECEIPT_BYTES = 4096
 
 
 def report_paths(root, name):
@@ -54,6 +56,7 @@ def prepare(root):
     """Refuse pre-existing named reports rather than delete historical evidence."""
     paths = [p for name in EXPECTED for p in report_paths(root, name)]
     paths.extend(conservation_output_paths(root))
+    paths.append(root / DIRECT_RECEIPT)
     stale = [str(p.relative_to(root)) for p in paths if present(p)]
     if stale:
         raise ValueError('pre-existing named native reports: ' + ', '.join(stale))
@@ -92,7 +95,30 @@ def conservation_output(root, report, result):
     return lines
 
 
-def inspect(root, name):
+def direct_receipt(root, result):
+    path = root / DIRECT_RECEIPT
+    problems = result['problems']
+    if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
+        problems.append('direct conservation receipt is missing or is not a regular local file')
+        return []
+    try:
+        with path.open('rb') as stream:
+            raw = stream.read(MAX_DIRECT_RECEIPT_BYTES + 1)
+        if len(raw) > MAX_DIRECT_RECEIPT_BYTES:
+            problems.append('direct conservation receipt exceeds byte budget')
+            return []
+        lines = raw.decode('utf-8').splitlines()
+    except (OSError, UnicodeDecodeError):
+        problems.append('unreadable direct conservation receipt')
+        return []
+    result['direct_receipt_path'] = DIRECT_RECEIPT.as_posix()
+    result['direct_receipt_sha256'] = hashlib.sha256(raw).hexdigest()
+    if lines != [MARKER]:
+        problems.append('direct conservation receipt does not prove exactly 125 cases and zero skips')
+    return lines
+
+
+def inspect(root, name, require_direct=False):
     _, expected = EXPECTED[name]
     result = {'class': name, 'required_cases': list(expected), 'status': 'FAIL', 'problems': []}
     paths = [p for p in report_paths(root, name) if present(p)]
@@ -133,6 +159,8 @@ def inspect(root, name):
                  for line in (node.text or '').splitlines()]
         redirected = [line.strip() for line in conservation_output(root, path, result)]
         streams = {'xml_system_out': lines, 'surefire_redirected_output': redirected}
+        if require_direct:
+            streams['direct_test_receipt'] = direct_receipt(root, result)
         markers = {key: [match for line in stream if (match := MARKER_PATTERN.fullmatch(line))]
                    for key, stream in streams.items()}
         assertions = {key: [int(match.group(1)) for match in matches] for key, matches in markers.items()}
@@ -152,9 +180,9 @@ def inspect(root, name):
     return result
 
 
-def verify(root, head, prepare_outcome, rewrite_outcome, cli_outcome):
+def verify(root, head, prepare_outcome, rewrite_outcome, cli_outcome, require_direct=False):
     outcomes = {'prepare': prepare_outcome, 'rewrite': rewrite_outcome, 'cli': cli_outcome}
-    suites = [inspect(root, name) for name in EXPECTED]
+    suites = [inspect(root, name, require_direct) for name in EXPECTED]
     passed = all(x == 'success' for x in outcomes.values()) and all(s['status'] == 'PASS' for s in suites)
     return {'schema': 'm3-lint-native-test-receipt-v1', 'head': head,
             'native_step_outcomes': outcomes, 'required_junit_cases': sum(len(x[1]) for x in EXPECTED.values()),
@@ -188,8 +216,8 @@ class ReceiptTests(unittest.TestCase):
         for name in EXPECTED:
             self.fixture(name, alternate=name == INVOKER)
 
-    def check(self, expected='PASS', outcomes=('success', 'success', 'success')):
-        result = verify(self.root, 'fixture-head', *outcomes)
+    def check(self, expected='PASS', outcomes=('success', 'success', 'success'), *, require_direct=False):
+        result = verify(self.root, 'fixture-head', *outcomes, require_direct=require_direct)
         self.assertEqual(expected, result['status'])
         return result
 
@@ -315,6 +343,45 @@ class ReceiptTests(unittest.TestCase):
                 self.redirected_fixture(data)
                 self.check('FAIL')
 
+    def test_dedicated_receipt_proves_run_with_empty_surefire_output(self):
+        self.all_fixtures()
+        self.redirected_fixture(b'')
+        path = self.root / DIRECT_RECEIPT
+        path.write_text(MARKER + '\n', encoding='utf-8')
+        result = self.check(require_direct=True)
+        suite = next(s for s in result['suites'] if s['class'] == CONSERVATION)
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), suite['direct_receipt_sha256'])
+        self.assertEqual({'xml_system_out': [], 'surefire_redirected_output': [], 'direct_test_receipt': [125]},
+                         suite['regression_observed_assertion_counts'])
+
+    def test_required_dedicated_receipt_never_falls_back_to_stdout(self):
+        self.all_fixtures()
+        self.check('FAIL', require_direct=True)
+
+    def test_incomplete_or_tampered_dedicated_receipt_refused(self):
+        self.all_fixtures()
+        path = self.root / DIRECT_RECEIPT
+        for payload in (b'', b'\xff', b'x' * (MAX_DIRECT_RECEIPT_BYTES + 1),
+                        (MARKER.replace('125', '108') + '\n').encode(),
+                        ('SKIP links\n' + MARKER + '\n').encode(),
+                        ((MARKER + '\n') * 2).encode()):
+            with self.subTest(size=len(payload), prefix=payload[:15]):
+                path.write_bytes(payload)
+                self.check('FAIL', require_direct=True)
+
+    def test_dedicated_receipt_cannot_override_failed_junit(self):
+        self.all_fixtures()
+        (self.root / DIRECT_RECEIPT).write_text(MARKER + '\n', encoding='utf-8')
+        self.fixture(CONSERVATION, update=lambda s: ET.SubElement(s.find('testcase'), 'failure'))
+        self.check('FAIL', require_direct=True)
+
+    def test_prepare_rejects_stale_dedicated_receipt(self):
+        path = self.root / DIRECT_RECEIPT
+        path.parent.mkdir(parents=True)
+        path.write_text(MARKER + '\n', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'lint-all-conservation-evidence.txt'):
+            prepare(self.root)
+
     def test_native_failure_not_overridden_by_xml(self):
         self.all_fixtures()
         for outcomes in [('failure', 'success', 'success'), ('success', 'failure', 'success'),
@@ -342,6 +409,7 @@ def main():
     parser.add_argument('--prepare-outcome', default='')
     parser.add_argument('--rewrite-outcome', default='')
     parser.add_argument('--cli-outcome', default='')
+    parser.add_argument('--require-direct-receipt', action='store_true')
     args = parser.parse_args()
     if args.self_test:
         result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(ReceiptTests))
@@ -356,10 +424,14 @@ def main():
         return 0
     if not args.output or not args.head:
         parser.error('--verify requires --output and --head')
-    result = verify(args.root, args.head, args.prepare_outcome, args.rewrite_outcome, args.cli_outcome)
+    result = verify(args.root, args.head, args.prepare_outcome, args.rewrite_outcome, args.cli_outcome,
+                    require_direct=args.require_direct_receipt)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + '\n', encoding='utf-8')
     print('Named native lint-test receipt: ' + result['status'])
+    for suite in result['suites']:
+        for problem in suite['problems']:
+            print(suite['class'] + ': ' + problem)
     return 0 if result['status'] == 'PASS' else 1
 
 
