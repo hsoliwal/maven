@@ -57,12 +57,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          log="$RUNNER_TEMP/m3-provider-state-${{ matrix.os }}-${{ matrix.java }}.log"
           bash tools/m3-polyglot-maven-plugin/scripts/retry-maven-central-429.sh \
             mvn --batch-mode --no-transfer-progress \
             -f tools/m3-polyglot-maven-plugin/pom.xml verify \
-            2>&1 | tee "$RUNNER_TEMP/m3-provider-state-${{ matrix.os }}-${{ matrix.java }}.log"
+            2>&1 | tee "$log"
           grep -Eq 'PASS: [0-9]+ build-cache/module-state integration checks' \
-            "$RUNNER_TEMP/m3-provider-state-${{ matrix.os }}-${{ matrix.java }}.log"
+            "$log"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            grep -F 'PASS: LLVM C17/C++20 compile/link/run' "$log"
+            grep -F 'PASS: LLVM IR llc object, clang link and native run' "$log"
+            grep -F 'PASS: Objective-C and both Objective-C++ spellings compile' "$log"
+            grep -E 'PASS: [1-9][0-9]* LLVM native integration assertions' "$log"
+          fi
       - name: Close six Windows LLVM tool identities after provider verification
         if: ${{ runner.os == 'Windows' && always() }}
         shell: pwsh
