@@ -91,38 +91,60 @@ jobs:
           python3 "$verifier" --self-test
           python3 "$verifier" --prepare \
             --assertion-receipt "$RUNNER_TEMP/m3-report-conservation/DIRECT_ASSERTION_RECEIPT.tsv"
-      - name: Probe the official Maven Central HTTPS endpoints
+      - name: Verify Maven Central endpoint model checksums
         shell: bash
         run: |
           set -euo pipefail
           evidence="$RUNNER_TEMP/m3-report-conservation"
-          artifacts=(
-            org/openrewrite/rewrite-bom/8.89.0/rewrite-bom-8.89.0.pom
-            org/junit/junit-bom/5.14.4/junit-bom-5.14.4.pom
-            org/apache/maven/maven-parent/50/maven-parent-50.pom
+          pinned_models=(
+            'adc4a71c69260a49667c241d554ff4fd1679db0cec44da0badab8261e5ae9400 org/openrewrite/rewrite-bom/8.89.0/rewrite-bom-8.89.0.pom'
+            '5706e8f29a0a07f56efbbea4a0670793414194bb8d24d8143ba1e787a2f32856 org/junit/junit-bom/5.14.4/junit-bom-5.14.4.pom'
+            'cf9f5cddd094740deb8912cfe06ddeda81f8bd914779aa9037488c27d08fe7da org/apache/maven/maven-parent/50/maven-parent-50.pom'
           )
-          printf 'endpoint\tartifact\thttp_status\n' > "$evidence/CENTRAL_HTTPS.tsv"
+          official=https://repo.maven.apache.org/maven2
+          mirror=https://maven-central.storage-download.googleapis.com/maven2
+          printf 'endpoint\tartifact\thttp_status\texpected_sha256\tobserved_sha256\n' > "$evidence/CENTRAL_HTTPS.tsv"
           selected=
-          for endpoint in https://repo1.maven.org/maven2 https://repo.maven.apache.org/maven2; do
+          official_mismatch=false
+          for endpoint in https://repo1.maven.org/maven2 "$official" "$mirror"; do
+            # Documented Central mirror, used only when neither canonical endpoint passed.
+            if [[ "$endpoint" == "$mirror" && -n "$selected" ]]; then
+              break
+            fi
             ready=true
-            for artifact in "${artifacts[@]}"; do
+            for model in "${pinned_models[@]}"; do
+              read -r expected artifact <<< "$model"
               code="$(curl --disable --silent --connect-timeout 5 --max-time 10 --proto '=https' \
-                --output /dev/null --write-out '%{http_code}' "$endpoint/$artifact")" || code=000
-              printf '%s\t%s\t%s\n' "$endpoint" "$artifact" "$code" >> "$evidence/CENTRAL_HTTPS.tsv"
-              if [[ "$code" != 200 ]]; then
+                --max-filesize 131072 --output "$evidence/central-probe.pom" \
+                --write-out '%{http_code}' "$endpoint/$artifact")" || code=000
+              observed=-
+              if [[ "$code" == 200 ]]; then
+                observed="$(sha256sum "$evidence/central-probe.pom")"
+                observed="${observed%% *}"
+              fi
+              printf '%s\t%s\t%s\t%s\t%s\n' "$endpoint" "$artifact" "$code" "$expected" "$observed" \
+                >> "$evidence/CENTRAL_HTTPS.tsv"
+              if [[ "$observed" != "$expected" ]]; then
                 ready=false
+                if [[ "$endpoint" == "$official" && "$code" == 200 ]]; then
+                  official_mismatch=true
+                fi
               fi
             done
             if [[ "$ready" == true && -z "$selected" ]]; then
               selected="$endpoint"
             fi
           done
-          reason=all-pinned-probes-returned-200
+          cat "$evidence/CENTRAL_HTTPS.tsv"
+          reason=all-pinned-models-matched-sha256
           if [[ -z "$selected" ]]; then
-            selected=https://repo.maven.apache.org/maven2
+            if [[ "$official_mismatch" == true ]]; then
+              printf 'The standard endpoint returned a changed pinned Maven model.\n' >&2
+              exit 1
+            fi
+            selected="$official"
             reason=standard-endpoint-after-incomplete-probes
           fi
-          cat "$evidence/CENTRAL_HTTPS.tsv"
           printf 'endpoint=%s\nreason=%s\n' "$selected" "$reason" | tee "$evidence/CENTRAL_SELECTION.txt"
           cat > "$evidence/central-settings.xml" <<SETTINGS
           <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
