@@ -38,7 +38,8 @@ public final class BuildCacheStateContractTestMain {
             run(root, "build", true, cache).forEach(System.out::println);
             return;
         }
-        Path temporary = Files.createTempDirectory("m3-build-cache-state-");
+        // Resolve the platform temporary-directory alias before declaring provider input paths.
+        Path temporary = Files.createTempDirectory("m3-build-cache-state-").toRealPath();
         try {
             fusedInputFingerprintParity(temporary.resolve("fused"));
             portableRestoreAndLocalReceipt(temporary.resolve("portable"));
