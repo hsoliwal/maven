@@ -216,6 +216,11 @@ the Maven launcher before running an installed Smart Builder goal. The full
 version banner and the quiet `bin/mvn.cmd -qv` result use the version properties
 shipped in the ZIP. Java CI checks both entry points on each Windows JDK.
 
+The hosted native lint-all qualification gives the standalone Maven API tests
+the same checksum-verified Central mirror as the Maven launcher. The
+`CENTRAL_SELECTION.txt` receipt identifies the endpoint used for the full CLI
+test run.
+
 ## Scope boundaries and repository ownership
 
 `hsoliwal/maven` owns this opt-in plugin and plugin goal semantics. `hsoliwal/ChromeLLM` owns MCP stdio, lazy GGUF and JNI providers. `hsoliwal/dawn` and `hsoliwal/synexia-llmcpp` own native WebGPU components. `hsoliwal/com.synexia` owns reusable recipes, pattern evaluation and proof policy. Do not merge these contracts into a single mutable Maven Core file.

@@ -177,6 +177,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Standalone Maven tests read the runner user settings independently of the top-level -s.
+          install -D -m 600 "$RUNNER_TEMP/m3-report-conservation/central-settings.xml" "$HOME/.m2/settings.xml"
           export M3_LINT_JUNIT_ASSERTION_RECEIPT="$RUNNER_TEMP/m3-report-conservation/DIRECT_ASSERTION_RECEIPT.tsv"
           mvn -B -ntp -C -s "$RUNNER_TEMP/m3-report-conservation/central-settings.xml" -pl impl/maven-cli -am test \
             2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/MAVEN_CLI_TESTS.log"
