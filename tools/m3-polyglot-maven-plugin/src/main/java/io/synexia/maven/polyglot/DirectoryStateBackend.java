@@ -36,6 +36,10 @@ final class DirectoryStateBackend implements ModuleStateBackend {
     static final String ARTIFACT = "maven-module-build-state-v1";
     static final String KIND = "maven-module-state";
     private static final int MAX_ENTRIES = 16384;
+    private static final String TEST_CATALOGUE = "maven-test-compiler-catalogue-v1";
+    private static final String TEST_CATALOGUE_KIND = "maven-test-compiler-catalogue";
+    private static final int TEST_CATALOGUE_VERSION = 1;
+    private static final int MAX_TEST_CATALOGUE = 8 * 1024 * 1024;
 
     private final Path path;
     private final StateFiles files;
@@ -72,6 +76,27 @@ final class DirectoryStateBackend implements ModuleStateBackend {
 
     @Override
     public void write(byte[] image) throws IOException {
+        writeArtifact(ARTIFACT, KIND, M3DbModuleStore.VERSION, image);
+    }
+
+    byte[] readTestCatalogue() throws IOException {
+        check(false);
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null;
+        try (IndexStore store = engine.open(path)) {
+            if (!store.contains(TEST_CATALOGUE)) return null;
+            return checkedArtifact(store, TEST_CATALOGUE, TEST_CATALOGUE_KIND, TEST_CATALOGUE_VERSION,
+                    MAX_TEST_CATALOGUE);
+        }
+    }
+
+    void writeTestCatalogue(byte[] catalogue) throws IOException {
+        if (catalogue.length == 0 || catalogue.length > MAX_TEST_CATALOGUE) {
+            throw new IOException("invalid Maven test compiler catalogue size");
+        }
+        writeArtifact(TEST_CATALOGUE, TEST_CATALOGUE_KIND, TEST_CATALOGUE_VERSION, catalogue);
+    }
+
+    private void writeArtifact(String name, String kind, int version, byte[] image) throws IOException {
         // The native blob/ref implementation is append-only: overwritten refs
         // leave unreferenced blobs. Reclaim only a completely recognized layout
         // under the existing module lease; unknown donor layouts remain untouched.
@@ -80,18 +105,14 @@ final class DirectoryStateBackend implements ModuleStateBackend {
         M3DirectoryVacuum.compact(path);
         check(false);
         try (IndexStore store = engine.open(path)) {
-            store.write(ARTIFACT, KIND, M3DbModuleStore.VERSION, image);
+            store.write(name, kind, version, image);
         }
         // Read back before reclamation: a store that failed to publish the ref
         // cannot authorize deletion of the preceding live blob.
         byte[] published;
         try (IndexStore store = engine.open(path)) {
-            if (!store.contains(ARTIFACT)) throw new IOException("missing published M3DB module artifact");
-            IndexStore.Artifact artifact = store.read(ARTIFACT);
-            if (!KIND.equals(artifact.kind()) || artifact.version() != M3DbModuleStore.VERSION) {
-                throw new IOException("M3DB module artifact kind/version mismatch");
-            }
-            published = artifact.payload();
+            if (!store.contains(name)) throw new IOException("missing published M3DB module artifact");
+            published = checkedArtifact(store, name, kind, version, image.length);
         }
         if (published == null || !MessageDigest.isEqual(image, published)) {
             throw new IOException("module directory artifact publication mismatch");
@@ -100,6 +121,15 @@ final class DirectoryStateBackend implements ModuleStateBackend {
         // idempotent and deletes nothing when the runtime uses an unknown layout.
         M3DirectoryVacuum.compact(path);
         check(true);
+    }
+
+    private static byte[] checkedArtifact(IndexStore store, String name, String kind, int version, int max)
+            throws IOException {
+        IndexStore.Artifact artifact = store.read(name);
+        if (!kind.equals(artifact.kind()) || artifact.version() != version || artifact.payload().length > max) {
+            throw new IOException("M3DB module artifact kind/version or size mismatch");
+        }
+        return artifact.payload();
     }
 
     /** Bounds entry count and bytes, refuses links and special files, and forces every file when asked. */

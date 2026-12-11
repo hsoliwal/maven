@@ -179,6 +179,31 @@ database. The cache contains receipts, not a backup of build outputs: deleted ou
 Caching cannot infer network, time, nondeterminism or undeclared external file effects. Use explicit
 polyglot tasks for tools whose inputs fall outside the recognized Maven goal contracts.
 
+### Selective Java test compilation
+
+With both extension JARs and a native database engine available, opt in with
+
+```sh
+mvn -Dm3.lifecycle.incremental=true -Dm3.lifecycle.backend=m3db -Dm3.lifecycle.testCompilerDelta=true verify
+```
+
+The selective path supports Maven 3.9.11 on JDK 21 with maven-compiler-plugin
+3.14.1, the standard `default-testCompile` binding, and processor-free,
+non-modular UTF-8 test sources targeting Java 17 through `release=17`.
+Use the standard `src/test/java` and `target/test-classes` directories.
+
+A successful full test compilation seeds the native module catalogue with
+source digests, class ownership and resolved test dependencies. A later Maven
+process can reuse unchanged catalogue entries after a method-body edit and
+compile the edited sources and their affected test dependents in a staging
+directory. The extension verifies ownership before installing staged classes.
+The original full compiler handles unqualified input, missing or modified
+outputs, source additions and removals, and unsupported edits. Failures from
+the original compiler continue to fail the build.
+
+Surefire, Failsafe and other verification goals run with their original Maven
+configuration on every invocation. This option remains off by default.
+
 ### Executable acceptance
 
 `src/it/verify_module_state.py` builds a real two-module Java reactor in separate Maven processes using
