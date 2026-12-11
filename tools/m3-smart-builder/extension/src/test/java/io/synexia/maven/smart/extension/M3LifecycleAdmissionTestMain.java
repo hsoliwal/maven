@@ -28,6 +28,7 @@ import org.apache.maven.artifact.handler.DefaultArtifactHandler;
 import org.apache.maven.execution.DefaultMavenExecutionRequest;
 import org.apache.maven.execution.DefaultMavenExecutionResult;
 import org.apache.maven.execution.MavenSession;
+import org.apache.maven.lifecycle.LifecycleExecutionException;
 import org.apache.maven.model.Build;
 import org.apache.maven.model.Extension;
 import org.apache.maven.model.Model;
@@ -59,6 +60,7 @@ public final class M3LifecycleAdmissionTestMain {
             acceptsOnlyQualifiedGoalMetadata();
             selectiveTestCompilerSourceAdmission(temporary);
             refusesIncompleteSelectiveClassOutput(temporary);
+            cleansFailedSelectiveCompilerScratch(temporary);
             keepsOriginalPredecessorExecution(temporary);
             keepsFullCompilerPolicyOnPortableBackends(temporary);
             resolvesSelectiveCompilerDependencyCycles();
@@ -201,6 +203,63 @@ public final class M3LifecycleAdmissionTestMain {
         Path extraRollback = Files.createDirectories(fixture.resolve("rollback-extra"));
         refused(() -> installer.verifyAndInstall(extra, extraRollback), "additional unselected class refuses installation");
         check(inventory.equals(M3TestClassInventory.inspect(source, baseline)), "extra output leaves original classes unchanged");
+    }
+
+    private static void cleansFailedSelectiveCompilerScratch(Path temporary) throws Exception {
+        Fixture fixture = fixture(temporary, "test-delta-failed-compile");
+        Path source = Files.createDirectories(fixture.root().resolve("src/test/java"));
+        Path broken = Files.writeString(source.resolve("Broken.java"), "class Broken { int n() { return 1; } }\n");
+        Path build = Files.createDirectories(fixture.root().resolve("target"));
+        Path classes = Files.createDirectories(build.resolve("test-classes"));
+        var javac = ToolProvider.getSystemJavaCompiler();
+        check(javac != null && javac.run(null, null, null, "--release", "17", "-d", classes.toString(),
+                        broken.toString()) == 0, "compiled the previous Java 17 test class");
+        Path installed = classes.resolve("Broken.class");
+        String installedSha = compilerSha(installed);
+        Files.writeString(broken, "class Broken { int n() { return missing(); } }\n");
+        var goal = goal("maven-compiler-plugin", "3.14.1", "testCompile");
+        var original = goal.getConfiguration();
+        var evidence = new M3LifecycleFingerprint.TestCompileEvidence(
+                new M3LifecycleFingerprint.Evidence("a".repeat(64), 1, Files.size(broken)), "b".repeat(64),
+                List.of(new M3LifecycleFingerprint.TestJavaSource("src/test/java/Broken.java", Files.size(broken),
+                        compilerSha(broken))));
+        try (var state = ModuleStateDb.open(fixture.root(), "file")) {
+            var compiler = new M3SelectiveTestCompiler(fixture.session(), goal, fixture.root(), List.of(), List.of(),
+                    List.of(), state);
+            var plan = new M3SelectiveTestCompiler.Plan(null, Set.of("Broken.java"),
+                    new M3StagedTestOutputs(source, classes, Map.of("Broken.class", installedSha),
+                            List.of("Broken.java")));
+            for (boolean outputAlreadyRemoved : List.of(false, true)) {
+                var failure = new LifecycleExecutionException("staged javac failed");
+                try {
+                    compiler.execute(plan, evidence, execution -> {
+                        var configuration = execution.getConfiguration();
+                        Path spool = Path.of(configuration.getChild("compileSourceRoots").getChild(0).getValue());
+                        Path output = Path.of(configuration.getChild("outputDirectory").getValue());
+                        try (var diagnostics = java.io.OutputStream.nullOutputStream()) {
+                            check(javac.run(null, diagnostics, diagnostics, "--release", "17", "-d", output.toString(),
+                                            spool.resolve("Broken.java").toString()) != 0,
+                                    "real javac refuses the staged test source");
+                            if (outputAlreadyRemoved) Files.delete(output);
+                        } catch (IOException error) {
+                            throw new AssertionError(error);
+                        }
+                        throw failure;
+                    });
+                    throw new AssertionError("selective compiler swallowed the original failure");
+                } catch (LifecycleExecutionException actual) {
+                    check(actual == failure, "selective compiler preserves the original failure");
+                    check(actual.getSuppressed().length == (outputAlreadyRemoved ? 1 : 0),
+                            "scratch cleanup failure is suppressed on the original failure");
+                }
+                check(goal.getConfiguration() == original, "failed staged javac restores Maven's configuration");
+                check(compilerSha(installed).equals(installedSha), "failed javac preserves installed classes");
+                try (var paths = Files.list(build)) {
+                    check(paths.noneMatch(path -> path.getFileName().toString().startsWith("m3-test-")),
+                            "failed staged javac retires both compiler scratch directories");
+                }
+            }
+        }
     }
 
     private static void keepsOriginalPredecessorExecution(Path temporary) throws Exception {

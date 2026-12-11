@@ -1,0 +1,66 @@
+{
+  "schema": "m3.smart.selective-test-compiler-scratch-verification.v1",
+  "ownerBaseCommit": "d57d6a1e83a769727dbe0a871df6256fbe1e84a1",
+  "verifiedPostimages": {
+    "M3SelectiveTestCompiler.java": "92185d40433eb34b9ce48b824d62af7ff130b5bb",
+    "M3LifecycleAdmissionTestMain.java": "ac6abe697be69efed48b29b8e0db8bbc15f7552a"
+  },
+  "runtime": {
+    "maven": "3.9.11",
+    "mavenCompilerPlugin": "3.14.1",
+    "jdk": "21.0.12.1",
+    "javaRelease": 17,
+    "backend": "m3db native",
+    "extensionJarSha256": "85a880f45f2f6b7a9a31bb36cd5c1ef3abd3a219062a7c4332046a43473d078e"
+  },
+  "previousFailure": {
+    "mavenExit": 1,
+    "retainedSourceDirectories": 1,
+    "retainedClassesDirectories": 1,
+    "retainedSourceBytes": 18175
+  },
+  "ownerRegression": {
+    "originalAssertions": 228,
+    "addedRegressionExitBeforeFix": 1,
+    "fixedAssertions": 241,
+    "originalFailureAndMavenConfigurationPreserved": true,
+    "cleanupErrorsSuppressed": true
+  },
+  "realMavenReplay": {
+    "seedVerifyExit": 0,
+    "seedWallSeconds": 275.0767,
+    "installedOutputFilesByteIdenticalAfterEachFailure": 277,
+    "sourceRestoredAtOriginalTimestamp": true,
+    "failedAttempts": [
+      {
+        "attempt": 1,
+        "mavenExit": 1,
+        "javacDiagnostic": "cannot find symbol",
+        "gatesAfterCompile": 0,
+        "sourceAndClassesScratchDirectories": 0,
+        "wallSeconds": 10.1769,
+        "mavenJvmCpuSeconds": 34.875,
+        "mavenJvmPeakWorkingSetBytes": 495407104
+      },
+      {
+        "attempt": 2,
+        "mavenExit": 1,
+        "javacDiagnostic": "cannot find symbol",
+        "gatesAfterCompile": 0,
+        "sourceAndClassesScratchDirectories": 0,
+        "wallSeconds": 14.2375,
+        "mavenJvmCpuSeconds": 54.42188,
+        "mavenJvmPeakWorkingSetBytes": 548028416
+      }
+    ],
+    "unchangedNativeCatalogue": {
+      "sha256": "aaff4967622a52b21b10c74d31bf530f15a7fb590f2a0d354f623b3f875d098d",
+      "independentReopenJvms": 3,
+      "sources": 46,
+      "classes": 89,
+      "dependencyOccurrences": 3634
+    }
+  },
+  "nativeReplayReceiptSha256": "7673769ede3a5eb6a129dc32cafbe0ea1b64fb05286e2fb4384ff5fa138279c9",
+  "status": "PASS"
+}
