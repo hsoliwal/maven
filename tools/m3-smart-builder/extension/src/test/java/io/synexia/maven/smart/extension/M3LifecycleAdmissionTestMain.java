@@ -60,6 +60,7 @@ public final class M3LifecycleAdmissionTestMain {
             selectiveTestCompilerSourceAdmission(temporary);
             refusesIncompleteSelectiveClassOutput(temporary);
             keepsOriginalPredecessorExecution(temporary);
+            keepsFullCompilerPolicyOnPortableBackends(temporary);
             resolvesSelectiveCompilerDependencyCycles();
             checksOptionalEmptyGeneratedSourceInput(temporary);
             countsGeneratedSourcesInWholeInputObservation(temporary);
@@ -226,6 +227,61 @@ public final class M3LifecycleAdmissionTestMain {
             check(compilerEntries.size() - priorEntries == expectedEntries,
                     "only supported Maven descriptor identities permit selective compiler consideration");
         }
+    }
+
+    private static void keepsFullCompilerPolicyOnPortableBackends(Path temporary) throws Exception {
+        for (String backend : List.of("file", "embedded", "legacy")) {
+            verifyFullCompilerPolicy(temporary, backend, "default-descriptor", true, true);
+            verifyFullCompilerPolicy(temporary, backend, "unknown-predecessor", true, false);
+        }
+        verifyFullCompilerPolicy(temporary, "file", "default-descriptor", false, false);
+    }
+
+    private static void verifyFullCompilerPolicy(Path temporary, String backend, String preceding,
+            boolean enabled, boolean mustInvalidate) throws Exception {
+        Fixture fixture = fixture(temporary, "test-compiler-" + backend + "-" + preceding + "-" + enabled);
+        fixture.project().getModel().setPackaging("maven-plugin");
+        fixture.session().getUserProperties().setProperty("m3.lifecycle.incremental", "true");
+        fixture.session().getUserProperties().setProperty("m3.lifecycle.backend", backend);
+        fixture.session().getUserProperties().setProperty("m3.lifecycle.testCompilerDelta", Boolean.toString(enabled));
+        var repository = (DefaultRepositorySystemSession) fixture.session().getRepositorySession();
+        repository.setLocalRepositoryManager(new SimpleLocalRepositoryManagerFactory(new DefaultLocalPathComposer())
+                .newInstance(repository, new LocalRepository(Files.createDirectory(fixture.root().resolve("repo")).toFile())));
+        Path inventory = Files.createDirectories(fixture.root().resolve(
+                "target/maven-status/maven-compiler-plugin/testCompile/default-testCompile"));
+        Path inputList = Files.writeString(inventory.resolve("inputFiles.lst"), "prior source list");
+        Path createdList = Files.writeString(inventory.resolve("createdFiles.lst"), "prior owned outputs");
+        MojoExecution descriptor = goal("maven-plugin-plugin", "3.15.2", "descriptor");
+        MojoExecution predecessor = preceding.equals("default-descriptor") ? descriptor
+                : new MojoExecution(descriptor.getMojoDescriptor(), preceding, MojoExecution.Source.LIFECYCLE);
+        MojoExecution compiler = goal("maven-compiler-plugin", "3.14.1", "testCompile");
+        scalar(compiler, "proc", "none");
+        var plugin = compiler.getMojoDescriptor().getPluginDescriptor();
+        var binary = new DefaultArtifact("org.apache.maven.plugins", "maven-compiler-plugin", "3.14.1",
+                "compile", "jar", null, new DefaultArtifactHandler("jar"));
+        binary.setFile(Files.writeString(fixture.root().resolve("compiler.jar"), "sealed fixture artifact").toFile());
+        plugin.setPluginArtifact(binary);
+        plugin.setArtifacts(List.of());
+
+        var manager = (org.apache.maven.plugin.BuildPluginManager) java.lang.reflect.Proxy.newProxyInstance(
+                org.apache.maven.plugin.BuildPluginManager.class.getClassLoader(),
+                new Class<?>[] {org.apache.maven.plugin.BuildPluginManager.class}, (ignored, method, arguments) -> {
+                    if (method.getName().equals("getPluginRealm")) return null;
+                    throw new AssertionError("unexpected build-plugin invocation " + method.getName());
+                });
+        var strategy = new M3LifecycleExecutionStrategy(manager, null,
+                org.apache.maven.lifecycle.internal.MojoExecutor::new, null, null);
+        var ran = new ArrayList<MojoExecution>();
+        strategy.execute(List.of(predecessor, compiler), fixture.session(), execution -> {
+            ran.add(execution);
+            if (execution == compiler) {
+                check(Files.exists(inputList) != mustInvalidate,
+                        "portable backend full compiler checks source bytes for " + backend + "/" + preceding + "/" + enabled);
+            }
+        });
+        check(ran.equals(List.of(predecessor, compiler)), "portable backend retains both original Maven goals");
+        check(Files.readString(createdList).equals("prior owned outputs"),
+                "portable backend content check retains Maven compiler output ownership");
     }
 
     private static void resolvesSelectiveCompilerDependencyCycles() {
