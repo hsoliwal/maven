@@ -114,12 +114,13 @@ if "%_FLAG_ARG%"=="--val" set "IS_MAIN_OVERRIDE=1"
 @REM previous assignment, avoiding the need for delayed expansion.
 if not "%_FLAG_ARG:~0,1%"=="-" goto parseFlags
 set "_FLAG_REST=%_FLAG_ARG:~1%"
-set "_FLAG_CHECK=%_FLAG_REST:v=%"
+@REM Keep a sentinel so cmd.exe never substitutes from an undefined variable.
+set "_FLAG_CHECK=_%_FLAG_REST:v=%"
 set "_FLAG_CHECK=%_FLAG_CHECK:V=%"
 set "_FLAG_CHECK=%_FLAG_CHECK:q=%"
 set "_FLAG_CHECK=%_FLAG_CHECK:X=%"
 set "_FLAG_CHECK=%_FLAG_CHECK:e=%"
-if not "%_FLAG_CHECK%"=="" goto parseFlags
+if not "%_FLAG_CHECK%"=="_" goto parseFlags
 @REM CMD %var:str=% substitution is case-insensitive, so the strings v/V, q/Q
 @REM and x/X are not distinguishable with it. The compact tokens must match the
 @REM Unix script's exact flags (-q is quiet, -v exit-after-version, -V show),
@@ -475,6 +476,14 @@ if exist "%_VFILE%" (
   for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"version=" "%_VFILE%"') do set "_MVN_VERSION=%%b"
   for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"buildNumber=" "%_VFILE%"') do set "_MVN_BUILD=%%b"
 )
+@REM Match bin/mvn when the version resource is absent or unfiltered.
+if "%_MVN_VERSION:~0,2%"=="${" set "_MVN_VERSION="
+if "%_MVN_NAME:~0,2%"=="${" set "_MVN_NAME="
+if "%_MVN_SHORT:~0,2%"=="${" set "_MVN_SHORT="
+if "%_MVN_BUILD:~0,2%"=="${" set "_MVN_BUILD="
+if not defined _MVN_VERSION (
+  for %%a in ("%MAVEN_HOME%\lib\maven-core-*.jar") do if exist "%%~fa" if not defined _MVN_VERSION call :readCoreVersion "%%~na"
+)
 if not defined _MVN_NAME set "_MVN_NAME=Apache Maven"
 if not defined _MVN_SHORT set "_MVN_SHORT=Maven"
 if not defined _MVN_VERSION set "_MVN_VERSION=<version unknown>"
@@ -537,19 +546,28 @@ echo %_OS_NAME% | findstr /i "mac" >nul 2>&1 && set "_OS_FAMILY=mac"
 if not defined _OS_FAMILY if defined _OS_NAME set "_OS_FAMILY=unix"
 
 :printFastVersionOutput
+@REM Expand banner values after cmd.exe parses redirection and other operators.
+setlocal EnableDelayedExpansion
 if defined IS_QUIET (
-  echo %_MVN_VERSION%
+  echo(!_MVN_VERSION!
+  endlocal
   exit /b 0
 )
 if defined _MVN_BUILD (
-  echo %_MVN_NAME% %_MVN_VERSION% (%_MVN_BUILD%)
+  echo(!_MVN_NAME! !_MVN_VERSION! ^(!_MVN_BUILD!^)
 ) else (
-  echo %_MVN_NAME% %_MVN_VERSION%
+  echo(!_MVN_NAME! !_MVN_VERSION!
 )
-echo %_MVN_SHORT% home: %MAVEN_HOME%
-echo Java version: %_JAVA_VERSION%, vendor: %_JAVA_VENDOR%, runtime: %_JAVA_HOME%
-echo Default locale: %_LOCALE%, platform encoding: %_ENCODING%, time zone: %_TIMEZONE%
-echo OS name: "%_OS_NAME%", version: "%_OS_VERSION%", arch: "%_OS_ARCH%", family: "%_OS_FAMILY%"
+echo(!_MVN_SHORT! home: !MAVEN_HOME!
+echo(Java version: !_JAVA_VERSION!, vendor: !_JAVA_VENDOR!, runtime: !_JAVA_HOME!
+echo(Default locale: !_LOCALE!, platform encoding: !_ENCODING!, time zone: !_TIMEZONE!
+echo(OS name: "!_OS_NAME!", version: "!_OS_VERSION!", arch: "!_OS_ARCH!", family: "!_OS_FAMILY!"
+endlocal
+exit /b 0
+
+:readCoreVersion
+set "_CORE_JAR_NAME=%~1"
+set "_MVN_VERSION=%_CORE_JAR_NAME:~11%"
 exit /b 0
 
 :mkTempDir

@@ -211,6 +211,11 @@ candidate-file route remains available unchanged.
 
 `scripts/verify.sh` compiles the dependency-free Java core and runs its offline tests with JDK 21. It also executes the Mojo adapter bodies against minimal Maven API stubs. These adapter tests do not qualify Maven plugin descriptor generation or real Maven API injection. The Maven verification goal explicitly binds its test fixture root to `${project.build.directory}`, independent of the caller's working directory. The code-agent verifier uses a synthetic Maven executable in offline tests; a genuine OpenRewrite run is a distinct qualification. A real Maven plugin build, a real ChromeLLM MCP session, network artifact fetching and native GPU execution require separate evidence. Never treat the offline fixtures as those qualifications.
 
+On Windows, use the extracted distribution's `bin/mvn.cmd --version` to check
+the Maven launcher before running an installed Smart Builder goal. The full
+version banner and the quiet `bin/mvn.cmd -qv` result use the version properties
+shipped in the ZIP. Java CI checks both entry points on each Windows JDK.
+
 ## Scope boundaries and repository ownership
 
 `hsoliwal/maven` owns this opt-in plugin and plugin goal semantics. `hsoliwal/ChromeLLM` owns MCP stdio, lazy GGUF and JNI providers. `hsoliwal/dawn` and `hsoliwal/synexia-llmcpp` own native WebGPU components. `hsoliwal/com.synexia` owns reusable recipes, pattern evaluation and proof policy. Do not merge these contracts into a single mutable Maven Core file.

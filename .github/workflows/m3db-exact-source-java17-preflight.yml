@@ -13,6 +13,8 @@ on:
       - 'tools/m3-polyglot-maven-plugin/scripts/verify_original_m3db_provider_source_java17.py'
       - 'tools/m3-polyglot-maven-plugin/scripts/qualify-m3db-external-provider.sh'
       - '.github/workflows/m3-external-provider-state-admission.yml'
+      - 'apache-maven/pom.xml'
+      - 'apache-maven/src/assembly/maven/bin/mvn.cmd'
       - '.github/workflows/m3db-exact-source-java17-preflight.yml'
   push:
     branches: [master]
@@ -26,6 +28,8 @@ on:
       - 'tools/m3-polyglot-maven-plugin/scripts/verify_original_m3db_provider_source_java17.py'
       - 'tools/m3-polyglot-maven-plugin/scripts/qualify-m3db-external-provider.sh'
       - '.github/workflows/m3-external-provider-state-admission.yml'
+      - 'apache-maven/pom.xml'
+      - 'apache-maven/src/assembly/maven/bin/mvn.cmd'
       - '.github/workflows/m3db-exact-source-java17-preflight.yml'
   workflow_dispatch:
 
