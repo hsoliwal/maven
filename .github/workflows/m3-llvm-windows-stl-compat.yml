@@ -31,6 +31,8 @@ on:
       - 'tools/m3-polyglot-maven-plugin/src/main/resources/META-INF/services/io.synexia.maven.polyglot.M3ToolProvider'
       - 'tools/m3-polyglot-maven-plugin/src/test/java/io/synexia/maven/polyglot/LlvmCompilerSelectionContractTestMain.java'
       - 'tools/m3-polyglot-maven-plugin/src/test/java/io/synexia/maven/polyglot/LlvmInstallationSelectionContractTestMain.java'
+  push:
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -45,6 +47,19 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Record the exact native qualification revision
+        shell: pwsh
+        run: |
+          $head = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[0-9a-f]{40}$') {
+            throw 'Cannot resolve the native qualification revision.'
+          }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $head -ne $env:GITHUB_SHA) {
+            throw 'Native qualification checkout differs from the master push revision.'
+          }
+          $proof = Join-Path $env:RUNNER_TEMP 'm3-llvm-windows-stl-proof'
+          [void](New-Item -ItemType Directory -Force -Path $proof)
+          Set-Content -LiteralPath (Join-Path $proof 'HEAD.txt') -Value $head -Encoding ascii
       - name: Verify original Windows native owner triggers and negative refusal contracts
         shell: pwsh
         run: |

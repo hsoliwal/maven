@@ -8,6 +8,8 @@ name: M3 native lint-all report-conservation exact-head qualification
       - "impl/maven-cli/**"
       - "tools/code-recipes/**"
       - "docs/LINT-ALL-CONSERVATION.md"
+  push:
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -32,6 +34,9 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/m3-report-conservation"
           git rev-parse HEAD | tee "$RUNNER_TEMP/m3-report-conservation/HEAD.txt"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$(cat "$RUNNER_TEMP/m3-report-conservation/HEAD.txt")" = "$GITHUB_SHA"
+          fi
           java -version 2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/JDK.txt"
           mvn -version 2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/MAVEN.txt"
           git status --porcelain | tee "$RUNNER_TEMP/m3-report-conservation/INITIAL_STATUS.txt"

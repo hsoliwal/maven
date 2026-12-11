@@ -48,7 +48,8 @@ host packages remain distinct; neither can authorize native output-cache reuse.
 The `.github/scripts/verify-m3-llvm-windows-triggers.py` check runs **before**
 the compiler download. It admits exactly 24 literal path triggers, the master
 PR destination, the explicitly enumerated opened/reopened/synchronize/review
-events, manual dispatch, and a read-only contents permission. Its Python
+events, every push to master, manual dispatch, and a read-only contents permission.
+A master run records and checks its checkout revision before native qualification. Its Python
 standard-library self-test checks refusals for invalid triggers, missing native
 assertions or post-run verification, changed release identity, extraction before
 archive checksum validation, missing tool names or hashes, and installer bypasses.
