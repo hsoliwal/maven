@@ -604,7 +604,8 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
     private static boolean requestsTestCompilerPolicy(MavenSession session, MojoExecution goal) {
         return "true".equals(property(session, "m3.lifecycle.testCompilerDelta", "false"))
                 && "org.apache.maven.plugins".equals(goal.getGroupId())
-                && "maven-compiler-plugin".equals(goal.getArtifactId()) && "3.14.1".equals(goal.getVersion())
+                && "maven-compiler-plugin".equals(goal.getArtifactId())
+                && M3SelectiveTestCompiler.supportsCompiler(session, goal.getVersion())
                 && "testCompile".equals(goal.getGoal()) && "default-testCompile".equals(goal.getExecutionId())
                 && goal.getSource() == MojoExecution.Source.LIFECYCLE && goal.getMojoDescriptor() != null
                 && !goal.getMojoDescriptor().isAggregator() && !goal.getMojoDescriptor().isForking()
