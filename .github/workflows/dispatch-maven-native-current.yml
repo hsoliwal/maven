@@ -1,0 +1,53 @@
+name: Dispatch current Maven native qualification
+on:
+  push:
+    branches: ['codex/dispatch-maven-native-current']
+permissions: {}
+jobs:
+  dispatch:
+    if: ${{ github.repository == 'hsoliwal/maven' && github.event.before == 'a69de3fa908a6dc36287f7f20e44bfb69286b814' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Start missing checks on the current pinned master revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          sha="$(gh api "$api/git/ref/heads/master" --jq .object.sha)"
+          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          ref="codex/qualify-maven-${sha:0:8}"
+          pinned="$(gh api "$api/git/ref/heads/$ref" --jq .object.sha)"
+          if [[ "$pinned" != "$sha" ]]; then
+            echo "The selected qualification ref does not point to the current master SHA" >&2
+            exit 1
+          fi
+          workflows=(
+            m3-external-provider-state-admission.yml
+            m3db-exact-source-java17-preflight.yml
+            m3-cargo-gradle-real-evidence.yml
+            m3-cdt-gradle-real-evidence.yml
+            m3-eclipse-gradle-real-evidence.yml
+            m3-eclipse-language-spi-gradle-acceptance.yml
+            m3-projectdb-gradle-evidence.yml
+            m3-tycho-final-p2-gradle-evidence.yml
+          )
+          for workflow in "${workflows[@]}"; do
+            existing="$(gh api --method GET "$api/actions/workflows/$workflow/runs" -f head_sha="$sha" \
+              --jq '[.workflow_runs[] | select((.event == "push" or .event == "workflow_dispatch") and .conclusion != "cancelled")] | length')"
+            if [[ "$existing" == 0 ]]; then
+              printf 'Dispatching %s at %s\n' "$workflow" "$sha"
+              gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "$ref"
+            fi
+          done
+          existing="$(gh api --method GET "$api/actions/workflows/checks-superset.yml/runs" \
+            -f head_sha="$sha" -f branch="$ref" -f event=workflow_dispatch --jq .total_count)"
+          if [[ "$existing" == 0 ]]; then
+            printf 'Dispatching consolidated polyglot verification at %s\n' "$sha"
+            gh workflow run checks-superset.yml --repo "$GITHUB_REPOSITORY" --ref "$ref" -f only=polyglot-verify
+          fi
+          test "$(gh api "$api/git/ref/heads/master" --jq .object.sha)" = "$sha"
