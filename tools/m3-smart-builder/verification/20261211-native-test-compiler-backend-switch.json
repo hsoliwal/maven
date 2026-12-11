@@ -1,0 +1,129 @@
+{
+  "contract": {
+    "assertions": 228,
+    "receipt_sha256": "75819026c3707716b2de3a1114fe0fd4eb698b8abde20383978135a8437b50be"
+  },
+  "controlled_reproduction": {
+    "after_result_sha256": "2df0f5affa1d12f1f938265b05576600a52000db74591c78a8a1091bac01f210",
+    "before_fix": "the file build returned success with two stale class files under a preserved source timestamp",
+    "before_result_sha256": "9ccfcbdc91ccc529bbd6f1c257754c791a095aa7b7fc8d81dafc2f222dfc059e"
+  },
+  "extension_jar_sha256": "82c78fef066486a1c0f2d7b23aab7ef2fbcbcd8cfa459413506578c304e8f442",
+  "full_replay_sha256": "f0abe227115490b13e981420fe8e50708f3ddb8bc4a9a3391222e2b2886ecfbd",
+  "maven_verify_phases": [
+    {
+      "active_store": "m3db",
+      "backend": "m3db",
+      "compiled_test_source_count": 46,
+      "identical_clean_outputs": 277,
+      "local_lane_receipt_sha256": "d9477a39eb864e8a44f71e5b540dfe9c9749d33e77e7e2de75937d915bf97a50",
+      "maven_jvm_cpu_seconds": 110.28125,
+      "maven_jvm_peak_working_set_bytes": 917225472,
+      "original_named_goal_count": 43,
+      "phase": "native-a",
+      "provider_contract_checks": 48,
+      "revision": "213e8fb2ee5300484298bb00dd6e9ab1b6cbff76",
+      "run_log_sha256": "6edab134fc5fae0411d11e0e197b3cd3922604631bea45bc2c6134c4cbda36cc",
+      "wall_seconds": 362.9047
+    },
+    {
+      "active_store": "file",
+      "backend": "file",
+      "compiled_test_source_count": 46,
+      "identical_clean_outputs": 277,
+      "local_lane_receipt_sha256": "092986219b85ef0427c5d5f5820c44b6b4b3b32764d71b52d758a489d24ab445",
+      "maven_jvm_cpu_seconds": 111.125,
+      "maven_jvm_peak_working_set_bytes": 645791744,
+      "original_named_goal_count": 43,
+      "phase": "file-b",
+      "provider_contract_checks": 48,
+      "revision": "77b800a283f9e5382f143d8eeb2935ab9132ae86",
+      "run_log_sha256": "07dedfefe7aa94ca8d671f9f5d789d6f8dd8170616fe9bee9564c8636e5173fe",
+      "wall_seconds": 683.7955
+    },
+    {
+      "active_store": "m3db",
+      "backend": "m3db",
+      "compiled_test_source_count": 46,
+      "identical_clean_outputs": 277,
+      "local_lane_receipt_sha256": "0c921deb057b93cfa70fb32c6734d46cc00b799d3432ab79e4d120371d7ba9c4",
+      "maven_jvm_cpu_seconds": 152.92188,
+      "maven_jvm_peak_working_set_bytes": 817770496,
+      "original_named_goal_count": 43,
+      "phase": "return-native-b",
+      "provider_contract_checks": 48,
+      "revision": "77b800a283f9e5382f143d8eeb2935ab9132ae86",
+      "run_log_sha256": "bb11c2f0db42ec2df68d6f5c87bde0a30a05261af1b2737c315ada75951014e6",
+      "wall_seconds": 661.8343
+    },
+    {
+      "active_store": "m3db",
+      "backend": "m3db",
+      "compiled_test_source_count": 1,
+      "identical_clean_outputs": 277,
+      "local_lane_receipt_sha256": "2d991189a51fc88d41075425eaab12c57f6577915f3d18aaf6671dcc8c3c0009",
+      "maven_jvm_cpu_seconds": 97.03125,
+      "maven_jvm_peak_working_set_bytes": 563580928,
+      "original_named_goal_count": 43,
+      "phase": "warm-native-a",
+      "provider_contract_checks": 48,
+      "revision": "213e8fb2ee5300484298bb00dd6e9ab1b6cbff76",
+      "run_log_sha256": "58d968eba08f31a99d5cbe95a3f2c97dd723a7042449f1c5ecebd721aad34cb6",
+      "wall_seconds": 613.5942
+    }
+  ],
+  "native_test_reference_occurrences": [
+    3634,
+    null,
+    3638,
+    3634
+  ],
+  "optional_host_skip_markers_matching_stock_b_verify": [
+    "NOT_RUN: LLVM native integration (set M3_POLYGLOT_LLVM_TEST_HOME or install clang and clang++)",
+    "NOT_RUN: nested symlink fixture unavailable on this filesystem",
+    "NOT_RUN: provider input symlink case unavailable on this filesystem",
+    "NOT_RUN: real Derby 10.16.1.1 engine not installed",
+    "NOT_RUN: real HSQLDB JDBC I/O (driver not installed)",
+    "NOT_RUN: symbolic-link fixture unavailable: FileSystemException",
+    "SKIP: nested symlink contract (host cannot create symbolic links)",
+    "SKIP: symlink creation unavailable: FileSystemException"
+  ],
+  "parallel_compiler_comparator": {
+    "clean_test_compiler_sources": 6,
+    "clean_wall_seconds": 13.5588,
+    "exact_assembly_replay_sha256": "c909bf4253fffe0de2ec2fc23cea5e3a8aaf1dbdec0303d069328801cfb607c5",
+    "identical_clean_outputs": 14,
+    "qualified_junit_cases_per_revision": 4,
+    "same_extension_with_diagnostic_logging_receipt_sha256": "d35a3a4aa49d39dca11c3964ecff6da0e945b2411a7fd349d1c311214d155764",
+    "scope": "independent two-module fixture with overlapping original compiler executions under Maven -T2",
+    "warm_source_facts_recomputed": 2,
+    "warm_source_facts_reused": 4,
+    "warm_test_compiler_sources": 4,
+    "warm_wall_seconds": 24.0965
+  },
+  "runner_scope": "T7920, Maven JVM process metrics exclude subprocesses",
+  "source_pins": {
+    "hosted_head_sha": "512ddc12341fd59491b6f8dfccaac225760621f7",
+    "hosted_java17_assertions": 22,
+    "hosted_job_id": 149832179390,
+    "hosted_receipt_sha256": "5bb44dbcbf14ab513d90beccfd97e7b8f1d81bb4e873d949f529ed9e13eee828",
+    "hosted_run_id": 48740760541,
+    "local_receipt_sha256": "98304c202ed87866956db500d4b058c4d17ca48334f39670e6816c095d4cc489",
+    "local_release17_assertions": 20,
+    "same_original_methods": 17
+  },
+  "status": "PASS_REAL_MAVEN_NATIVE_PORTABLE_NATIVE_BACKEND_REPLAY",
+  "transition_checks": {
+    "clean_outputs_all_four": true,
+    "distinct_original_maven_jvms": true,
+    "file_compiles_all_46_without_native_selection": true,
+    "file_falls_back_to_correct_outputs": true,
+    "file_retires_the_native_generation": true,
+    "first_native_clean": true,
+    "native_new_generation_reuses_one_body": true,
+    "native_return_cold_compiles_all_46": true,
+    "native_return_publishes_only_current_graph": true,
+    "original_gates_all_four": true,
+    "parallel_builder_all_four": true
+  }
+}
