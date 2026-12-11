@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.apache.maven.api.Project;
 import org.apache.maven.api.Session;
 import org.apache.maven.api.annotations.Nonnull;
 import org.apache.maven.api.annotations.Nullable;
@@ -37,6 +38,7 @@ import org.apache.maven.api.services.ToolchainFactoryException;
 import org.apache.maven.api.services.ToolchainManagerException;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.impl.MappedList;
+import org.apache.maven.internal.impl.InternalMavenSession;
 import org.apache.maven.toolchain.model.ToolchainModel;
 import org.slf4j.Logger;
 
@@ -192,10 +194,16 @@ public class ToolchainManagerFactory {
 
         @Override
         public Toolchain getToolchainFromBuildContext(String type, MavenSession session) {
-            return getDelegate()
-                    .getToolchainFromBuildContext(session.getSession(), type)
-                    .map(ToolchainManagerFactory.this::getToolchainV3)
-                    .orElse(null);
+            var delegate = getDelegate();
+            Session apiSession = session.getSession();
+            var currentProject = session.getCurrentProject();
+            Project project = currentProject != null && apiSession instanceof InternalMavenSession internal
+                    ? internal.getProject(currentProject)
+                    : null;
+            var selected = project == null
+                    ? delegate.getToolchainFromBuildContext(apiSession, type)
+                    : delegate.getToolchainFromBuildContext(apiSession, project, type);
+            return selected.map(ToolchainManagerFactory.this::getToolchainV3).orElse(null);
         }
 
         @Override
