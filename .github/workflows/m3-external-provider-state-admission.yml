@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: [ubuntu-24.04, windows-2022]
         java: ['17', '21']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,72 +55,27 @@ jobs:
           $source = Join-Path $probe 'probe.cpp'
           $executable = Join-Path $probe 'probe.exe'
           $log = Join-Path $probe 'toolset.log'
+          $compileLog = Join-Path $probe 'compile.log'
           Set-Content -LiteralPath $source -Encoding ascii -Value @(
             '#include <iostream>',
             'int main() { std::cout << "M3_HOSTED_LLVM_MSVC_PASS" << std::endl; }'
           )
           & $clang --version | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) { throw 'The original clang++ is unavailable' }
-
-          function Invoke-Probe($capture) {
-            $ErrorActionPreference = 'Continue'
-            & $clang -std=c++17 $source -o $executable *> $capture
-            return $LASTEXITCODE
-          }
-
-          $initial = Join-Path $probe 'original-msvc.log'
-          $toolset = [ordered]@{}
-          if ((Invoke-Probe $initial) -ne 0) {
-            Get-Content -LiteralPath $initial
-            if (-not (Select-String -LiteralPath $initial -Pattern 'STL1000.*expected Clang' -Quiet)) {
-              throw 'The original LLVM toolchain could not compile and link the Windows probe'
-            }
-            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-            $installation = (& $vswhere -latest -products '*' `
-              -requires Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64 `
-              -property installationPath | Select-Object -First 1)
-            if ($LASTEXITCODE -ne 0 -or -not $installation) { throw 'The runner requires its installed MSVC 14.44 compatibility tools' }
-            $vcvars = Join-Path $installation 'VC/Auxiliary/Build/vcvarsall.bat'
-            $query = Join-Path $probe 'query-vcvars.cmd'
-            Set-Content -LiteralPath $query -Encoding ascii -Value @(
-              '@echo off',
-              ('call "{0}" x64 -vcvars_ver=14.44 || exit /b 1' -f $vcvars),
-              'set INCLUDE',
-              'set LIB',
-              'set VCTools'
-            )
-            $configured = & $env:ComSpec /d /c $query
-            if ($LASTEXITCODE -ne 0) { throw 'MSVC 14.44 environment setup failed' }
-            foreach ($entry in $configured) {
-              if ($entry -match '^(INCLUDE|LIB|LIBPATH|VCToolsInstallDir|VCToolsVersion)=(.+)$') {
-                $toolset[$Matches[1]] = $Matches[2]
-              }
-            }
-            $required = 'INCLUDE', 'LIB', 'VCToolsInstallDir', 'VCToolsVersion'
-            if (($required | Where-Object { -not $toolset.Contains($_) }) -or
-                $toolset['VCToolsVersion'] -notmatch '^14\.44\.') {
-              throw 'MSVC compatibility environment was incomplete'
-            }
-            foreach ($entry in $toolset.GetEnumerator()) {
-              [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
-            }
-            $compatible = Join-Path $probe 'compatible-msvc.log'
-            if ((Invoke-Probe $compatible) -ne 0) {
-              Get-Content -LiteralPath $compatible
-              throw 'The original clang++ failed with MSVC 14.44'
-            }
-            "MSVC VCToolsVersion=$($toolset['VCToolsVersion'])" | Tee-Object -FilePath $log -Append
-          } else {
-            'The original runner toolset passed the probe' | Tee-Object -FilePath $log -Append
+          $ErrorActionPreference = 'Continue'
+          & $clang -v -std=c++20 $source -o $executable *> $compileLog
+          $status = $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          if ($status -ne 0) {
+            Get-Content -LiteralPath $compileLog
+            throw 'The runner LLVM and MSVC toolset did not compile and link the probe'
           }
           $result = & $executable
           if ($LASTEXITCODE -ne 0 -or $result -ne 'M3_HOSTED_LLVM_MSVC_PASS') {
             throw 'The compiled Windows LLVM probe did not run'
           }
+          'The original runner toolset passed the probe' | Tee-Object -FilePath $log -Append
           $result | Tee-Object -FilePath $log -Append
-          foreach ($entry in $toolset.GetEnumerator()) {
-            "$($entry.Key)=$($entry.Value)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          }
       - name: Original Maven polyglot plugin compile, tests, and contract mains
         shell: bash
         run: |
