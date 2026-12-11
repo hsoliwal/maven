@@ -10,9 +10,12 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.Properties;
@@ -54,6 +57,10 @@ public final class M3LifecycleAdmissionTestMain {
         Path temporary = Files.createTempDirectory("m3-lifecycle-admission-").toRealPath();
         try {
             acceptsOnlyQualifiedGoalMetadata();
+            selectiveTestCompilerSourceAdmission(temporary);
+            refusesIncompleteSelectiveClassOutput(temporary);
+            keepsOriginalPredecessorExecution(temporary);
+            resolvesSelectiveCompilerDependencyCycles();
             checksOptionalEmptyGeneratedSourceInput(temporary);
             countsGeneratedSourcesInWholeInputObservation(temporary);
             isolatesMutableResolutionState(temporary);
@@ -112,6 +119,127 @@ public final class M3LifecycleAdmissionTestMain {
         check(first.getFile().getName().equals("first.jar") && second.getVersion().equals("1.0")
                         && main.getFile().getName().equals("module.jar"),
                 "isolated dependency and project artifact writes do not escape");
+    }
+
+    private static void selectiveTestCompilerSourceAdmission(Path temporary) throws Exception {
+        Path source = Files.createDirectories(temporary.resolve("test-delta-sources/p")).getParent();
+        Path plain = source.resolve("p/Plain.java");
+        Path opaque = source.resolve("p/Opaque.java");
+        Files.writeString(plain, "package p; class Plain { int value() { return 1; } }");
+        Files.writeString(opaque, "package p; class Opaque { int value() { return 7; } } // " + '\\' + "u0041");
+        var original = compilerSourceDigests(plain, opaque);
+        String context = "1".repeat(64);
+        var cold = M3TestCompilerCatalogue.observe(source, context, original, null);
+        check(cold.computed() == 2 && !cold.bodyOnly() && cold.sources().get("p/Opaque.java").stamp() == null,
+                "cold observation retains an exact identity for an opaque Java source");
+        var prior = M3TestCompilerCatalogue.create(context, cold.sources(), Map.of(), List.of());
+        var warm = M3TestCompilerCatalogue.observe(source, context, original, prior);
+        check(warm.bodyOnly() && warm.computed() == 0 && warm.reused() == 2 && warm.edited().isEmpty(),
+                "an unchanged opaque source can reuse its exact compiler facts");
+
+        Files.writeString(plain, "package p; class Plain { int value() { return 2; } }");
+        var body = M3TestCompilerCatalogue.observe(source, context, compilerSourceDigests(plain, opaque), prior);
+        check(body.bodyOnly() && body.computed() == 1 && body.reused() == 1 && body.edited().equals(Set.of("p/Plain.java")),
+                "an eligible method edit can coexist with an unchanged opaque source");
+
+        Files.writeString(opaque, Files.readString(opaque) + "\n");
+        var opaqueEdit = M3TestCompilerCatalogue.observe(source, context, compilerSourceDigests(plain, opaque), prior);
+        check(!opaqueEdit.bodyOnly() && opaqueEdit.edited().contains("p/Opaque.java"),
+                "an edited opaque source requires a complete original compiler execution");
+
+        Path added = Files.writeString(source.resolve("p/Added.java"), "package p; class Added {}");
+        var membership = new java.util.TreeMap<>(compilerSourceDigests(plain, opaque));
+        membership.put("p/Added.java", compilerSha(added));
+        var inserted = M3TestCompilerCatalogue.observe(source, context, membership, prior);
+        check(!inserted.bodyOnly() && inserted.edited().contains("p/Added.java"), "new test source requires full compilation");
+        membership = new java.util.TreeMap<>(original);
+        membership.remove("p/Opaque.java");
+        Files.writeString(plain, "package p; class Plain { int value() { return 1; } }");
+        var removed = M3TestCompilerCatalogue.observe(source, context, membership, prior);
+        check(!removed.bodyOnly() && removed.edited().equals(Set.of("p/Opaque.java")),
+                "removed test source requires full compilation");
+        var newContext = M3TestCompilerCatalogue.observe(source, "2".repeat(64), membership, prior);
+        check(!newContext.bodyOnly() && newContext.reused() == 0, "compiler context changes force fresh observation");
+
+        refused(() -> M3TestCompilerCatalogue.create(context, cold.sources(), Map.of("p/Plain.class",
+                        new M3TestClassInventory.OwnedClass("p/Plain.java", original.get("p/Opaque.java"), "a".repeat(64))),
+                        List.of()),
+                "catalogue rejects an output owner bound to a different source digest");
+    }
+
+    private static Map<String, String> compilerSourceDigests(Path plain, Path opaque) throws Exception {
+        return Map.of("p/Plain.java", compilerSha(plain), "p/Opaque.java", compilerSha(opaque));
+    }
+
+    private static String compilerSha(Path path) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)));
+    }
+
+    private static void refusesIncompleteSelectiveClassOutput(Path temporary) throws Exception {
+        Path fixture = Files.createDirectories(temporary.resolve("test-delta-output"));
+        Path source = Files.createDirectories(fixture.resolve("src/p")).getParent();
+        Path plain = Files.writeString(source.resolve("p/Plain.java"), "package p; class Plain { int n() { return 1; } }");
+        Path sibling = Files.writeString(source.resolve("p/Other.java"), "package p; class Other {}");
+        Path baseline = Files.createDirectories(fixture.resolve("baseline"));
+        var compiler = ToolProvider.getSystemJavaCompiler();
+        check(compiler != null && compiler.run(null, null, null, "--release", "17", "-proc:none", "-d", baseline.toString(),
+                        plain.toString(), sibling.toString()) == 0, "compiled Java 17 test output fixture");
+        var inventory = M3TestClassInventory.inspect(source, baseline);
+        Map<String, String> digests = Map.of("p/Plain.class", compilerSha(baseline.resolve("p/Plain.class")),
+                "p/Other.class", compilerSha(baseline.resolve("p/Other.class")));
+        var installer = new M3StagedTestOutputs(source, baseline, digests, List.of("p/Plain.java"));
+
+        Path missing = Files.createDirectories(fixture.resolve("stage-missing"));
+        Path missingRollback = Files.createDirectories(fixture.resolve("rollback-missing"));
+        refused(() -> installer.verifyAndInstall(missing, missingRollback), "missing selected class refuses installation");
+        check(inventory.equals(M3TestClassInventory.inspect(source, baseline)), "missing output leaves original classes unchanged");
+
+        Path extra = Files.createDirectories(fixture.resolve("stage-extra/p")).getParent();
+        Files.copy(baseline.resolve("p/Plain.class"), extra.resolve("p/Plain.class"));
+        Files.copy(baseline.resolve("p/Other.class"), extra.resolve("p/Other.class"));
+        Path extraRollback = Files.createDirectories(fixture.resolve("rollback-extra"));
+        refused(() -> installer.verifyAndInstall(extra, extraRollback), "additional unselected class refuses installation");
+        check(inventory.equals(M3TestClassInventory.inspect(source, baseline)), "extra output leaves original classes unchanged");
+    }
+
+    private static void keepsOriginalPredecessorExecution(Path temporary) throws Exception {
+        var compilerEntries = new ArrayList<String>();
+        var strategy = new M3LifecycleExecutionStrategy(null, null, () -> {
+            compilerEntries.add("compiler dependency evidence");
+            throw new IllegalStateException("intentional fixture stop before dependency resolution");
+        }, null, null);
+        for (String descriptorId : List.of("default-descriptor", "descriptor", "custom-descriptor")) {
+            Fixture fixture = fixture(temporary, "predecessor-" + descriptorId);
+            fixture.project().getModel().setPackaging("maven-plugin");
+            fixture.session().getUserProperties().setProperty("m3.lifecycle.incremental", "true");
+            fixture.session().getUserProperties().setProperty("m3.lifecycle.backend", "m3db");
+            fixture.session().getUserProperties().setProperty("m3.lifecycle.testCompilerDelta", "true");
+            MojoExecution template = goal("maven-plugin-plugin", "3.15.2", "descriptor");
+            MojoExecution predecessor = new MojoExecution(template.getMojoDescriptor(), descriptorId, MojoExecution.Source.LIFECYCLE);
+            predecessor.setLifecyclePhase("process-classes");
+            MojoExecution testCompile = goal("maven-compiler-plugin", "3.14.1", "testCompile");
+            var ran = new ArrayList<MojoExecution>();
+            int priorEntries = compilerEntries.size();
+            strategy.execute(List.of(predecessor, testCompile), fixture.session(), ran::add);
+            check(ran.equals(List.of(predecessor, testCompile)), "predecessor and original compiler runner both execute");
+            int expectedEntries = descriptorId.equals("custom-descriptor") ? 0 : 1;
+            check(compilerEntries.size() - priorEntries == expectedEntries,
+                    "only supported Maven descriptor identities permit selective compiler consideration");
+        }
+    }
+
+    private static void resolvesSelectiveCompilerDependencyCycles() {
+        var rows = List.of(testReference("B.java", "test/A.java"), testReference("C.java", "test/B.java"),
+                testReference("A.java", "test/C.java"), testReference("Unrelated.java", "main/A.java"));
+        check(M3TestSourceDependencies.affectedTestSources(rows, Set.of("A.java")).equals(Set.of("A.java", "B.java", "C.java")),
+                "reverse dependency closure terminates on a cycle and visits each test source once");
+        check(M3TestSourceDependencies.affectedTestSources(rows, Set.of("Unrelated.java")).equals(Set.of("Unrelated.java")),
+                "main-provider names do not create test-source edges");
+    }
+
+    private static M3TestSourceDependencies.Occurrence testReference(String consumer, String provider) {
+        String binary = provider.substring(provider.indexOf('/') + 1, provider.length() - ".java".length());
+        return new M3TestSourceDependencies.Occurrence(consumer, provider, binary, "CLASS", binary, "IDENTIFIER", 1, 1);
     }
 
     private static void checksOptionalEmptyGeneratedSourceInput(Path temporary) throws IOException {

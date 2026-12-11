@@ -1,0 +1,67 @@
+{
+  "byte_identical_outputs": 277,
+  "classification": "PASS_EXACT_REAL_REVISIONS_THROUGH_PRODUCTION_OWNER_ENTRY_POINT",
+  "compiler_scope": "Opt-in Maven 3.9.11, JDK 21, Maven Compiler Plugin 3.14.1 standard testCompile, Java release 17",
+  "contract_qualification_status": "PASS_JAVA17_SELECTIVE_TEST_COMPILER_OWNER_CONTRACT",
+  "evidence_sha256": {
+    "compiler_admission_contract": "d04213ccbae75172f2d433169b2efd900a1b45693b0c2f42b026978628912b25",
+    "fresh_maven_verify_pair": "a6e7f315872ddad1a43f5b4f078ecd8cf89399b3d4c42d897659e0ec7934b8ab",
+    "independent_clean_verify": "a5bb258405c28bf39f41b8f1ae1f077ee5c7b8ee7c679966f6c4fc225e4c23bf",
+    "native_prior_reopen": "10e39c5d0d73936c379a3299de1c34c0cce701328a10a3be597b638f6341aa6d",
+    "native_target_reopen": "8ad4a6bd5cd987a51bf87edded858193783eae8034e94e6ccceb5c6e45079833",
+    "original_javac_failure_control": "b8b3da122ccc0551e197d4051f5a513c6a553773a327f460aa37eb862048dbfd",
+    "original_prior_verify": "feae4124e572dadf0cd2aa7f56b23ad1634a70a323ed842da3871d09ccde55e3",
+    "production_owner_source_and_binary_identity": "df43cf07e8d27f1e5e6f3326f3ceae3a7c9f80f41e4cf25d972788050ad02772",
+    "typed_native_catalogue_cold_comparison": "8f5a29648e713af60074bd62a26745b1a6308fc463381cb19268535b5f922479"
+  },
+  "host": "Dell Precision T7920, Windows, no host configuration change",
+  "incremental_target_maven": {
+    "cpu_seconds": 59.04688,
+    "peak_working_set_bytes": 667205632,
+    "wall_seconds": 223.01
+  },
+  "independent_clean_maven": {
+    "cpu_seconds": 125.21875,
+    "peak_working_set_bytes": 1014304768,
+    "wall_seconds": 399.958
+  },
+  "maven_named_verification_goals": 43,
+  "measurement_scope": "CPU and working set are for the Maven JVM. Wall measurements include the original forked tests and reflect shared workstation load.",
+  "native_dependency_occurrences_before_and_after": [
+    3634,
+    3638
+  ],
+  "native_fresh_reopen_exit": 0,
+  "native_target_catalogue_sha256": "74370968dab6b0841e9adb8a25fe359b6d029af3dea5f1dbe366b2879853e422",
+  "native_target_context_sha256": "e7650078372811654f4501bab563954e50dfc2576097f545457b2a629f1cd8a1",
+  "original_javac_failure_preserved_classes_and_native_catalogue": true,
+  "original_prior_maven": {
+    "cpu_seconds": 97.0,
+    "peak_working_set_bytes": 1190043648,
+    "wall_seconds": 218.0318
+  },
+  "original_provider_reuse_assertions": 48,
+  "previous_test_class_count": 89,
+  "previous_test_source_count": 46,
+  "prior_revision": "213e8fb2ee5300484298bb00dd6e9ab1b6cbff76",
+  "production_source_sha256": {
+    "DirectoryStateBackend.java": "4ec0672bf53ba5e908b2817b7d7fd917234429b6d01382a00fe5fa3fbef5baaf",
+    "JavaBodyChangeGuard.java": "bebc74a4610299d5109b25f6cbf9e7532084f7be3af0e8633aa1243d8a06c884",
+    "M3DbModuleStore.java": "d1a33805dc043f0717ad2909055900e435dbf53b33f2a444e94106e9ab29f388",
+    "M3LifecycleExecutionStrategy.java": "e7d6e6f66f924b579391792fb91196adf0be4da7ff6d0a2541d667e0fba00984",
+    "M3LifecycleFingerprint.java": "998bca626f9a8231970f96eab598057e119e351488ac3807e23b211105e48d1f",
+    "M3SelectiveTestCompiler.java": "496b5c8f2c71f862f6fc4668dde21dc3ccebcd2242ac4e4c34825e4e11cb8c5d",
+    "M3StagedTestOutputs.java": "65b6df0dd45ba88c11ae7f7afaa2d62896e548d370a2ffebe6bb129475dcdafa",
+    "M3TestClassInventory.java": "f09e819a6c52d71a847bed2141d8dc1b3fd64bab06764ef128334ea671ca5533",
+    "M3TestCompilerCatalogue.java": "989da2f70d1323a4467836639c412461ba1634ea3b9723bfa881ff3a4c2ea3ac",
+    "M3TestSourceDependencies.java": "e2788be0262ed6d7a3ddac8f148003906b27057562a3b785d2b05e4811ad376b",
+    "ModuleStateDb.java": "f6ccc49279c329310dadde1aa48f301d5e8a76497dc3caa46db3a9083b60a0fd"
+  },
+  "project": "hsoliwal/maven",
+  "schema": "synexia-native-maven-test-compiler-verify-v1",
+  "target_revision": "77b800a283f9e5382f143d8eeb2935ab9132ae86",
+  "test_sources_compiled": 1,
+  "typed_catalogue_qualification_status": "PASS_TYPED_NATIVE_TEST_COMPILER_CATALOGUE_EXACT_PAIR",
+  "typed_catalogue_test_sources_reused": 45,
+  "typed_catalogue_unchanged_dependency_occurrences_reused": 3426
+}

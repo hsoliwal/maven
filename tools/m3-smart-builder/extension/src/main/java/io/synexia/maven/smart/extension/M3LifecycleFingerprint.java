@@ -39,9 +39,13 @@ import io.synexia.maven.polyglot.ModuleStateDb;
 /** Content evidence for a known Maven goal. Metadata alone never authorizes reuse. */
 final class M3LifecycleFingerprint {
     private static final String DOMAIN = "m3.maven.lifecycle.v1";
+    private static final String TEST_COMPILE_CONTEXT_DOMAIN = "m3.maven.test-compile.context.v1";
+    private static final Path TEST_JAVA_ROOT = Path.of("src", "test", "java");
     private static final long MAX_BYTES = 16L << 30;
     private static final int MAX_PATHS = 262_144;
     private final MessageDigest digest = sha256();
+    private final MessageDigest contextDigest;
+    private final List<TestJavaSource> testJavaSources;
     private long bytes;
     private int paths;
     private int hashedFiles;
@@ -53,7 +57,27 @@ final class M3LifecycleFingerprint {
     /** Exact successful content observations; no timestamps or cached bytes substitute for SHA-256. */
     record Evidence(String digest, int filesHashed, long payloadBytesRead) {}
 
-    private M3LifecycleFingerprint() { text(DOMAIN); }
+    /** One ordinary Java file in the module's standard test source tree. */
+    record TestJavaSource(String path, long size, String sha256) {}
+
+    /** Complete evidence and context captured over the same input observation. */
+    record TestCompileEvidence(Evidence fullEvidence, String effectiveContextSha256,
+            List<TestJavaSource> testJavaSources) {
+        TestCompileEvidence {
+            testJavaSources = List.copyOf(testJavaSources);
+        }
+    }
+
+    private M3LifecycleFingerprint() { this(false); }
+
+    private M3LifecycleFingerprint(boolean testCompile) {
+        contextDigest = testCompile ? sha256() : null;
+        testJavaSources = testCompile ? new ArrayList<>() : List.of();
+        if (contextDigest != null) {
+            frame(contextDigest, TEST_COMPILE_CONTEXT_DOMAIN.getBytes(StandardCharsets.UTF_8));
+        }
+        text(DOMAIN);
+    }
 
     static String key(MojoExecution execution) {
         M3LifecycleFingerprint value = new M3LifecycleFingerprint();
@@ -72,11 +96,40 @@ final class M3LifecycleFingerprint {
 
     static Evidence observeInputs(MavenSession session, MojoExecution execution, List<Path> dependencies,
             List<Path> goalInputs) throws IOException {
+        return collectInputs(session, execution, dependencies, goalInputs, false).evidence();
+    }
+
+    /**
+     * Full lifecycle evidence and test-source-isolated context. This is an
+     * observation only; it does not admit source, goal or output reuse.
+     */
+    static TestCompileEvidence observeTestCompileInputs(MavenSession session, MojoExecution execution,
+            List<Path> dependencies, List<Path> goalInputs) throws IOException {
+        if (!M3LifecycleExecutionStrategy.known(execution) || !"testCompile".equals(execution.getGoal())
+                || !"test-compile".equals(execution.getLifecyclePhase())) {
+            throw new IOException("unqualified test-compile fingerprint");
+        }
+        var value = collectInputs(session, execution, dependencies, goalInputs, true);
+        return new TestCompileEvidence(value.evidence(), HexFormat.of().formatHex(value.contextDigest.digest()),
+                value.testJavaSources.stream().sorted(Comparator.comparing(TestJavaSource::path)).toList());
+    }
+
+    private static M3LifecycleFingerprint collectInputs(MavenSession session, MojoExecution execution,
+            List<Path> dependencies, List<Path> goalInputs, boolean testCompile) throws IOException {
         MavenProject project = session.getCurrentProject();
-        Path root = project.getBasedir().toPath().toRealPath();
+        Path requested = project.getBasedir().toPath();
+        if (testCompile) {
+            Path absolute = requested.toAbsolutePath();
+            if (!absolute.equals(absolute.normalize())) throw new IOException("unqualified module base path");
+            rejectLinks(absolute);
+        }
+        Path root = requested.toRealPath();
+        if (testCompile && !root.equals(requested.toAbsolutePath())) {
+            throw new IOException("module base path aliases another directory");
+        }
         Path build = path(root, project.getBuild().getDirectory());
         if (!build.startsWith(root) || build.equals(root)) throw new IOException("external build directory");
-        M3LifecycleFingerprint value = new M3LifecycleFingerprint();
+        M3LifecycleFingerprint value = new M3LifecycleFingerprint(testCompile);
         value.text(key(execution));
         value.text(root.toString());
         value.text(session.getRequest().getBuilderId());
@@ -95,6 +148,7 @@ final class M3LifecycleFingerprint {
         value.text(model.toString());
         value.configuration(execution.getConfiguration(), new PluginParameterExpressionEvaluator(session, execution));
         List<Path> reactorExclusions = reactorOutputExclusions(session, project, root, build);
+        if (testCompile) validateTestJavaRoot(project, root, reactorExclusions);
         value.moduleTree(root, reactorExclusions);
         for (MavenProject parent = project; parent != null; parent = parent.getParent()) {
             if (parent.getFile() != null) value.tree(parent.getFile().toPath(), List.of());
@@ -170,7 +224,35 @@ final class M3LifecycleFingerprint {
         for (String name : List.of("release", "lib/modules", "lib/ct.sym", "conf")) {
             value.tree(java.resolve(name), List.of());
         }
-        return value.evidence();
+        return value;
+    }
+
+    private static void validateTestJavaRoot(MavenProject project, Path root, List<Path> outputs) throws IOException {
+        Path testJava = root.resolve(TEST_JAVA_ROOT);
+        rejectLinks(testJava);
+        boolean declared = false;
+        for (String source : project.getTestCompileSourceRoots()) {
+            if (testJava.equals(path(root, source))) declared = true;
+        }
+        if (!declared) throw new IOException("standard test Java root is not declared");
+        for (Path output : outputs) refuseTestRootOverlap(testJava, output);
+        // A directory shared with a non-test compiler or resource scan may
+        // make test Java bytes an input to a different, unqualified producer.
+        for (String source : project.getCompileSourceRoots()) {
+            refuseTestRootOverlap(testJava, path(root, source));
+        }
+        for (Resource resource : project.getResources()) {
+            refuseTestRootOverlap(testJava, path(root, resource.getDirectory()));
+        }
+        for (Resource resource : project.getTestResources()) {
+            refuseTestRootOverlap(testJava, path(root, resource.getDirectory()));
+        }
+    }
+
+    private static void refuseTestRootOverlap(Path testJava, Path input) throws IOException {
+        if (testJava.startsWith(input) || input.startsWith(testJava)) {
+            throw new IOException("standard test Java root overlaps another input or output");
+        }
     }
 
     /**
@@ -231,7 +313,10 @@ final class M3LifecycleFingerprint {
     private static boolean isStandardProcessorFreeGeneratedInput(MavenSession session,
             MojoExecution execution, Path build, Path input) throws IOException {
         if (!"maven-compiler-plugin".equals(execution.getArtifactId())
-                || !"3.16.0".equals(execution.getVersion())) return false;
+                || !("3.16.0".equals(execution.getVersion())
+                        || ("3.14.1".equals(execution.getVersion()) && "testCompile".equals(execution.getGoal())
+                            && "true".equals(M3LifecycleExecutionStrategy.property(
+                                    session, "m3.lifecycle.testCompilerDelta", "false"))))) return false;
         String standard = switch (execution.getGoal()) {
             case "compile" -> "generated-sources/annotations";
             case "testCompile" -> "generated-test-sources/test-annotations";
@@ -404,6 +489,10 @@ final class M3LifecycleFingerprint {
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
             private void admit(Path path, BasicFileAttributes attributes) throws IOException {
                 if (++paths > MAX_PATHS) throw new IOException("lifecycle path budget exceeded");
+                // Windows junctions can report both directory and other, with no symlink flag.
+                if (contextDigest != null && moduleRoot && attributes.isOther()) {
+                    throw new IOException("reparse or special path in test-compile input tree: " + path);
+                }
                 if (!attributes.isDirectory() && !attributes.isRegularFile()) {
                     throw new IOException("non-ordinary lifecycle file: " + path);
                 }
@@ -439,12 +528,14 @@ final class M3LifecycleFingerprint {
         });
         entries.sort(Comparator.comparing(path -> root.relativize(path).toString()));
         for (Path path : entries) {
-            text(root.relativize(path).toString());
+            Path relative = root.relativize(path);
+            text(relative.toString());
             BasicFileAttributes before = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (before.isDirectory()) { text("directory"); continue; }
             if (!before.isRegularFile()) throw new IOException("lifecycle file changed type");
             text("file");
-            text(Long.toString(before.size()));
+            String testJava = moduleRoot && contextDigest != null ? testJavaPath(relative) : null;
+            fileField(Long.toString(before.size()), testJava == null ? null : "test-java-size");
             if (fileSha == null) {
                 fileSha = sha256();
                 fileReadBuffer = new byte[65536];
@@ -465,7 +556,9 @@ final class M3LifecycleFingerprint {
                     || !java.util.Objects.equals(before.fileKey(), after.fileKey())) {
                 throw new IOException("lifecycle input changed while hashing");
             }
-            text(HexFormat.of().formatHex(fileSha.digest()));
+            String sha = HexFormat.of().formatHex(fileSha.digest());
+            fileField(sha, testJava == null ? null : "test-java-sha256");
+            if (testJava != null) testJavaSources.add(new TestJavaSource(testJava, read, sha));
             hashedFiles++;
         }
     }
@@ -476,13 +569,40 @@ final class M3LifecycleFingerprint {
         }
     }
 
+    private static String testJavaPath(Path relative) throws IOException {
+        if (relative.getNameCount() <= TEST_JAVA_ROOT.getNameCount() || !relative.startsWith(TEST_JAVA_ROOT)
+                || !relative.getFileName().toString().endsWith(".java")) return null;
+        String logical = relative.toString().replace('\\', '/');
+        // Windows Path comparisons ignore case. The opt-in covers the exact
+        // logical root and does not collapse literal backslashes on other file systems.
+        if (!logical.startsWith("src/test/java/")) return null;
+        for (Path component : relative) {
+            if (component.toString().indexOf('\\') >= 0) throw new IOException("ambiguous test Java path");
+        }
+        return logical;
+    }
+
+    private void fileField(String value, String contextReplacement) {
+        if (contextReplacement == null) {
+            text(value);
+        } else {
+            frame(digest, value.getBytes(StandardCharsets.UTF_8));
+            frame(contextDigest, contextReplacement.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
     private void text(String value) {
-        if (value == null) { digest.update((byte) 0); return; }
-        digest.update((byte) 1);
-        byte[] encoded = value.getBytes(StandardCharsets.UTF_8);
-        digest.update((byte) (encoded.length >>> 24)); digest.update((byte) (encoded.length >>> 16));
-        digest.update((byte) (encoded.length >>> 8)); digest.update((byte) encoded.length);
-        digest.update(encoded);
+        byte[] encoded = value == null ? null : value.getBytes(StandardCharsets.UTF_8);
+        frame(digest, encoded);
+        if (contextDigest != null) frame(contextDigest, encoded);
+    }
+
+    private static void frame(MessageDigest target, byte[] encoded) {
+        if (encoded == null) { target.update((byte) 0); return; }
+        target.update((byte) 1);
+        target.update((byte) (encoded.length >>> 24)); target.update((byte) (encoded.length >>> 16));
+        target.update((byte) (encoded.length >>> 8)); target.update((byte) encoded.length);
+        target.update(encoded);
     }
 
     private Evidence evidence() { return new Evidence(finish(), hashedFiles, bytes); }

@@ -179,6 +179,33 @@ public final class ModuleStateDb implements AutoCloseable {
         M3DbModuleStore.revokePrefix(root, prefix, log);
     }
 
+    /** Native test compiler facts tied to one fully observed compiler input generation. */
+    public record TestCompilerCatalogue(String inputSha256, byte[] payload) {
+        public TestCompilerCatalogue {
+            payload = payload.clone();
+        }
+
+        @Override
+        public byte[] payload() {
+            return payload.clone();
+        }
+    }
+
+    /** Reads a catalogue only when its artifact and active module receipt agree. */
+    public synchronized TestCompilerCatalogue readTestCompilerCatalogue() throws IOException {
+        return store.readTestCompilerCatalogue();
+    }
+
+    /** Binds a verified compiler catalogue to an input digest under this module's native lease. */
+    public synchronized boolean publishTestCompilerCatalogue(String input, byte[] payload) throws IOException {
+        return store.publishTestCompilerCatalogue(input, payload);
+    }
+
+    /** Revokes the catalogue receipt before the caller changes installed compiler outputs. */
+    public synchronized void invalidateTestCompilerCatalogue() throws IOException {
+        store.invalidateTestCompilerCatalogue();
+    }
+
     public synchronized String[] lookup(String key) { return store.lookup(key); }
 
     public synchronized boolean hit(String key, String input, String output) {

@@ -54,6 +54,7 @@ final class M3DbModuleStore implements AutoCloseable {
     static final int MAX_PAYLOAD = 32 * 1024 * 1024;
     static final int MAX_ARCHIVE = MAX_PAYLOAD + 128 * 1024;
     static final int MAX_REF = 4096;
+    private static final String TEST_CATALOGUE_RECEIPT = "compiler-test-catalogue-v1";
 
     static class BackendUnavailableException extends IOException {
         private static final long serialVersionUID = 1L;
@@ -581,6 +582,38 @@ final class M3DbModuleStore implements AutoCloseable {
         Arrays.fill(pendingInputs, 0, pendingSize * SHA256_BYTES, (byte) 0);
         Arrays.fill(pendingOutputs, 0, pendingSize * SHA256_BYTES, (byte) 0);
         pendingSize = 0;
+    }
+
+    synchronized ModuleStateDb.TestCompilerCatalogue readTestCompilerCatalogue() throws IOException {
+        ensureOpen();
+        if (!(storage instanceof DirectoryStateBackend directory)) return null;
+        String[] receipt = lookup(TEST_CATALOGUE_RECEIPT);
+        if (receipt == null) return null;
+        byte[] payload = directory.readTestCatalogue();
+        if (payload == null || !receipt[1].equals(HexFormat.of().formatHex(sha256().digest(payload)))) return null;
+        return new ModuleStateDb.TestCompilerCatalogue(receipt[0], payload);
+    }
+
+    synchronized boolean publishTestCompilerCatalogue(String input, byte[] bytes) throws IOException {
+        ensureOpen();
+        if (!recordSuccess || !(storage instanceof DirectoryStateBackend directory)) return false;
+        digest(input);
+        byte[] snapshot = bytes.clone();
+        String output = HexFormat.of().formatHex(sha256().digest(snapshot));
+        // The module lease covers the artifact and the existing module receipt. A failure between
+        // publication steps leaves the payload unreferenced by an accepted matching receipt.
+        try {
+            directory.writeTestCatalogue(snapshot);
+            record(TEST_CATALOGUE_RECEIPT, input, output);
+        } catch (IOException | RuntimeException | Error failure) {
+            healthy = false;
+            throw failure;
+        }
+        return true;
+    }
+
+    synchronized void invalidateTestCompilerCatalogue() throws IOException {
+        if (storage instanceof DirectoryStateBackend) invalidate(TEST_CATALOGUE_RECEIPT);
     }
 
     synchronized byte[] auxiliary() {

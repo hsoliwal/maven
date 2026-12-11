@@ -36,6 +36,7 @@ import org.apache.maven.plugin.MojoExecutionRunner;
 import org.apache.maven.plugin.MojosExecutionStrategy;
 import org.apache.maven.plugin.PluginParameterExpressionEvaluator;
 import org.apache.maven.project.MavenProject;
+import org.apache.maven.toolchain.ToolchainManager;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
 import org.eclipse.sisu.Priority;
 import org.slf4j.Logger;
@@ -63,23 +64,29 @@ import io.synexia.maven.polyglot.ModuleStateDb;
 public final class M3LifecycleExecutionStrategy implements MojosExecutionStrategy {
     private static final Logger LOG = LoggerFactory.getLogger(M3LifecycleExecutionStrategy.class);
     private static final String UNQUALIFIED = M3LifecycleExecutionStrategy.class.getName() + ".unqualified";
+    private static final String UNQUALIFIED_TEST_DELTA = UNQUALIFIED + ".testDelta";
     private final BuildPluginManager plugins;
     private final LifecycleDependencyResolver dependencies;
     private final Provider<MojoExecutor> executors;
     private final ExecutionEventCatapult events;
+    private final ToolchainManager toolchains;
 
     @Inject
     public M3LifecycleExecutionStrategy(BuildPluginManager plugins, LifecycleDependencyResolver dependencies,
-            Provider<MojoExecutor> executors, ExecutionEventCatapult events) {
+            Provider<MojoExecutor> executors, ExecutionEventCatapult events, ToolchainManager toolchains) {
         this.plugins = plugins;
         this.dependencies = dependencies;
         this.executors = executors;
         this.events = events;
+        this.toolchains = toolchains;
     }
 
     @Override public void execute(List<MojoExecution> goals, MavenSession session, MojoExecutionRunner runner)
             throws LifecycleExecutionException {
         MavenProject project = session.getCurrentProject();
+        if ("true".equals(property(session, "m3.lifecycle.testCompilerDelta", "false"))) {
+            LOG.debug("M3DB compiler policy evaluating {} Maven goals", goals.size());
+        }
         if (project != null && "true".equals(property(session, "m3.lifecycle.incremental", "false"))) {
             // Maven 4 may submit separate phase fragments for the same project.
             // Serialize that module's own admission/execution; other modules remain independent.
@@ -99,8 +106,22 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
         boolean enabled = "true".equals(property(session, "m3.lifecycle.incremental", "false"));
         for (MojoExecution goal : goals) {
             boolean known = known(goal);
-            if (!enabled || !known || Boolean.TRUE.equals(project.getContextValue(UNQUALIFIED))) {
-                if (!known && !alwaysRun(goal)) project.setContextValue(UNQUALIFIED, Boolean.TRUE);
+            boolean testCandidate = requestsTestDelta(session, goal)
+                    && !Boolean.TRUE.equals(project.getContextValue(UNQUALIFIED_TEST_DELTA));
+            if ("maven-compiler-plugin".equals(goal.getArtifactId()) && "testCompile".equals(goal.getGoal())
+                    && "true".equals(property(session, "m3.lifecycle.testCompilerDelta", "false"))) {
+                LOG.debug("M3DB receiving {} with source {}, phase {}, ordinary={}, selected={}, prerequisite veto={}",
+                        goal.getExecutionId(), goal.getSource(), goal.getLifecyclePhase(), known, testCandidate,
+                        project.getContextValue(UNQUALIFIED_TEST_DELTA));
+            }
+            if (!enabled || (!known && !testCandidate)
+                    || (Boolean.TRUE.equals(project.getContextValue(UNQUALIFIED)) && !testCandidate)) {
+                if (!known && !alwaysRun(goal)) {
+                    project.setContextValue(UNQUALIFIED, Boolean.TRUE);
+                    if (!standardDescriptorPrerequisite(goal)) {
+                        project.setContextValue(UNQUALIFIED_TEST_DELTA, Boolean.TRUE);
+                    }
+                }
                 if (!alwaysRun(goal) || !enabled) {
                     synchronized (project) { revoke(root); }
                 }
@@ -109,11 +130,15 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
             }
             final GoalPaths paths;
             final List<Path> resolved;
+            final List<Path> testClasspath;
+            boolean testDelta = testCandidate;
             final List<Artifact> attachments;
             try {
                 paths = paths(session, goal, root);
                 attachments = List.copyOf(project.getAttachedArtifacts());
-                resolved = resolveEvidence(project, session, goal);
+                var evidence = resolveEvidence(project, session, goal, testDelta);
+                resolved = evidence.dependencies();
+                testClasspath = evidence.testClasspath();
                 plugins.getPluginRealm(session, goal.getMojoDescriptor().getPluginDescriptor());
                 rejectProcessors(session, goal, resolved);
             } catch (Exception unsupported) {
@@ -124,9 +149,28 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
             }
             String key = M3LifecycleFingerprint.key(goal);
             try (ModuleStateDb state = ModuleStateDb.open(root, backend, true, LOG::info)) {
+                M3SelectiveTestCompiler delta = null;
+                M3LifecycleFingerprint.TestCompileEvidence testBefore = null;
+                if (testDelta) {
+                    try {
+                        if (M3SelectiveTestCompiler.qualifies(session, goal, testClasspath, toolchains)) {
+                            delta = new M3SelectiveTestCompiler(session, goal, root, resolved, testClasspath,
+                                    paths.inputs(), state);
+                            testBefore = delta.inputs();
+                            LOG.debug("M3DB test compiler context {}", testBefore.effectiveContextSha256());
+                        } else {
+                            LOG.debug("M3DB test compiler settings outside the supported compiler context");
+                        }
+                    } catch (Exception unsupported) {
+                        LOG.debug("M3DB test compiler delta context refused", unsupported);
+                        delta = null;
+                    }
+                }
                 final M3LifecycleFingerprint.Evidence before;
                 try {
-                    before = M3LifecycleFingerprint.observeInputs(session, goal, resolved, paths.inputs());
+                    before = testBefore == null
+                            ? M3LifecycleFingerprint.observeInputs(session, goal, resolved, paths.inputs())
+                            : testBefore.fullEvidence();
                     LOG.debug("M3DB SHA-256 before {}: {} files, {} payload bytes",
                             goal, before.filesHashed(), before.payloadBytesRead());
                 } catch (IOException unsupported) {
@@ -156,8 +200,29 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
                     continue;
                 }
                 state.invalidate(key);
-                forceCompilerContentCheck(goal, paths);
-                runFresh(goal, runner);
+                M3TestCompilerCatalogue.Observation testObservation = null;
+                M3SelectiveTestCompiler.Plan testPlan = null;
+                if (delta != null) {
+                    try {
+                        var previous = delta.previous();
+                        testObservation = M3TestCompilerCatalogue.observe(root.resolve("src/test/java"),
+                                testBefore.effectiveContextSha256(), delta.digests(testBefore), previous);
+                        testPlan = delta.plan(previous, testObservation);
+                        LOG.info("M3DB test source facts {} computed, {} reused",
+                                testObservation.computed(), testObservation.reused());
+                    } catch (IOException unsupported) {
+                        LOG.debug("M3DB test compiler delta has no accepted prior generation", unsupported);
+                    }
+                }
+                if (testPlan == null) {
+                    if (testDelta) state.invalidateTestCompilerCatalogue();
+                    forceCompilerContentCheck(goal, paths);
+                    runFresh(goal, runner);
+                } else {
+                    int installed = delta.execute(testPlan, testBefore, runner);
+                    LOG.info("M3DB compiled {} affected test sources and installed {} verified classes",
+                            testPlan.selected().size(), installed);
+                }
                 try {
                     M3LifecycleFingerprint.Evidence after =
                             M3LifecycleFingerprint.observeInputs(session, goal, resolved, paths.inputs());
@@ -172,6 +237,15 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
                         LOG.debug("M3DB SHA-256 outputs after {}: {} files, {} payload bytes",
                                 goal, outputAfter.filesHashed(), outputAfter.payloadBytesRead());
                         state.record(key, after.digest(), outputAfter.digest());
+                        if (delta != null && testObservation != null) {
+                            try {
+                                if (delta.publish(testBefore, testObservation, testPlan)) {
+                                    LOG.info("M3DB published the test compiler source and dependency catalogue");
+                                }
+                            } catch (IOException unsupported) {
+                                LOG.info("M3DB test compiler catalogue withheld: {}", unsupported.getMessage());
+                            }
+                        }
                     } else LOG.info("M3DB UNCACHED {}: inputs or artifact attachments changed", goal);
                 } catch (IOException unstable) {
                     LOG.info("M3DB UNCACHED {}: {}", goal, unstable.getMessage());
@@ -183,8 +257,10 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
     }
 
 
-    private List<Path> resolveEvidence(MavenProject project, MavenSession session, MojoExecution goal)
-            throws IOException, LifecycleExecutionException {
+    private record DependencyEvidence(List<Path> dependencies, List<Path> testClasspath) { }
+
+    private DependencyEvidence resolveEvidence(MavenProject project, MavenSession session, MojoExecution goal,
+                                                boolean testDelta) throws IOException, LifecycleExecutionException {
         var context = executors.get().newDependencyContext(session, List.of(goal));
         var collecting = context.getScopesToCollectForCurrentProject();
         var resolving = context.getScopesToResolveForCurrentProject();
@@ -192,7 +268,7 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
         scopes.addAll(resolving);
         // In particular, resources have no dependency scopes. Resolving an
         // empty scope into the live project erases the shared Maven resolution.
-        if (scopes.isEmpty()) return List.of();
+        if (scopes.isEmpty()) return new DependencyEvidence(List.of(), List.of());
 
         MavenProject evidenceProject = isolatedDependencyProject(project);
         Set<Artifact> reactor = new HashSet<>();
@@ -207,7 +283,19 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
             if (artifact.getFile() == null) throw new IOException("unresolved dependency " + artifact.getId());
             paths.add(artifact.getFile().toPath().toRealPath());
         }
-        return List.copyOf(paths);
+        List<Path> testClasspath = new ArrayList<>();
+        if (testDelta) {
+            try {
+                Path root = project.getBasedir().toPath().toRealPath();
+                for (String entry : evidenceProject.getTestClasspathElements()) {
+                    testClasspath.add(M3LifecycleFingerprint.path(root, entry));
+                }
+            } catch (org.apache.maven.artifact.DependencyResolutionRequiredException unavailable) {
+                LOG.debug("M3DB test compiler classpath unavailable", unavailable);
+                testClasspath.clear();
+            }
+        }
+        return new DependencyEvidence(List.copyOf(paths), List.copyOf(testClasspath));
     }
 
     @SuppressWarnings("deprecation") // Maven 3 LifecycleDependencyResolver still mutates these legacy artifacts.
@@ -280,7 +368,8 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
                 || goal.getExecutionId().equals(".") || goal.getExecutionId().equals("..")) {
             throw new IOException("unsupported goal execution identity");
         }
-        if (!"jar".equals(project.getPackaging()) || !project.getBuildExtensions().isEmpty()
+        boolean pluginTest = "maven-plugin".equals(project.getPackaging()) && requestsTestDelta(session, goal);
+        if ((!"jar".equals(project.getPackaging()) && !pluginTest) || !project.getBuildExtensions().isEmpty()
                 || !qualifiedAttachments(project)) throw new IOException("unqualified packaging or extension");
         Path build = M3LifecycleFingerprint.path(root, project.getBuild().getDirectory());
         Path main = M3LifecycleFingerprint.path(root, project.getBuild().getOutputDirectory());
@@ -512,7 +601,26 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
         Object resolved = value.getValue() == null ? null : evaluator.evaluate(value.getValue());
         return resolved != null && !resolved.toString().isBlank();
     }
-    private static String value(PluginParameterExpressionEvaluator evaluator, MojoExecution goal,
+    private static boolean requestsTestDelta(MavenSession session, MojoExecution goal) {
+        String backend = property(session, "m3.lifecycle.backend", "embedded");
+        return ("m3db".equals(backend) || "native".equals(backend))
+                && "true".equals(property(session, "m3.lifecycle.testCompilerDelta", "false"))
+                && "org.apache.maven.plugins".equals(goal.getGroupId())
+                && "maven-compiler-plugin".equals(goal.getArtifactId()) && "3.14.1".equals(goal.getVersion())
+                && "testCompile".equals(goal.getGoal()) && "default-testCompile".equals(goal.getExecutionId())
+                && goal.getSource() == MojoExecution.Source.LIFECYCLE && goal.getMojoDescriptor() != null
+                && !goal.getMojoDescriptor().isAggregator() && !goal.getMojoDescriptor().isForking()
+                && goal.getForkedExecutions().isEmpty();
+    }
+
+    private static boolean standardDescriptorPrerequisite(MojoExecution goal) {
+        return "org.apache.maven.plugins".equals(goal.getGroupId())
+                && "maven-plugin-plugin".equals(goal.getArtifactId()) && "3.15.2".equals(goal.getVersion())
+                && "descriptor".equals(goal.getGoal()) && goal.getSource() == MojoExecution.Source.LIFECYCLE
+                && ("default-descriptor".equals(goal.getExecutionId()) || "descriptor".equals(goal.getExecutionId()));
+    }
+
+    static String value(PluginParameterExpressionEvaluator evaluator, MojoExecution goal,
             String name, String fallback) throws Exception {
         Xpp3Dom node = child(goal, name);
         Object resolved = node == null || node.getValue() == null ? null : evaluator.evaluate(node.getValue());
