@@ -89,7 +89,7 @@ jobs:
               throw "Required original Maven native proof absent: $required"
             }
           }
-      - name: Verify original Windows tool paths, bytes, installer and C++20 receipt after native execution
+      - name: Verify original Windows tool paths, bytes, archive pin and C++20 receipt after native execution
         if: always()
         shell: pwsh
         run: |

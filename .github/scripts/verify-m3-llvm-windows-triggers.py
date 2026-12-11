@@ -11,6 +11,15 @@ from pathlib import Path
 WORKFLOW = ".github/workflows/m3-llvm-windows-stl-compat.yml"
 PREFLIGHT = ".github/scripts/require-m3-llvm-windows-stl.ps1"
 SELF = ".github/scripts/verify-m3-llvm-windows-triggers.py"
+POST_STEP_NAME = "Verify original Windows tool paths, bytes, archive pin and C++20 receipt after native execution"
+LLVM_VERSION = "22.1.8"
+ARCHIVE_SHA256 = "d96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234"
+ARCHIVE_NAME = '$archiveName = "clang+llvm-$expectedVersion-x86_64-pc-windows-msvc.tar.xz"'
+ARCHIVE_URL = '$archiveUrl = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$expectedVersion/$archiveName"'
+ARCHIVE_HASH = "$actualArchiveSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $archivePath).Hash.ToLowerInvariant()"
+ARCHIVE_CHECK = "if ($actualArchiveSha256 -ne $expectedArchiveSha256) {"
+EXTRACT = "& $tar -xJf $archivePath -C $extractRoot"
+TOOLS = "$tools = @('clang', 'clang++', 'llc', 'opt', 'llvm-as', 'llvm-link')"
 REQUIRED = frozenset({
     ".gitattributes",
     ".github/workflows/maven.yml",
@@ -101,10 +110,7 @@ def workflow_contract(source: str) -> None:
         raise ValueError("native Maven integration must be required")
     if "python -B .github/scripts/verify-m3-llvm-windows-receipt.py" not in source:
         raise ValueError("missing post-native executable digest verification")
-    post_step = (
-        "      - name: Verify original Windows tool paths, bytes, installer and C++20 receipt after native execution\n"
-        "        if: always()\n"
-    )
+    post_step = f"      - name: {POST_STEP_NAME}\n        if: always()\n"
     if source.count(post_step) != 1:
         raise ValueError("post-native receipt check must always execute exactly once")
     post_body = source.split(post_step, 1)[1].split("      - name: ", 1)[0]
@@ -120,22 +126,60 @@ def workflow_contract(source: str) -> None:
 
 
 def preflight_contract(source: str) -> None:
-    live = "\n".join(line for line in source.splitlines() if not line.lstrip().startswith("#"))
-    required = (
-        "$expectedVersion = '22.1.8'",
-        "$expectedInstallerSha256 = '16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c'",
-        "--allow-downgrade",
-        'foreach ($compiler in @(\'clang\', \'clang++\'))',
-        'Get-FileHash -Algorithm SHA256',
-        'M3_POLYGLOT_LLVM_TEST_HOME=',
+    lines = [line.strip() for line in source.splitlines()
+             if line.strip() and not line.lstrip().startswith("#")]
+    live = "\n".join(lines)
+    if "<#" in live or "#>" in live:
+        raise ValueError("unexpected block comment in Windows host-toolchain proof")
+    required_lines = (
+        f"$expectedVersion = '{LLVM_VERSION}'",
+        f"$expectedArchiveSha256 = '{ARCHIVE_SHA256}'",
+        ARCHIVE_NAME,
+        ARCHIVE_URL,
+        '$distributionRootName = "clang+llvm-$expectedVersion-x86_64-pc-windows-msvc"',
+        "$archivePath = Join-Path $installRoot $archiveName",
+        "$llvmHome = Join-Path $extractRoot $distributionRootName",
+        "$llvmBin = Join-Path $llvmHome 'bin'",
+        TOOLS,
+        '$receipt = @("host_toolchain`tLLVM $expectedVersion", "upstream_archive_sha256`t$expectedArchiveSha256")',
+        "foreach ($tool in $tools) {",
+        '$file = Join-Path $llvmBin "$tool.exe"',
+        "if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {",
+        "$digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()",
+        '$receipt += "$tool`t$digest`t$file"',
+        "foreach ($compiler in @('clang', 'clang++')) {",
         "consteval int answer() { return 42; }",
-        "if ($LASTEXITCODE -ne 0",
+        'Add-Content -LiteralPath $env:GITHUB_ENV -Value "M3_POLYGLOT_LLVM_TEST_HOME=$llvmHome" -Encoding utf8',
     )
-    for token in required:
-        if token not in live:
-            raise ValueError("missing Windows host-toolchain evidence: " + token)
-    for bad in ("_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "-DskipTests", "-Dspotless.skip"):
-        if bad in live:
+    for token in required_lines:
+        if lines.count(token) != 1:
+            raise ValueError("missing or duplicate Windows host-toolchain evidence: " + token)
+
+    for variable in ("expectedVersion", "expectedArchiveSha256", "archiveName", "archiveUrl",
+                     "archivePath", "actualArchiveSha256"):
+        assignment = re.compile(r"^\$(?:(?:global|local|private|script):)?" + variable
+                                + r"\s*(?:\?\?|[-+*/%])?=", re.IGNORECASE)
+        if sum(assignment.match(line) is not None for line in lines) != 1:
+            raise ValueError("missing or reassigned Windows LLVM archive variable: $" + variable)
+
+    archive_proof = (
+        "Invoke-WebRequest -Uri $archiveUrl -OutFile $archivePath",
+        ARCHIVE_HASH,
+        ARCHIVE_CHECK,
+        'throw "Pinned LLVM distribution archive SHA-256 mismatch: $actualArchiveSha256"',
+        "}",
+        "$tar = (Get-Command tar.exe -ErrorAction Stop).Source",
+        EXTRACT,
+        "if ($LASTEXITCODE -ne 0) {",
+        'throw "Pinned LLVM distribution extraction failed: $LASTEXITCODE"',
+        "}",
+    )
+    if (("\n".join(archive_proof) not in live)
+            or live.count("Invoke-WebRequest") != 1 or live.count(" -xJf ") != 1):
+        raise ValueError("official Windows LLVM archive must be downloaded and SHA-256 checked before extraction")
+    for bad in ("_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "-DskipTests", "-Dspotless.skip",
+                "--allow-downgrade", "choco install", "$expectedInstallerSha256", "upstream_installer_sha256"):
+        if bad.lower() in live.lower():
             raise ValueError("Windows host-toolchain bypass: " + bad)
 
 
@@ -167,10 +211,8 @@ def self_test(workflow: str, preflight: str) -> None:
         "no post-audit tee": workflow.replace("Tee-Object -FilePath $closureLog",
                                                "Out-Null", 1),
         "post-audit not always": workflow.replace(
-            "Verify original Windows tool paths, bytes, installer and C++20 receipt after native execution\n"
-            "        if: always()",
-            "Verify original Windows tool paths, bytes, installer and C++20 receipt after native execution\n"
-            "        if: success()", 1),
+            f"{POST_STEP_NAME}\n        if: always()",
+            f"{POST_STEP_NAME}\n        if: success()", 1),
         "skip tests": workflow + "\n# mutation at executable location\n  - run: mvn -DskipTests\n",
     }
     for name, changed in mutations.items():
@@ -182,12 +224,42 @@ def self_test(workflow: str, preflight: str) -> None:
             continue
         raise AssertionError("admitted unsafe workflow mutation: " + name)
     scripts = {
-        "wrong LLVM version": preflight.replace("$expectedVersion = '22.1.8'", "$expectedVersion = '20.1.8'", 1),
-        "wrong SHA": preflight.replace("16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c",
-                                       "0" * 64, 1),
-        "no downgrade option": preflight.replace("--allow-downgrade", "", 1),
+        "wrong LLVM version": preflight.replace(f"$expectedVersion = '{LLVM_VERSION}'",
+                                                "$expectedVersion = '20.1.8'", 1),
+        "wrong archive SHA": preflight.replace(ARCHIVE_SHA256, "0" * 64, 1),
+        "LLVM version reassigned": preflight.replace(
+                f"$expectedVersion = '{LLVM_VERSION}'",
+                f"$expectedVersion = '{LLVM_VERSION}'\n$EXPECTEDVERSION = '20.1.8'", 1),
+        "archive SHA reassigned": preflight.replace(
+                f"$expectedArchiveSha256 = '{ARCHIVE_SHA256}'",
+                f"$expectedArchiveSha256 = '{ARCHIVE_SHA256}'\n$script:ExpectedArchiveSha256 = '{'0' * 64}'", 1),
+        "archive name reassigned": preflight.replace(
+                ARCHIVE_NAME, ARCHIVE_NAME + "\n$ARCHIVENAME += '.other'", 1),
+        "archive URL reassigned": preflight.replace(
+                ARCHIVE_URL, ARCHIVE_URL + "\n$ArchiveUrl = 'https://example.invalid/other'", 1),
+        "archive path reassigned": preflight.replace(
+                "$archivePath = Join-Path $installRoot $archiveName",
+                "$archivePath = Join-Path $installRoot $archiveName\n$ARCHIVEPATH = $otherPath", 1),
+        "computed archive hash reassigned": preflight.replace(
+                ARCHIVE_HASH, ARCHIVE_HASH + "\n$ActualArchiveSha256 = $expectedArchiveSha256", 1),
+        "wrong archive name": preflight.replace(ARCHIVE_NAME,
+                ARCHIVE_NAME.replace("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"), 1),
+        "wrong release source": preflight.replace(ARCHIVE_URL,
+                ARCHIVE_URL.replace("github.com/llvm/llvm-project", "example.invalid/llvm"), 1),
+        "download to unverified path": preflight.replace("-OutFile $archivePath", "-OutFile $otherPath", 1),
+        "checksum disabled": preflight.replace(ARCHIVE_HASH, ARCHIVE_HASH.replace("SHA256", "MD5"), 1),
+        "hashes a different file": preflight.replace(ARCHIVE_HASH, ARCHIVE_HASH.replace("$archivePath", "$otherPath"), 1),
+        "archive hash comparison removed": preflight.replace(ARCHIVE_CHECK, "if ($false) {", 1),
+        "archive hash mismatch ignored": preflight.replace(
+                'throw "Pinned LLVM distribution archive SHA-256 mismatch: $actualArchiveSha256"',
+                'Write-Warning "archive hash mismatch ignored"', 1),
+        "extraction before verification": preflight.replace(ARCHIVE_HASH, EXTRACT + "\n" + ARCHIVE_HASH, 1),
+        "commented-out verification": preflight.replace(ARCHIVE_CHECK, "# " + ARCHIVE_CHECK, 1),
+        "missing full-distribution tool": preflight.replace(TOOLS, TOOLS.replace(", 'llvm-link'", ""), 1),
+        "missing binary digest": preflight.replace(
+                'Get-FileHash -Algorithm SHA256 -LiteralPath $file', 'Get-FileHash -Algorithm MD5 -LiteralPath $file', 1),
         "only one clang driver": preflight.replace("@('clang', 'clang++')", "@('clang')", 1),
-        "checksum disabled": preflight.replace("Get-FileHash -Algorithm SHA256", "Get-FileHash -Algorithm MD5", 1),
+        "legacy installer fallback": preflight + "\nchoco install llvm --allow-downgrade\n",
         "unmatched STL": preflight + "\n_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH=1\n",
     }
     for name, changed in scripts.items():
@@ -198,7 +270,7 @@ def self_test(workflow: str, preflight: str) -> None:
         except ValueError:
             continue
         raise AssertionError("admitted unsafe preflight mutation: " + name)
-    print("PASS: Windows LLVM trigger self-test, 25 negative mutations rejected")
+    print(f"PASS: Windows LLVM trigger self-test, {len(mutations) + len(scripts)} negative mutations rejected")
 
 
 def main() -> None:
