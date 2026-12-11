@@ -78,7 +78,12 @@ def workflow_contract(source: str) -> None:
     dispatch = active.index("  workflow_dispatch:")
     if active[dispatch + 1:]:
         raise ValueError("manual dispatch accepts no unreviewed inputs or nested actions")
-    prefix = active[1:dispatch]
+    if active.count("  push:") != 1:
+        raise ValueError("missing or duplicate master push qualification")
+    push = active.index("  push:")
+    if push >= dispatch or active[push + 1:dispatch] != ["    branches: [master]"]:
+        raise ValueError("push qualification must cover every master revision only")
+    prefix = active[1:push]
     if prefix[:3] != [
         "    types: [opened, reopened, synchronize, ready_for_review]",
         "    branches: [master]",
@@ -194,6 +199,12 @@ def self_test(workflow: str, preflight: str) -> None:
         "bad activity": workflow.replace("ready_for_review]", "closed]", 1),
         "bad branch": workflow.replace("branches: [master]", "branches: [other]", 1),
         "missing dispatch": workflow.replace("  workflow_dispatch:\n", "", 1),
+        "missing master push": workflow.replace("  push:\n    branches: [master]\n", "", 1),
+        "duplicate push": workflow.replace("  push:\n", "  push:\n  push:\n", 1),
+        "wrong push branch": workflow.replace("  push:\n    branches: [master]\n",
+                                              "  push:\n    branches: [other]\n", 1),
+        "filtered master push": workflow.replace("  push:\n    branches: [master]\n",
+                                                 "  push:\n    branches: [master]\n    paths: []\n", 1),
         "manual inputs": workflow.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n", 1),
         "missing path": workflow.replace(owner + "\n", "", 1),
         "missing provider role owner": workflow.replace(role_owner + "\n", "", 1),
