@@ -42,10 +42,19 @@ public final class ReportConservationRegressionTest {
     private static final String ERROR = "m:a\tmain\tERROR\tcompiler.err.test\tA.java\t1\t1\terror\t\n";
     private static final String WARN = "m:a\tmain\tWARNING\tcompiler.warn.test\tA.java\t1\t1\twarning\t\n";
     private static int passed;
+    private static int skippedGroups;
 
     private ReportConservationRegressionTest() {}
 
     public static void main(String[] args) throws Exception {
+        runCases();
+    }
+
+    record Result(int passed, int skippedGroups) {}
+
+    static synchronized Result runCases() throws Exception {
+        passed = 0;
+        skippedGroups = 0;
         Path root = Files.createTempDirectory("lint-conservation-regression-");
         try {
             Path build = Files.createDirectories(root.resolve("target"));
@@ -141,6 +150,7 @@ public final class ReportConservationRegressionTest {
             reactorConservation(root);
             System.out.println("PASS: " + passed
                     + " report conservation and path cases; no full Maven invocation or producer freshness proof");
+            return new Result(passed, skippedGroups);
         } finally {
             try (var walk = Files.walk(root)) {
                 for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
@@ -567,6 +577,7 @@ public final class ReportConservationRegressionTest {
                     && !(unavailable instanceof UnsupportedOperationException)) {
                 throw unavailable;
             }
+            skippedGroups++;
             System.out.println("SKIP receipt-directory links: link creation unavailable");
             return;
         }
@@ -660,6 +671,7 @@ public final class ReportConservationRegressionTest {
                     && !(unavailable instanceof UnsupportedOperationException)) {
                 throw unavailable;
             }
+            skippedGroups++;
             System.out.println("SKIP report publication links: link creation unavailable");
             return;
         }

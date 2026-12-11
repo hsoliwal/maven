@@ -18,12 +18,32 @@
  */
 package org.apache.maven.cling.invoker.mvn;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+
 import org.junit.jupiter.api.Test;
 
-/** Runs the source-bound 20-case report-reconciliation fixture under Maven's real JUnit test runner. */
+/** Runs the source-bound report-reconciliation fixture under Maven's JUnit runner. */
 class LintAllReportConservationTest {
     @Test
     void catchesLossyFilteredOrStaleDiagnosticReceipts() throws Exception {
-        ReportConservationRegressionTest.main(new String[0]);
+        var result = ReportConservationRegressionTest.runCases();
+        // Dedicated CI evidence survives loss of both Surefire console channels.
+        String path = System.getenv("M3_LINT_JUNIT_ASSERTION_RECEIPT");
+        if (path != null) {
+            Files.writeString(
+                    Path.of(path),
+                    String.join(
+                            "\n",
+                            "schema\tm3-lint-junit-assertions-v1",
+                            "class\t" + LintAllReportConservationTest.class.getName(),
+                            "method\tcatchesLossyFilteredOrStaleDiagnosticReceipts",
+                            "assertions\t" + result.passed(),
+                            "skipped_groups\t" + result.skippedGroups(),
+                            ""),
+                    StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE);
+        }
     }
 }
