@@ -150,8 +150,15 @@ final class M3SelectiveTestCompiler {
     int execute(Plan plan, M3LifecycleFingerprint.TestCompileEvidence expected, MojoExecutionRunner runner)
             throws IOException, LifecycleExecutionException {
         Path build = testOutput.getParent();
-        Path spool = Files.createTempDirectory(build, "m3-test-source-");
-        Path output = Files.createTempDirectory(build, "m3-test-classes-");
+        try (var spool = new ScratchDirectory(build, "m3-test-source-");
+             var output = new ScratchDirectory(build, "m3-test-classes-")) {
+            return executeStaged(plan, expected, runner, spool.path(), output.path());
+        }
+    }
+
+    private int executeStaged(Plan plan, M3LifecycleFingerprint.TestCompileEvidence expected,
+                              MojoExecutionRunner runner, Path spool, Path output)
+            throws IOException, LifecycleExecutionException {
         Map<String, String> sources = digests(expected);
         for (String name : new TreeSet<>(plan.selected())) {
             Path original = testSource.resolve(name);
@@ -187,10 +194,9 @@ final class M3SelectiveTestCompiler {
         }
         // Revoke the prior publication before the first installed class can change.
         state.invalidateTestCompilerCatalogue();
+        Path build = output.getParent();
         Path rollback = Files.createTempDirectory(build, "m3-test-rollback-");
         int installed = plan.publication().verifyAndInstall(output, rollback);
-        removeScratch(build, spool);
-        removeScratch(build, output);
         removeScratch(build, rollback);
         return installed;
     }
@@ -230,6 +236,17 @@ final class M3SelectiveTestCompiler {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException impossible) {
             throw new AssertionError(impossible);
+        }
+    }
+
+    private record ScratchDirectory(Path build, Path path) implements AutoCloseable {
+        ScratchDirectory(Path build, String prefix) throws IOException {
+            this(build, Files.createTempDirectory(build, prefix));
+        }
+
+        @Override
+        public void close() throws IOException {
+            removeScratch(build, path);
         }
     }
 
