@@ -1,18 +1,18 @@
 /*
  * Licensed to the Apache Software Foundation (ASF) under one
- * or more contributor license agreements. See the NOTICE file
+ * or more contributor license agreements.  See the NOTICE file
  * distributed with this work for additional information
- * regarding copyright ownership. The ASF licenses this file
+ * regarding copyright ownership.  The ASF licenses this file
  * to you under the Apache License, Version 2.0 (the
  * "License"); you may not use this file except in compliance
- * with the License. You may obtain a copy of the License at
+ * with the License.  You may obtain a copy of the License at
  *
  *   http://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing,
  * software distributed under the License is distributed on an
  * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
- * KIND, either express or implied. See the License for the
+ * KIND, either express or implied.  See the License for the
  * specific language governing permissions and limitations
  * under the License.
  */
@@ -42,34 +42,87 @@ public final class ReportConservationRegressionTest {
     private static final String ERROR = "m:a\tmain\tERROR\tcompiler.err.test\tA.java\t1\t1\terror\t\n";
     private static final String WARN = "m:a\tmain\tWARNING\tcompiler.warn.test\tA.java\t1\t1\twarning\t\n";
     private static int passed;
-    private ReportConservationRegressionTest() { }
+
+    private ReportConservationRegressionTest() {}
 
     public static void main(String[] args) throws Exception {
         Path root = Files.createTempDirectory("lint-conservation-regression-");
         try {
             Path build = Files.createDirectories(root.resolve("target"));
             Path lint = Files.createDirectory(build.resolve("lint-all"));
-            // All fixture cases use the original report reader, not a parallel imitation.
-            check(root, lint, "filtered severity unknown", "m:a\tmain\t2\t1\t1\t0\tjavax.tools\n", "", "SUCCESS", new Expectation("PARTIAL_FILTERED", true));
-            check(root, lint, "truncated receipt", "m:a\tmain\t2\t2\t2\t2\tjavax.tools\n", "", "SUCCESS", new Expectation("INVALID_RECEIPT", true));
-            check(root, lint, "stale unbuilt module", "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n", "", "NOT_BUILT", new Expectation("NOT_BUILT", true));
-            Path tests = Files.createDirectory(build.resolve("surefire-reports"));
-            Files.writeString(tests.resolve("TEST-a.xml"), "<testsuite tests=\"1\" failures=\"1\" errors=\"0\" skipped=\"0\"></testsuite>\n");
-            check(root, lint, "counted test failure", "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n", "", "SUCCESS", new Expectation("OTHER_TOOL_PROBLEM", true));
-            Files.delete(tests.resolve("TEST-a.xml"));
-            Files.delete(tests);
-            check(root, lint, "clean observation only", "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n", "", "SUCCESS", new Expectation("OBSERVED_CLEAN_UNBOUND", false));
-            check(root, lint, "valid warning", "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n", WARN, "SUCCESS", new Expectation("WARNINGS", false));
-            check(root, lint, "valid error", "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n", ERROR, "SUCCESS", new Expectation("ERRORS", true));
-            check(root, lint, "bad counter", "m:a\tmain\t1\t1\tx\t0\tjavax.tools\n", "", "SUCCESS", new Expectation("INVALID_RECEIPT", true));
-            check(root, lint, "negative counter", "m:a\tmain\t1\t1\t-1\t0\tjavax.tools\n", "", "SUCCESS", new Expectation("INVALID_RECEIPT", true));
-            check(root, lint, "matched exceeds sources", "m:a\tmain\t1\t2\t0\t0\tjavax.tools\n", "", "SUCCESS", new Expectation("INVALID_RECEIPT", true));
-            check(root, lint, "recorded exceeds seen", "m:a\tmain\t1\t1\t0\t1\tjavax.tools\n", ERROR, "SUCCESS", new Expectation("INVALID_RECEIPT", true));
-            check(root, lint, "foreign module", "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n", ERROR.replace("m:a", "m:b"), "SUCCESS", new Expectation("INVALID_RECEIPT", true));
-            check(root, lint, "unknown severity", "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n", ERROR.replace("ERROR", "UNKNOWN"), "SUCCESS", new Expectation("INVALID_RECEIPT", true));
-            check(root, lint, "invalid scope", "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n", ERROR.replace("\tmain\t", "\tinvalid\t"), "SUCCESS", new Expectation("INVALID_RECEIPT", true));
-            check(root, lint, "malformed row", "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n", "m:a\tmain\tERROR\n", "SUCCESS", new Expectation("INVALID_RECEIPT", true));
-            check(root, lint, "producer capture failed", "m:a\tmain\t1\t1\t0\t0\tfailed\n", "", "SUCCESS", new Expectation("INVALID_RECEIPT", true));
+            testInitialReceiptStatuses(root, build, lint);
+            check(
+                    root,
+                    lint,
+                    "bad counter",
+                    "m:a\tmain\t1\t1\tx\t0\tjavax.tools\n",
+                    "",
+                    "SUCCESS",
+                    new Expectation("INVALID_RECEIPT", true));
+            check(
+                    root,
+                    lint,
+                    "negative counter",
+                    "m:a\tmain\t1\t1\t-1\t0\tjavax.tools\n",
+                    "",
+                    "SUCCESS",
+                    new Expectation("INVALID_RECEIPT", true));
+            check(
+                    root,
+                    lint,
+                    "matched exceeds sources",
+                    "m:a\tmain\t1\t2\t0\t0\tjavax.tools\n",
+                    "",
+                    "SUCCESS",
+                    new Expectation("INVALID_RECEIPT", true));
+            check(
+                    root,
+                    lint,
+                    "recorded exceeds seen",
+                    "m:a\tmain\t1\t1\t0\t1\tjavax.tools\n",
+                    ERROR,
+                    "SUCCESS",
+                    new Expectation("INVALID_RECEIPT", true));
+            check(
+                    root,
+                    lint,
+                    "foreign module",
+                    "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n",
+                    ERROR.replace("m:a", "m:b"),
+                    "SUCCESS",
+                    new Expectation("INVALID_RECEIPT", true));
+            check(
+                    root,
+                    lint,
+                    "unknown severity",
+                    "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n",
+                    ERROR.replace("ERROR", "UNKNOWN"),
+                    "SUCCESS",
+                    new Expectation("INVALID_RECEIPT", true));
+            check(
+                    root,
+                    lint,
+                    "invalid scope",
+                    "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n",
+                    ERROR.replace("\tmain\t", "\tinvalid\t"),
+                    "SUCCESS",
+                    new Expectation("INVALID_RECEIPT", true));
+            check(
+                    root,
+                    lint,
+                    "malformed row",
+                    "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n",
+                    "m:a\tmain\tERROR\n",
+                    "SUCCESS",
+                    new Expectation("INVALID_RECEIPT", true));
+            check(
+                    root,
+                    lint,
+                    "producer capture failed",
+                    "m:a\tmain\t1\t1\t0\t0\tfailed\n",
+                    "",
+                    "SUCCESS",
+                    new Expectation("INVALID_RECEIPT", true));
             check(root, lint, "no compilation", "", "", "SUCCESS", new Expectation("NOT_COMPILED", false));
             Files.writeString(lint.resolve("javac-summary.tsv"), "module\tscope\tmodule\n");
             expect(root, "duplicate/missing header", "SUCCESS", "INVALID_RECEIPT", true);
@@ -86,7 +139,8 @@ public final class ReportConservationRegressionTest {
             boundedReceiptReading(root);
             publicationBoundaries(root);
             reactorConservation(root);
-            System.out.println("PASS: " + passed + " report conservation and path cases; no full Maven invocation or producer freshness proof");
+            System.out.println("PASS: " + passed
+                    + " report conservation and path cases; no full Maven invocation or producer freshness proof");
         } finally {
             try (var walk = Files.walk(root)) {
                 for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
@@ -94,6 +148,72 @@ public final class ReportConservationRegressionTest {
                 }
             }
         }
+    }
+
+    private static void testInitialReceiptStatuses(Path root, Path build, Path lint) throws Exception {
+        // All fixture cases use the original report reader, not a parallel imitation.
+        check(
+                root,
+                lint,
+                "filtered severity unknown",
+                "m:a\tmain\t2\t1\t1\t0\tjavax.tools\n",
+                "",
+                "SUCCESS",
+                new Expectation("PARTIAL_FILTERED", true));
+        check(
+                root,
+                lint,
+                "truncated receipt",
+                "m:a\tmain\t2\t2\t2\t2\tjavax.tools\n",
+                "",
+                "SUCCESS",
+                new Expectation("INVALID_RECEIPT", true));
+        check(
+                root,
+                lint,
+                "stale unbuilt module",
+                "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n",
+                "",
+                "NOT_BUILT",
+                new Expectation("NOT_BUILT", true));
+        Path tests = Files.createDirectory(build.resolve("surefire-reports"));
+        Files.writeString(
+                tests.resolve("TEST-a.xml"),
+                "<testsuite tests=\"1\" failures=\"1\" errors=\"0\" skipped=\"0\"></testsuite>\n");
+        check(
+                root,
+                lint,
+                "counted test failure",
+                "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n",
+                "",
+                "SUCCESS",
+                new Expectation("OTHER_TOOL_PROBLEM", true));
+        Files.delete(tests.resolve("TEST-a.xml"));
+        Files.delete(tests);
+        check(
+                root,
+                lint,
+                "clean observation only",
+                "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n",
+                "",
+                "SUCCESS",
+                new Expectation("OBSERVED_CLEAN_UNBOUND", false));
+        check(
+                root,
+                lint,
+                "valid warning",
+                "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n",
+                WARN,
+                "SUCCESS",
+                new Expectation("WARNINGS", false));
+        check(
+                root,
+                lint,
+                "valid error",
+                "m:a\tmain\t1\t1\t1\t1\tjavax.tools\n",
+                ERROR,
+                "SUCCESS",
+                new Expectation("ERRORS", true));
     }
 
     /** Exercise the report reader through real Maven project/result objects. */
@@ -106,11 +226,13 @@ public final class ReportConservationRegressionTest {
         projectEvidence(topRoot.resolve("target"), "m:top", false);
         projectEvidence(childRoot.resolve("target"), "m:child", true);
         List<String> warnings = new ArrayList<>();
-        check(runReport(top, List.of(top, child), warnings),
+        check(
+                runReport(top, List.of(top, child), warnings),
                 "relative child build directory must preserve original compiler error");
         Path report = topRoot.resolve("target/lint-all/REPORT.tsv");
         check(Files.isRegularFile(report), "relative top report stays under top project");
-        check(Files.readString(report).contains("m:child\tERRORS\tSUCCESS\t1\t"),
+        check(
+                Files.readString(report).contains("m:child\tERRORS\tSUCCESS\t1\t"),
                 "relative child error survives aggregation");
         check(warnings.isEmpty(), "relative output has no publication error");
     }
@@ -120,7 +242,8 @@ public final class ReportConservationRegressionTest {
         MavenProject top = project(root.resolve("absolute-top"), "abs", build.toString());
         projectEvidence(build, "m:abs", true);
         check(runReport(top, List.of(top), new ArrayList<>()), "absolute custom output retains diagnostics");
-        check(Files.readString(build.resolve("lint-all/REPORT.tsv")).contains("m:abs\tERRORS\tSUCCESS\t1\t"),
+        check(
+                Files.readString(build.resolve("lint-all/REPORT.tsv")).contains("m:abs\tERRORS\tSUCCESS\t1\t"),
                 "absolute custom output retained");
     }
 
@@ -143,7 +266,8 @@ public final class ReportConservationRegressionTest {
         Path directory = Files.createDirectories(build.resolve("lint-all"));
         String summary = module + "\tmain\t1\t1\t" + (error ? "1\t1" : "0\t0") + "\tjavax.tools\n";
         Files.writeString(directory.resolve("javac-summary.tsv"), SUMMARY + summary);
-        Files.writeString(directory.resolve("javac-diagnostics.tsv"), HEAD + (error ? ERROR.replace("m:a", module) : ""));
+        Files.writeString(
+                directory.resolve("javac-diagnostics.tsv"), HEAD + (error ? ERROR.replace("m:a", module) : ""));
     }
 
     private static boolean runReport(MavenProject top, List<MavenProject> projects, List<String> warnings) {
@@ -188,26 +312,70 @@ public final class ReportConservationRegressionTest {
             };
             for (int i = 0; i < invalid.length; i++) {
                 Files.writeString(first, invalid[i]);
-                check(root, lint, "invalid test header " + i, clean, "", "SUCCESS", new Expectation("OTHER_TOOL_PROBLEM", true));
+                check(
+                        root,
+                        lint,
+                        "invalid test header " + i,
+                        clean,
+                        "",
+                        "SUCCESS",
+                        new Expectation("OTHER_TOOL_PROBLEM", true));
             }
             Files.writeString(first, "<testsuite tests='1' failures = '1' errors='0'/>");
-            check(root, lint, "single-quoted failure counter", clean, "", "SUCCESS", new Expectation("OTHER_TOOL_PROBLEM", true));
+            check(
+                    root,
+                    lint,
+                    "single-quoted failure counter",
+                    clean,
+                    "",
+                    "SUCCESS",
+                    new Expectation("OTHER_TOOL_PROBLEM", true));
             Files.writeString(first, "<testsuite tests='1' failures='0' errors='0'/>");
-            check(root, lint, "valid single-quoted header without skipped", clean, "", "SUCCESS",
+            check(
+                    root,
+                    lint,
+                    "valid single-quoted header without skipped",
+                    clean,
+                    "",
+                    "SUCCESS",
                     new Expectation("OBSERVED_CLEAN_UNBOUND", false));
-            Files.writeString(first, "\uFEFF<testsuite tests='2' failures='0' errors='0' skipped='1'>"
-                    + " ".repeat(16384) + "</testsuite>");
-            check(root, lint, "valid BOM and bounded long-body header", clean, "", "SUCCESS",
+            Files.writeString(
+                    first,
+                    "\uFEFF<testsuite tests='2' failures='0' errors='0' skipped='1'>" + " ".repeat(16384)
+                            + "</testsuite>");
+            check(
+                    root,
+                    lint,
+                    "valid BOM and bounded long-body header",
+                    clean,
+                    "",
+                    "SUCCESS",
                     new Expectation("OBSERVED_CLEAN_UNBOUND", false));
-            check(LintAllReport.otherOutputs(root.resolve("target")).contains("tests:2,failures:0,errors:0,skipped:1"),
+            check(
+                    LintAllReport.otherOutputs(root.resolve("target"))
+                            .contains("tests:2,failures:0,errors:0,skipped:1"),
                     "valid original suite counts preserved");
             Files.writeString(first, "<testsuite tests=\"9223372036854775807\" failures=\"0\" errors=\"0\"/>");
             Files.writeString(second, "<testsuite tests=\"1\" failures=\"0\" errors=\"0\"/>");
-            check(root, lint, "test aggregate counter overflow", clean, "", "SUCCESS", new Expectation("OTHER_TOOL_PROBLEM", true));
+            check(
+                    root,
+                    lint,
+                    "test aggregate counter overflow",
+                    clean,
+                    "",
+                    "SUCCESS",
+                    new Expectation("OTHER_TOOL_PROBLEM", true));
             Files.delete(second);
             Files.delete(first);
             Files.createDirectory(first);
-            check(root, lint, "non-regular test report", clean, "", "SUCCESS", new Expectation("OTHER_TOOL_PROBLEM", true));
+            check(
+                    root,
+                    lint,
+                    "non-regular test report",
+                    clean,
+                    "",
+                    "SUCCESS",
+                    new Expectation("OTHER_TOOL_PROBLEM", true));
         } finally {
             Files.deleteIfExists(first);
             Files.deleteIfExists(second);
@@ -221,40 +389,106 @@ public final class ReportConservationRegressionTest {
         String oneTest = oneMain.replace("\tmain\t", "\ttest\t");
         String testWarning = WARN.replace("\tmain\t", "\ttest\t");
         String testError = ERROR.replace("\tmain\t", "\ttest\t");
-        check(root, lint, "foreign diagnostic scope with equal total", oneMain, testWarning,
-                "SUCCESS", new Expectation("INVALID_RECEIPT", true));
-        check(root, lint, "cross-scope imbalance with equal total", oneMain + oneTest, WARN + WARN,
-                "SUCCESS", new Expectation("INVALID_RECEIPT", true));
-        check(root, lint, "multiple main executions and test execution", oneMain + oneMain + oneTest,
-                WARN + ERROR + testError, "SUCCESS", new Expectation("ERRORS", true));
+        check(
+                root,
+                lint,
+                "foreign diagnostic scope with equal total",
+                oneMain,
+                testWarning,
+                "SUCCESS",
+                new Expectation("INVALID_RECEIPT", true));
+        check(
+                root,
+                lint,
+                "cross-scope imbalance with equal total",
+                oneMain + oneTest,
+                WARN + WARN,
+                "SUCCESS",
+                new Expectation("INVALID_RECEIPT", true));
+        check(
+                root,
+                lint,
+                "multiple main executions and test execution",
+                oneMain + oneMain + oneTest,
+                WARN + ERROR + testError,
+                "SUCCESS",
+                new Expectation("ERRORS", true));
         var report = LintAllReport.analyse(
                 List.of(new LintAllReport.ModuleInput("m:a", root.resolve("target"), List.of(), "SUCCESS")),
-                root, List.of());
+                root,
+                List.of());
         var module = report.modules.get(0);
-        check(module.compilations == 3 && module.mainErrors == 1 && module.testErrors == 1
-                && module.warnings == 1 && module.recorded == 3, "exact separate scope totals");
-        check(root, lint, "valid zero-count main scope with test diagnostics",
-                "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n" + oneTest, testWarning,
-                "SUCCESS", new Expectation("WARNINGS", false));
+        check(
+                module.compilations == 3
+                        && module.mainErrors == 1
+                        && module.testErrors == 1
+                        && module.warnings == 1
+                        && module.recorded == 3,
+                "exact separate scope totals");
+        check(
+                root,
+                lint,
+                "valid zero-count main scope with test diagnostics",
+                "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n" + oneTest,
+                testWarning,
+                "SUCCESS",
+                new Expectation("WARNINGS", false));
         String noMatch = "m:a\tmain\t1\t0\t1\t1\tjavax.tools\n";
-        check(root, lint, "fileless error despite no matched sources", noMatch, ERROR.replace("A.java", ""),
-                "SUCCESS", new Expectation("ERRORS", true));
-        check(root, lint, "fileless warning despite no matched sources", noMatch, WARN.replace("A.java", ""),
-                "SUCCESS", new Expectation("WARNINGS", false));
-        check(root, lint, "no matches and no recorded diagnostics", "m:a\tmain\t1\t0\t0\t0\tjavax.tools\n", "",
-                "SUCCESS", new Expectation("SKIPPED_NO_MATCH", false));
-        check(root, lint, "partial remains ahead of recorded errors", "m:a\tmain\t1\t0\t2\t1\tjavax.tools\n",
-                ERROR.replace("A.java", ""), "SUCCESS", new Expectation("PARTIAL_FILTERED", true));
+        check(
+                root,
+                lint,
+                "fileless error despite no matched sources",
+                noMatch,
+                ERROR.replace("A.java", ""),
+                "SUCCESS",
+                new Expectation("ERRORS", true));
+        check(
+                root,
+                lint,
+                "fileless warning despite no matched sources",
+                noMatch,
+                WARN.replace("A.java", ""),
+                "SUCCESS",
+                new Expectation("WARNINGS", false));
+        check(
+                root,
+                lint,
+                "no matches and no recorded diagnostics",
+                "m:a\tmain\t1\t0\t0\t0\tjavax.tools\n",
+                "",
+                "SUCCESS",
+                new Expectation("SKIPPED_NO_MATCH", false));
+        check(
+                root,
+                lint,
+                "partial remains ahead of recorded errors",
+                "m:a\tmain\t1\t0\t2\t1\tjavax.tools\n",
+                ERROR.replace("A.java", ""),
+                "SUCCESS",
+                new Expectation("PARTIAL_FILTERED", true));
     }
 
     /** Impossible test counts and invalid directories must not look clean. */
     private static void testCounterConservation(Path root, Path lint) throws Exception {
         Path reports = root.resolve("target/surefire-reports");
         String clean = "m:a\tmain\t1\t1\t0\t0\tjavax.tools\n";
-        check(root, lint, "absent optional report directory", clean, "", "SUCCESS", new Expectation("OBSERVED_CLEAN_UNBOUND", false));
+        check(
+                root,
+                lint,
+                "absent optional report directory",
+                clean,
+                "",
+                "SUCCESS",
+                new Expectation("OBSERVED_CLEAN_UNBOUND", false));
         Files.writeString(reports, "not a report directory");
         try {
-            check(root, lint, "present non-directory report location", clean, "", "SUCCESS",
+            check(
+                    root,
+                    lint,
+                    "present non-directory report location",
+                    clean,
+                    "",
+                    "SUCCESS",
                     new Expectation("OTHER_TOOL_PROBLEM", true));
         } finally {
             Files.delete(reports);
@@ -271,19 +505,42 @@ public final class ReportConservationRegressionTest {
             };
             for (int i = 0; i < invalid.length; i++) {
                 Files.writeString(suite, "<testsuite " + invalid[i] + "/>");
-                check(root, lint, "inconsistent suite counters " + i, clean, "", "SUCCESS",
+                check(
+                        root,
+                        lint,
+                        "inconsistent suite counters " + i,
+                        clean,
+                        "",
+                        "SUCCESS",
                         new Expectation("OTHER_TOOL_PROBLEM", true));
-                check(LintAllReport.otherOutputs(root.resolve("target")).contains("surefire-reports=unreadable"),
+                check(
+                        LintAllReport.otherOutputs(root.resolve("target")).contains("surefire-reports=unreadable"),
                         "inconsistent counters not published " + i);
             }
-            Files.writeString(suite, "<testsuite tests='9223372036854775807' failures='0' errors='0'"
-                    + " skipped='9223372036854775807'/>");
-            check(root, lint, "valid maximum suite counters without overflow", clean, "", "SUCCESS",
+            Files.writeString(
+                    suite,
+                    "<testsuite tests='9223372036854775807' failures='0' errors='0'"
+                            + " skipped='9223372036854775807'/>");
+            check(
+                    root,
+                    lint,
+                    "valid maximum suite counters without overflow",
+                    clean,
+                    "",
+                    "SUCCESS",
                     new Expectation("OBSERVED_CLEAN_UNBOUND", false));
             Files.writeString(suite, "<testsuite tests='3' failures='1' errors='1' skipped='1'/>");
-            check(root, lint, "valid exactly accounted failing suite", clean, "", "SUCCESS",
+            check(
+                    root,
+                    lint,
+                    "valid exactly accounted failing suite",
+                    clean,
+                    "",
+                    "SUCCESS",
                     new Expectation("OTHER_TOOL_PROBLEM", true));
-            check(LintAllReport.otherOutputs(root.resolve("target")).contains("tests:3,failures:1,errors:1,skipped:1"),
+            check(
+                    LintAllReport.otherOutputs(root.resolve("target"))
+                            .contains("tests:3,failures:1,errors:1,skipped:1"),
                     "valid counter receipt retained");
         } finally {
             Files.deleteIfExists(suite);
@@ -336,8 +593,8 @@ public final class ReportConservationRegressionTest {
         byte[] utf8 = "é\t中\n".getBytes(StandardCharsets.UTF_8);
         rows = LintAllReport.readBoundedTsv(new ByteArrayInputStream(utf8), utf8.length, 3, 1);
         check(java.util.Arrays.equals(rows.get(0), new String[] {"é", "中"}), "strict multibyte UTF-8 exact byte limit");
-        rows = LintAllReport.readBoundedTsv(new ByteArrayInputStream("1234\n".getBytes(StandardCharsets.UTF_8)),
-                5, 4, 1);
+        rows = LintAllReport.readBoundedTsv(
+                new ByteArrayInputStream("1234\n".getBytes(StandardCharsets.UTF_8)), 5, 4, 1);
         check(rows.size() == 1 && rows.get(0)[0].equals("1234"), "exact line limit accepted");
         ByteArrayInputStream excess = new ByteArrayInputStream(new byte[64]);
         try {
@@ -364,7 +621,8 @@ public final class ReportConservationRegressionTest {
             LintAllReport.readBoundedTsv(new ByteArrayInputStream(bytes), maxBytes, maxLine, maxRows);
             throw new AssertionError("invalid bounded receipt accepted");
         } catch (IOException expected) {
-            check(reason == null || reason.equals(expected.getMessage()),
+            check(
+                    reason == null || reason.equals(expected.getMessage()),
                     reason == null ? "malformed UTF-8 refused" : reason);
         }
     }
@@ -448,8 +706,10 @@ public final class ReportConservationRegressionTest {
         second.setVersion("2");
         var graph = new org.apache.maven.graph.DefaultProjectDependencyGraph(List.of(first, second));
         check(graph.getSortedProjects().size() == 2, "real Maven graph accepts separate GAV projects");
-        check(!org.apache.maven.project.ProjectSorter.getId(first).equals(
-                org.apache.maven.project.ProjectSorter.getId(second)), "real Maven GAV identities differ");
+        check(
+                !org.apache.maven.project.ProjectSorter.getId(first)
+                        .equals(org.apache.maven.project.ProjectSorter.getId(second)),
+                "real Maven GAV identities differ");
         Path firstBuild = first.getBaseDirectory().resolve("target");
         Path secondBuild = second.getBaseDirectory().resolve("target");
         projectEvidence(firstBuild, "m:same", true);
@@ -458,38 +718,57 @@ public final class ReportConservationRegressionTest {
         check(runReport(first, List.of(first, second), warnings), "GA collision cannot erase first version error");
         String tsv = Files.readString(firstBuild.resolve("lint-all/REPORT.tsv"));
         check(tsv.contains("modules=2\twith_errors=1\terrors=1"), "both reactor versions counted exactly");
-        check(tsv.lines().filter(l -> l.startsWith("m:same\tINVALID_RECEIPT\t")).count() == 2,
+        check(
+                tsv.lines()
+                                .filter(l -> l.startsWith("m:same\tINVALID_RECEIPT\t"))
+                                .count()
+                        == 2,
                 "both ambiguous module rows retained and refused");
-        check(tsv.lines().filter(l -> l.startsWith("m:same\t")).allMatch(l -> l.endsWith("\tINVALID\ttrue")),
+        check(
+                tsv.lines().filter(l -> l.startsWith("m:same\t")).allMatch(l -> l.endsWith("\tINVALID\ttrue")),
                 "both ambiguous identities carry invalid custody");
         check(warnings.isEmpty(), "valid destinations still publish diagnostic observations");
         String md = Files.readString(firstBuild.resolve("lint-all/REPORT.md"));
         check(md.contains("ambiguous groupId:artifactId in legacy v1 receipts"), "ambiguity explained in Markdown");
-        var inputs = List.of(new LintAllReport.ModuleInput("m:same", firstBuild, List.of(), "SUCCESS"),
+        var inputs = List.of(
+                new LintAllReport.ModuleInput("m:same", firstBuild, List.of(), "SUCCESS"),
                 new LintAllReport.ModuleInput("m:same", secondBuild, List.of(), "SUCCESS"),
                 new LintAllReport.ModuleInput("m:dependent", null, List.of("m:same"), "SUCCESS"));
         var report = LintAllReport.analyse(inputs, base, List.of());
         check(report.modules.size() == 3 && report.errors == 1 && report.hasProblems(), "reactor rows conserved");
-        check(report.modules.get(2).upstreamWithProblems.equals(List.of("m:same")), "ambiguous upstream problem retained");
-        check(String.join("\n", report.console(null)).contains("ambiguous legacy v1 module identity"),
+        check(
+                report.modules.get(2).upstreamWithProblems.equals(List.of("m:same")),
+                "ambiguous upstream problem retained");
+        check(
+                String.join("\n", report.console(null)).contains("ambiguous legacy v1 module identity"),
                 "ambiguity explained on console");
         report = LintAllReport.analyse(List.of(inputs.get(1), inputs.get(0), inputs.get(2)), base, List.of());
-        check(report.modules.size() == 3 && report.errors == 1 && report.hasProblems(), "reverse order conserves errors");
+        check(
+                report.modules.size() == 3 && report.errors == 1 && report.hasProblems(),
+                "reverse order conserves errors");
         check(report.modules.get(0).input.buildDirectory().equals(secondBuild), "reactor order retained");
         // Valid per-module counters can sum above the signed 32-bit range.
         Path hugeA = Files.createDirectories(base.resolve("huge-a/lint-all"));
         Path hugeB = Files.createDirectories(base.resolve("huge-b/lint-all"));
-        Files.writeString(hugeA.resolve(LintAllReport.SUMMARY_FILE), SUMMARY + "m:huge-a\tmain\t1\t1\t2147483647\t0\tjavax.tools\n");
-        Files.writeString(hugeB.resolve(LintAllReport.SUMMARY_FILE), SUMMARY + "m:huge-b\tmain\t1\t1\t2147483647\t0\tjavax.tools\n");
+        Files.writeString(
+                hugeA.resolve(LintAllReport.SUMMARY_FILE),
+                SUMMARY + "m:huge-a\tmain\t1\t1\t2147483647\t0\tjavax.tools\n");
+        Files.writeString(
+                hugeB.resolve(LintAllReport.SUMMARY_FILE),
+                SUMMARY + "m:huge-b\tmain\t1\t1\t2147483647\t0\tjavax.tools\n");
         Files.writeString(hugeA.resolve(LintAllReport.DIAGNOSTICS_FILE), HEAD);
         Files.writeString(hugeB.resolve(LintAllReport.DIAGNOSTICS_FILE), HEAD);
-        report = LintAllReport.analyse(List.of(
-                new LintAllReport.ModuleInput("m:huge-a", hugeA.getParent(), List.of(), "SUCCESS"),
-                new LintAllReport.ModuleInput("m:huge-b", hugeB.getParent(), List.of(), "SUCCESS")), base, List.of());
+        report = LintAllReport.analyse(
+                List.of(
+                        new LintAllReport.ModuleInput("m:huge-a", hugeA.getParent(), List.of(), "SUCCESS"),
+                        new LintAllReport.ModuleInput("m:huge-b", hugeB.getParent(), List.of(), "SUCCESS")),
+                base,
+                List.of());
         check(report.notRecorded == 4294967294L, "reactor unrecorded diagnostic total does not overflow");
         check(report.tsv().contains("not_recorded=4294967294"), "exact unsigned-range count in TSV");
         check(report.markdown().contains("4294967294 diagnostics"), "large unrecorded total explained in Markdown");
-        check(report.hasProblems() && report.modules.stream().allMatch(m -> "PARTIAL_FILTERED".equals(m.status)),
+        check(
+                report.hasProblems() && report.modules.stream().allMatch(m -> "PARTIAL_FILTERED".equals(m.status)),
                 "partial evidence remains a problem");
     }
 
@@ -497,20 +776,26 @@ public final class ReportConservationRegressionTest {
 
     /** Original report conservation fixture helper. */
     private static void check(
-            Path root, Path lint, String label, String summary, String findings, String build,
-            Expectation expected) throws Exception {
+            Path root, Path lint, String label, String summary, String findings, String build, Expectation expected)
+            throws Exception {
         Files.writeString(lint.resolve("javac-summary.tsv"), SUMMARY + summary);
         Files.writeString(lint.resolve("javac-diagnostics.tsv"), HEAD + findings);
         expect(root, label, build, expected.status(), expected.problem());
     }
 
     private static void expect(Path root, String label, String build, String status, boolean problem) {
-        var report = LintAllReport.analyse(List.of(new LintAllReport.ModuleInput("m:a", root.resolve("target"), List.of(), build)), root, List.of());
+        var report = LintAllReport.analyse(
+                List.of(new LintAllReport.ModuleInput("m:a", root.resolve("target"), List.of(), build)),
+                root,
+                List.of());
         var m = report.modules.get(0);
-        if (!status.equals(m.status) || report.hasProblems() != problem || !report.tsv().contains("\tcustody\tproblem\n")) {
+        if (!status.equals(m.status)
+                || report.hasProblems() != problem
+                || !report.tsv().contains("\tcustody\tproblem\n")) {
             throw new AssertionError(label + ": status=" + m.status + ", problem=" + report.hasProblems());
         }
         passed++;
-        System.out.println("PASS " + label + " -> " + m.status + ", problem=" + report.hasProblems() + ", custody=" + m.custody);
+        System.out.println(
+                "PASS " + label + " -> " + m.status + ", problem=" + report.hasProblems() + ", custody=" + m.custody);
     }
 }

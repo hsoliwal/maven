@@ -125,16 +125,16 @@ public final class LintAll {
                 normalized = normalized.substring(0, executionId);
             }
             String action = normalized.substring(normalized.lastIndexOf(':') + 1);
-            boolean publication = switch (action) {
-                case "install", "install-file", "deploy", "deploy-file", "site-deploy" -> true;
-                default -> false;
-            };
+            boolean publication =
+                    switch (action) {
+                        case "install", "install-file", "deploy", "deploy-file", "site-deploy" -> true;
+                        default -> false;
+                    };
             boolean release = ("prepare".equals(action) || "perform".equals(action))
                     && (normalized.startsWith("release:") || normalized.contains(":maven-release-plugin:"));
             if (publication || release) {
-                throw new IllegalArgumentException(
-                        "--lint-all is diagnostic-only; publishing goal is prohibited: " + goal
-                                + ". Run a separate verified build without --lint-all.");
+                throw new IllegalArgumentException("--lint-all is diagnostic-only; publishing goal is prohibited: "
+                        + goal + ". Run a separate verified build without --lint-all.");
             }
         }
     }

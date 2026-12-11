@@ -387,10 +387,12 @@ public class MavenInvoker extends LookupInvoker<MavenContext> {
         // Reject publication before lenient compiler/test failure settings can take effect.
         // Plugin-property opt-ins also relax compilation, even without the CLI flag.
         boolean diagnosticCompilation = context.options().lintAll().orElse(false)
-                || "true".equalsIgnoreCase(LintAll.property(
-                        request.getUserProperties(), request.getSystemProperties(), LintAll.ENABLED))
-                || "true".equalsIgnoreCase(LintAll.property(
-                        request.getUserProperties(), request.getSystemProperties(), "maven.compiler.lintAll"));
+                || "true"
+                        .equalsIgnoreCase(LintAll.property(
+                                request.getUserProperties(), request.getSystemProperties(), LintAll.ENABLED))
+                || "true"
+                        .equalsIgnoreCase(LintAll.property(
+                                request.getUserProperties(), request.getSystemProperties(), "maven.compiler.lintAll"));
         if (diagnosticCompilation) {
             LintAll.rejectPublicationGoals(request.getGoals());
         }
