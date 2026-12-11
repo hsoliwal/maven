@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.IntSupplier;
 import java.util.stream.Stream;
 
 import org.apache.maven.api.Project;
@@ -92,7 +93,20 @@ public class DefaultToolchainManager implements ToolchainManager {
     @Override
     public Optional<Toolchain> getToolchainFromBuildContext(@Nonnull Session session, @Nonnull String type)
             throws ToolchainManagerException {
-        Map<String, Object> context = retrieveContext(session);
+        return getToolchainFromContext(retrieveContext(session), type, () -> checkJdkSourceLevelCompatibility(session));
+    }
+
+    /** Looks up the selected toolchain for a project resolved by the Maven core outside Mojo scope. */
+    @Nonnull
+    public Optional<Toolchain> getToolchainFromBuildContext(
+            @Nonnull Session session, @Nonnull Project project, @Nonnull String type) throws ToolchainManagerException {
+        Objects.requireNonNull(project, "project");
+        return getToolchainFromContext(retrieveContext(session, project), type,
+                () -> checkJdkSourceLevelCompatibility(() -> getProjectRequiredSourceLevel(project)));
+    }
+
+    private Optional<Toolchain> getToolchainFromContext(
+            Map<String, Object> context, String type, Runnable checkJdkSourceLevel) throws ToolchainManagerException {
         ToolchainModel model = (ToolchainModel) context.get("toolchain-" + type);
         if (model != null) {
             return createToolchain(model);
@@ -101,7 +115,7 @@ public class DefaultToolchainManager implements ToolchainManager {
         // For JDK type, check if the running JDK supports the project's source level
         // and emit a clear, actionable error if not
         if ("jdk".equals(type)) {
-            checkJdkSourceLevelCompatibility(session);
+            checkJdkSourceLevel.run();
         }
 
         return Optional.empty();
@@ -122,12 +136,16 @@ public class DefaultToolchainManager implements ToolchainManager {
      * (run {@code mvnup} to add the {@code maven-toolchains-plugin} with automatic JDK discovery).
      */
     void checkJdkSourceLevelCompatibility(Session session) {
+        checkJdkSourceLevelCompatibility(() -> getProjectRequiredSourceLevel(session));
+    }
+
+    private void checkJdkSourceLevelCompatibility(IntSupplier requiredSourceLevelSupplier) {
         // Avoid repeating the error for every module in --fail-at-end mode
         if (sourceLevelCheckEmitted) {
             return;
         }
 
-        int requiredSourceLevel = getProjectRequiredSourceLevel(session);
+        int requiredSourceLevel = requiredSourceLevelSupplier.getAsInt();
         if (requiredSourceLevel <= 0) {
             return;
         }
@@ -159,13 +177,11 @@ public class DefaultToolchainManager implements ToolchainManager {
      * @return the required source level as a major version, or {@code -1} if none is specified
      */
     int getProjectRequiredSourceLevel(Session session) {
-        Optional<Project> current = session.getService(Lookup.class).lookupOptional(Project.class);
-        if (current.isEmpty()) {
-            return -1;
-        }
+        return session.getService(Lookup.class).lookupOptional(Project.class)
+                .map(this::getProjectRequiredSourceLevel).orElse(-1);
+    }
 
-        Project project = current.get();
-
+    private int getProjectRequiredSourceLevel(Project project) {
         // Check Model 4.1.0 <source><targetVersion> elements — take the minimum
         // across all source directories so the most constraining level wins
         Build build = project.getModel().getBuild();
@@ -291,11 +307,12 @@ public class DefaultToolchainManager implements ToolchainManager {
             TOOLCHAIN_CONTEXT_KEY = (SessionData.Key) SessionData.key(ConcurrentHashMap.class, "toolchain-context");
 
     protected Map<String, Object> retrieveContext(Session session) {
-        Optional<Project> current = session.getService(Lookup.class).lookupOptional(Project.class);
-        if (current.isPresent()) {
-            var map = session.getData().computeIfAbsent(TOOLCHAIN_CONTEXT_KEY, ConcurrentHashMap::new);
-            return map.computeIfAbsent(current.get(), p -> new ConcurrentHashMap<>());
-        }
-        return new HashMap<>();
+        return session.getService(Lookup.class).lookupOptional(Project.class)
+                .map(project -> retrieveContext(session, project)).orElseGet(HashMap::new);
+    }
+
+    private Map<String, Object> retrieveContext(Session session, Project project) {
+        var map = session.getData().computeIfAbsent(TOOLCHAIN_CONTEXT_KEY, ConcurrentHashMap::new);
+        return map.computeIfAbsent(project, p -> new ConcurrentHashMap<>());
     }
 }

@@ -48,6 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -119,6 +120,46 @@ class DefaultToolchainManagerTest {
 
         assertTrue(result.isPresent(), "Expected " + result + ".isPresent() to return true");
         assertEquals(mockToolchain, result.get());
+    }
+
+    @Test
+    void explicitProjectLookupUsesItsOwnContextBeforeMojoScope() {
+        Logger testLogger = mock(Logger.class);
+        DefaultToolchainManager testManager = new DefaultToolchainManager(Map.of("jdk", jdkFactory), testLogger) {
+            @Override
+            int getRunningJdkMajor() {
+                return 17;
+            }
+        };
+        Map<String, Object> context = new ConcurrentHashMap<>();
+        SessionData data = mock(SessionData.class);
+        Project unselectedProject = mock(Project.class);
+        ToolchainModel selected = ToolchainModel.newBuilder().type("jdk").build();
+        when(session.getService(Lookup.class)).thenReturn(lookup);
+        when(lookup.lookupOptional(Project.class)).thenReturn(Optional.of(project));
+        when(session.getData()).thenReturn(data);
+        when(data.computeIfAbsent(any(), any())).thenReturn(context);
+        when(mockToolchain.getType()).thenReturn("jdk");
+        when(mockToolchain.getModel()).thenReturn(selected);
+        when(jdkFactory.createToolchain(selected)).thenReturn(mockToolchain);
+        when(unselectedProject.getModel()).thenReturn(Model.newBuilder()
+                .build(Build.newBuilder()
+                        .sources(List.of(Source.newBuilder().targetVersion("6").build()))
+                        .build())
+                .build());
+
+        testManager.storeToolchainToBuildContext(session, mockToolchain);
+        clearInvocations(session);
+
+        assertEquals(Optional.of(mockToolchain), testManager.getToolchainFromBuildContext(session, project, "jdk"));
+        assertEquals(Optional.empty(), testManager.getToolchainFromBuildContext(session, unselectedProject, "jdk"));
+        verify(session, never()).getService(Lookup.class);
+        verify(testLogger)
+                .error(
+                        "Project requires --source {} which needs JDK <= {}, but the running JDK {} no longer supports it.",
+                        6,
+                        11,
+                        17);
     }
 
     @Test
