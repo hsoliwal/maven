@@ -13,6 +13,18 @@ on:
       - 'tools/m3-polyglot-maven-plugin/scripts/verify_original_m3db_provider_source_java17.py'
       - 'tools/m3-polyglot-maven-plugin/scripts/qualify-m3db-external-provider.sh'
       - '.github/workflows/m3db-exact-source-java17-preflight.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/InputStamps.java'
+      - 'tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/ModuleStateDb.java'
+      - 'tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3DbModuleStore.java'
+      - 'tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ModuleJdbcStorage.java'
+      - 'tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ModuleDbRunLock.java'
+      - 'tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/StateFiles.java'
+      - 'tools/m3-polyglot-maven-plugin/scripts/verify_original_m3db_provider_source_java17.py'
+      - 'tools/m3-polyglot-maven-plugin/scripts/qualify-m3db-external-provider.sh'
+      - '.github/workflows/m3db-exact-source-java17-preflight.yml'
   workflow_dispatch:
 
 permissions:
@@ -26,6 +38,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Record original Java 17 source revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse --verify HEAD)"
+          if [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "Expected source $GITHUB_SHA; checked out $actual" >&2
+            exit 1
+          fi
+          printf '%s\n' "$actual" > "$RUNNER_TEMP/m3db-exact-source-head.txt"
       - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
         with:
           distribution: temurin
@@ -53,6 +76,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: m3db-exact-source-java17-preflight
-          path: ${{ runner.temp }}/m3db-exact-original-source.log
+          path: |
+            ${{ runner.temp }}/m3db-exact-original-source.log
+            ${{ runner.temp }}/m3db-exact-source-head.txt
           if-no-files-found: warn
           retention-days: 14

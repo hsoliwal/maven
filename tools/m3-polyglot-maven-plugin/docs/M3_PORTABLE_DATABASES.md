@@ -119,6 +119,17 @@ than skipped coverage. `M3JdbcDbContractTestMain` loads the supplied drivers thr
 context class loader and tests actual persistence/recovery separately from the portable SPI
 and missing-dependency contracts. No JDBC dependency is added to the plugin's default POM.
 
+### Hosted source identity
+
+The Windows/Linux external-provider matrix records its checkout SHA alongside the original
+Maven verification log. The Java 17 original-source preflight retains its checkout SHA and
+exact method proof log. The Linux native contract matrix retains the same SHA alongside
+its six-language LLVM receipts and runs the existing JDBC and Maven lifecycle acceptance.
+
+For a master revision, match the GitHub Actions run's commit to the SHA in each artifact
+before using the result as evidence. An original-source Java 17 preflight, the external
+provider matrix, and the native contract matrix cover distinct execution paths.
+
 ## Donor references
 
 - https://www.sqlite.org/wal.html
