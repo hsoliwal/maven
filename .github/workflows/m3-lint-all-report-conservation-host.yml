@@ -197,8 +197,13 @@ jobs:
             fi
           }
           trap restore_standalone_settings EXIT
-          install -m 600 -- "$RUNNER_TEMP/m3-report-conservation/central-settings.xml" "$standalone_settings"
-          cmp -s -- "$RUNNER_TEMP/m3-report-conservation/central-settings.xml" "$standalone_settings"
+          cli_settings="$RUNNER_TEMP/m3-report-conservation/central-settings.xml"
+          api_settings="$RUNNER_TEMP/m3-report-conservation/standalone-settings.xml"
+          # The fixtures also use the central id. The external selector leaves their file URLs local.
+          test "$(grep -Fc '<mirrorOf>central</mirrorOf>' "$cli_settings")" = 1
+          sed 's|<mirrorOf>central</mirrorOf>|<mirrorOf>external:*</mirrorOf>|' "$cli_settings" > "$api_settings"
+          install -m 600 -- "$api_settings" "$standalone_settings"
+          cmp -s -- "$api_settings" "$standalone_settings"
           sha256sum "$standalone_settings" | tee "$RUNNER_TEMP/m3-report-conservation/STANDALONE_SETTINGS_SHA256.txt"
           export M3_LINT_JUNIT_ASSERTION_RECEIPT="$RUNNER_TEMP/m3-report-conservation/DIRECT_ASSERTION_RECEIPT.tsv"
           mvn -B -ntp -C -s "$RUNNER_TEMP/m3-report-conservation/central-settings.xml" -pl impl/maven-cli -am test \
