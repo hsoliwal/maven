@@ -154,13 +154,30 @@ jobs:
           printf 'endpoint=%s\nreason=%s\n' "$selected" "$reason" | tee "$evidence/CENTRAL_SELECTION.txt"
           cat > "$evidence/central-settings.xml" <<SETTINGS
           <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
-            <mirrors>
-              <mirror>
-                <id>central</id>
-                <mirrorOf>central</mirrorOf>
-                <url>$selected</url>
-              </mirror>
-            </mirrors>
+            <profiles>
+              <profile>
+                <id>m3-verified-central</id>
+                <repositories>
+                  <repository>
+                    <id>central</id>
+                    <url>$selected</url>
+                    <releases><enabled>true</enabled><checksumPolicy>fail</checksumPolicy></releases>
+                    <snapshots><enabled>false</enabled></snapshots>
+                  </repository>
+                </repositories>
+                <pluginRepositories>
+                  <pluginRepository>
+                    <id>central</id>
+                    <url>$selected</url>
+                    <releases><enabled>true</enabled><checksumPolicy>fail</checksumPolicy></releases>
+                    <snapshots><enabled>false</enabled></snapshots>
+                  </pluginRepository>
+                </pluginRepositories>
+              </profile>
+            </profiles>
+            <activeProfiles>
+              <activeProfile>m3-verified-central</activeProfile>
+            </activeProfiles>
           </settings>
           SETTINGS
       - name: Execute the actual OpenRewrite Maven recipe test on exact source
@@ -198,14 +215,32 @@ jobs:
             fi
           }
           trap restore_standalone_settings EXIT
-          cli_settings="$RUNNER_TEMP/m3-report-conservation/central-settings.xml"
           api_settings="$RUNNER_TEMP/m3-report-conservation/standalone-settings.xml"
-          # The fixtures also use the central id. The external selector leaves their file URLs local.
-          test "$(grep -Fc '<id>central</id>' "$cli_settings")" = 1
-          test "$(grep -Fc '<mirrorOf>central</mirrorOf>' "$cli_settings")" = 1
-          # Preserve the original model fixture's first, third and central repository identities.
-          sed 's|<mirrorOf>central</mirrorOf>|<mirrorOf>external:*,!first,!third</mirrorOf>|' \
-              "$cli_settings" > "$api_settings"
+          selected="$(sed -n 's/^endpoint=//p' "$RUNNER_TEMP/m3-report-conservation/CENTRAL_SELECTION.txt")"
+          case "$selected" in
+            https://repo1.maven.org/maven2|https://repo.maven.apache.org/maven2|https://maven-central.storage-download.googleapis.com/maven2) ;;
+            *) exit 1 ;;
+          esac
+          cat > "$api_settings" <<API_SETTINGS
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.3.0">
+            <repositories>
+              <repository>
+                <id>central</id>
+                <url>$selected</url>
+                <releases><enabled>true</enabled><checksumPolicy>fail</checksumPolicy></releases>
+                <snapshots><enabled>false</enabled></snapshots>
+              </repository>
+            </repositories>
+            <pluginRepositories>
+              <pluginRepository>
+                <id>central</id>
+                <url>$selected</url>
+                <releases><enabled>true</enabled><checksumPolicy>fail</checksumPolicy></releases>
+                <snapshots><enabled>false</enabled></snapshots>
+              </pluginRepository>
+            </pluginRepositories>
+          </settings>
+          API_SETTINGS
           install -m 600 -- "$api_settings" "$standalone_settings"
           cmp -s -- "$api_settings" "$standalone_settings"
           sha256sum "$standalone_settings" | tee "$RUNNER_TEMP/m3-report-conservation/STANDALONE_SETTINGS_SHA256.txt"
