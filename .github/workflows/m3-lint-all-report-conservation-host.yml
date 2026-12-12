@@ -177,6 +177,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Standalone Maven sessions read user settings independently of the CLI -s flag.
+          standalone_settings="$HOME/.m2/settings.xml"
+          original_settings="$RUNNER_TEMP/m3-lint-native-original-settings.xml"
+          mkdir -p -- "$HOME/.m2"
+          test ! -L "$standalone_settings"
+          test ! -e "$original_settings"
+          had_settings=false
+          if [[ -e "$standalone_settings" ]]; then
+            test -f "$standalone_settings"
+            cp -p -- "$standalone_settings" "$original_settings"
+            had_settings=true
+          fi
+          restore_standalone_settings() {
+            if [[ "$had_settings" == true ]]; then
+              mv -- "$original_settings" "$standalone_settings"
+            else
+              rm -f -- "$standalone_settings"
+            fi
+          }
+          trap restore_standalone_settings EXIT
+          install -m 600 -- "$RUNNER_TEMP/m3-report-conservation/central-settings.xml" "$standalone_settings"
+          cmp -s -- "$RUNNER_TEMP/m3-report-conservation/central-settings.xml" "$standalone_settings"
+          sha256sum "$standalone_settings" | tee "$RUNNER_TEMP/m3-report-conservation/STANDALONE_SETTINGS_SHA256.txt"
           export M3_LINT_JUNIT_ASSERTION_RECEIPT="$RUNNER_TEMP/m3-report-conservation/DIRECT_ASSERTION_RECEIPT.tsv"
           mvn -B -ntp -C -s "$RUNNER_TEMP/m3-report-conservation/central-settings.xml" -pl impl/maven-cli -am test \
             2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/MAVEN_CLI_TESTS.log"
