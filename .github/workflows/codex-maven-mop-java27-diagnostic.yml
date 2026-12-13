@@ -23,18 +23,149 @@ jobs:
         with:
           distribution: temurin
           java-version: '27'
-      - name: Replay both original fixture modes with child diagnostics
+      - name: Reproduce buffered stdin close with a real child process
+        shell: bash
+        run: |
+          printf '%s\n' 'Run a local process fixture with an accepting and a refusing child.'
+          cat > "$RUNNER_TEMP/PipeCloseProbe.java" <<'JAVA'
+          import java.io.BufferedReader;
+          import java.io.FileDescriptor;
+          import java.io.FileInputStream;
+          import java.io.IOException;
+          import java.io.InputStreamReader;
+          import java.nio.charset.StandardCharsets;
+          import java.nio.file.Path;
+          import java.util.concurrent.TimeUnit;
+
+          public class PipeCloseProbe {
+              private static boolean writeCompleted;
+
+              public static void main(String[] args) throws Exception {
+                  if (args.length == 1) {
+                      if (args[0].equals("accept")) {
+                          String task = new String(System.in.readAllBytes(), StandardCharsets.UTF_8);
+                          if (!task.equals("task")) throw new AssertionError(task);
+                          System.out.println("candidate");
+                          return;
+                      }
+                      new FileInputStream(FileDescriptor.in).close();
+                      System.out.println("stdin closed");
+                      System.out.flush();
+                      Thread.sleep(1000);
+                      System.exit(1);
+                  }
+                  Process old = start("refuse");
+                  awaitClosed(old);
+                  writeCompleted = false;
+                  try {
+                      original(old, false);
+                      throw new AssertionError("old control unexpectedly swallowed close failure");
+                  } catch (IOException expected) {
+                      if (!writeCompleted) throw new AssertionError("failure was not from close", expected);
+                      System.out.println("baseline_close_failed=" + expected);
+                  } finally {
+                      checkExit(old, 1);
+                  }
+                  Process candidate = start("refuse");
+                  awaitClosed(candidate);
+                  writeCompleted = false;
+                  try {
+                      withCloseHandled(candidate, false);
+                      if (!writeCompleted) throw new AssertionError("candidate did not complete buffered write");
+                      checkExit(candidate, 1);
+                      System.out.println("candidate_expected_refusal=1");
+                  } finally {
+                      if (candidate.isAlive()) candidate.destroyForcibly();
+                  }
+                  Process knownGood = start("accept");
+                  try {
+                      withCloseHandled(knownGood, true);
+                      checkExit(knownGood, 0);
+                      if (!new String(knownGood.getInputStream().readAllBytes(), StandardCharsets.UTF_8)
+                              .equals("candidate" + System.lineSeparator())) throw new AssertionError("prompt changed");
+                      System.out.println("positive_input_and_output=PASS");
+                  } finally {
+                      if (knownGood.isAlive()) knownGood.destroyForcibly();
+                  }
+                  Process unexpected = start("refuse");
+                  awaitClosed(unexpected);
+                  try {
+                      withCloseHandled(unexpected, true);
+                      throw new AssertionError("baseline unexpected I/O was masked");
+                  } catch (IOException expected) {
+                      System.out.println("baseline_same_close_error_not_masked=" + expected);
+                  } finally {
+                      checkExit(unexpected, 1);
+                  }
+              }
+              private static Process start(String mode) throws IOException {
+                  return new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java").toString(),
+                          "-Xint", "-cp", System.getProperty("java.class.path"), PipeCloseProbe.class.getName(), mode)
+                          .redirectError(ProcessBuilder.Redirect.INHERIT)
+                          .start();
+              }
+              private static void awaitClosed(Process child) throws IOException {
+                  String ready = new BufferedReader(new InputStreamReader(child.getInputStream(), StandardCharsets.UTF_8)).readLine();
+                  if (!"stdin closed".equals(ready)) throw new AssertionError("stdin closure missing");
+              }
+              private static void checkExit(Process child, int expected) throws Exception {
+                  if (!child.waitFor(10, TimeUnit.SECONDS)) {
+                      child.destroyForcibly();
+                      throw new AssertionError("timed out");
+                  }
+                  if (child.exitValue() != expected) throw new AssertionError("exit " + child.exitValue());
+              }
+              private static void original(Process cli, boolean baseline) throws IOException {
+                  try (var out = cli.getOutputStream()) {
+                      try {
+                          out.write("task".getBytes(StandardCharsets.UTF_8));
+                          writeCompleted = true;
+                      } catch (IOException refusedEarly) {
+                          if (baseline) throw refusedEarly;
+                      }
+                  }
+              }
+              private static void withCloseHandled(Process cli, boolean baseline) throws IOException {
+                  try (var out = cli.getOutputStream()) {
+                      out.write("task".getBytes(StandardCharsets.UTF_8));
+                      writeCompleted = true;
+                  } catch (IOException refusedEarly) {
+                      if (baseline) throw refusedEarly;
+                  }
+              }
+          }
+          JAVA
+          javac -d "$RUNNER_TEMP" "$RUNNER_TEMP/PipeCloseProbe.java"
+          java -Xint -cp "$RUNNER_TEMP" PipeCloseProbe
+      - name: Replay the original admission suite with the test fixture correction
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = a071d204206639f9a9a08312366073d8af5cb21c
-          java -version
-          for attempt in 1 2 3; do
-            echo "Original MOP admission replay $attempt"
-            if bash tools/m3-smart-builder/scripts/verify.sh --mop-admission; then
-              continue
-            fi
-            find tools/m3-smart-builder/target -maxdepth 2 -type f \
-              \( -name raw-normal.log -o -name raw-interpreted.log \) \
-              -print -exec tail -n 25 {} \;
+          git apply - <<'PATCH'
+          diff --git a/tools/m3-smart-builder/src/test/java/io/synexia/maven/smart/RawDispatchProbe.java b/tools/m3-smart-builder/src/test/java/io/synexia/maven/smart/RawDispatchProbe.java
+          index 0f499716..5f21cd54 100644
+          --- a/tools/m3-smart-builder/src/test/java/io/synexia/maven/smart/RawDispatchProbe.java
+          +++ b/tools/m3-smart-builder/src/test/java/io/synexia/maven/smart/RawDispatchProbe.java
+          @@ -33,7 +33,14 @@ public static void main(String[] args) throws Exception {
+                   long before=launches(b);
+                   var cli=new ProcessBuilder(List.of(Path.of(System.getProperty("java.home"),"bin","java").toString(),"-cp",System.getProperty("java.class.path"),McpAdviser.class.getName(),"--module-jar",jar.toString(),"--backend","cli","--binary",b.toString(),"--model",model.toString(),"--timeout-seconds","8")).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+                   try {
+          -            try(var out=cli.getOutputStream()) { try { out.write("task".getBytes(StandardCharsets.UTF_8)); } catch(IOException refusedEarly) { if(baseline) throw refusedEarly; } }
+          +            try (var out = cli.getOutputStream()) {
+          +                out.write("task".getBytes(StandardCharsets.UTF_8));
+          +            } catch (IOException refusedEarly) {
+          +                // The refusing child may close stdin before the buffered stream flushes.
+          +                if (baseline) {
+          +                    throw refusedEarly;
+          +                }
+          +            }
+                       check(cli.waitFor(15,TimeUnit.SECONDS),"CLI terminated");
+                       String text=new String(cli.getInputStream().readAllBytes(),StandardCharsets.UTF_8);
+                       check(cli.exitValue()==(baseline?0:1),"CLI exit");
+          PATCH
+          p=tools/m3-smart-builder/src/test/java/io/synexia/maven/smart/RawDispatchProbe.java
+          printf '%s  %s\n' fec1554f29edeecdf2e4e925b26c5097b2d3f67ff84771c1b12bd1353506b97f "$p" | sha256sum -c -
+          if ! bash tools/m3-smart-builder/scripts/verify.sh --mop-admission; then
+            find tools/m3-smart-builder/target -maxdepth 2 -type f -name 'raw-*.log' -print -exec tail -n 25 {} \;
             exit 1
-          done
+          fi
