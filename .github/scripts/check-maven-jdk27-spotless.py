@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from pathlib import Path
+import os
 import re
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -18,9 +20,20 @@ SPOTLESS = "com.diffplug.spotless:spotless-maven-plugin"
 
 
 def maven(*args: str, capture: bool = False) -> subprocess.CompletedProcess[str]:
-    # The workflow uses the same Maven shell launcher on Unix and Git Bash on Windows.
+    if sys.platform == "win32":
+        maven_home = os.environ.get("MAVEN_HOME")
+        # A bare bash lookup can select the WSL launcher on a Windows runner.
+        if maven_home:
+            windows_launcher = str(Path(maven_home) / "bin" / "mvn.cmd")
+        else:
+            windows_launcher = shutil.which("mvn.cmd")
+        if not windows_launcher:
+            raise SystemExit("Set MAVEN_HOME to the unpacked Maven distribution or put mvn.cmd on PATH")
+        launcher = [windows_launcher]
+    else:
+        launcher = ["bash", "-c", 'exec mvn "$@"', "mvn"]
     return subprocess.run(
-        ["bash", "-c", 'exec mvn "$@"', "mvn", "-B", "-ntp", "--color", "never", *args],
+        [*launcher, "-B", "-ntp", "--color", "never", *args],
         check=True,
         text=True,
         stdout=subprocess.PIPE if capture else None,
@@ -83,4 +96,6 @@ if __name__ == "__main__":
     try:
         main(sys.argv[1])
     except subprocess.CalledProcessError as error:
+        if error.stdout:
+            print(error.stdout, end="", file=sys.stderr)
         raise SystemExit(error.returncode) from error
