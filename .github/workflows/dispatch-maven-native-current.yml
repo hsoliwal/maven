@@ -5,8 +5,8 @@ on:
 permissions: {}
 jobs:
   dispatch:
-    if: ${{ github.repository == 'hsoliwal/maven' && github.event.before == '18d89e88f136eabe8833524ded7b3d39be997406' }}
-    runs-on: ubuntu-24.04
+    if: ${{ github.repository == 'hsoliwal/maven' && github.event.before == 'aa3d4e34eb566b28cd10c5e0f6c5ad6764f1ce81' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 6
     permissions:
       actions: write
@@ -38,6 +38,33 @@ jobs:
               exit 1
             fi
           done
+          previous="$api/actions/runs/49070294392"
+          owner="$(gh api "$previous" --jq .head_sha)"
+          if [[ "$owner" != "aa3d4e34eb566b28cd10c5e0f6c5ad6764f1ce81" ]]; then
+            echo "The previous dispatcher identity changed" >&2
+            exit 1
+          fi
+          previous_status="$(gh api "$previous" --jq .status)"
+          if [[ "$previous_status" == in_progress ]]; then
+            echo "The original dispatcher has a runner and is performing the same qualification."
+            exit 0
+          fi
+          if [[ "$previous_status" != completed ]]; then
+            gh api --method POST "$previous/cancel" --silent || {
+              previous_status="$(gh api "$previous" --jq .status)"
+              if [[ "$previous_status" == in_progress ]]; then exit 0; fi
+              if [[ "$previous_status" != completed ]]; then exit 1; fi
+            }
+            for attempt in {1..20}; do
+              previous_status="$(gh api "$previous" --jq .status)"
+              if [[ "$previous_status" == completed ]]; then break; fi
+              sleep 2
+            done
+            if [[ "$previous_status" != completed ]]; then
+              echo "The original dispatcher is still active, so work will continue there."
+              exit 0
+            fi
+          fi
           workflows=(
             m3-external-provider-state-admission.yml
             m3db-exact-source-java17-preflight.yml
