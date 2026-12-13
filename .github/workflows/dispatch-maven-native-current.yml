@@ -5,7 +5,7 @@ on:
 permissions: {}
 jobs:
   dispatch:
-    if: ${{ github.repository == 'hsoliwal/maven' && github.event.before == '6a6a353617cd4b83b6c9896e390391ae728f27fd' }}
+    if: ${{ github.repository == 'hsoliwal/maven' && github.event.before == '18d89e88f136eabe8833524ded7b3d39be997406' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     permissions:
@@ -15,7 +15,7 @@ jobs:
       - name: Start missing native checks for the pinned master revision
         env:
           GH_TOKEN: ${{ github.token }}
-          MAVEN_EXPECTED_REVISION: a071d204206639f9a9a08312366073d8af5cb21c
+          MAVEN_EXPECTED_REVISION: d5ff09826c63ff6a23ac7854948e0f2887e8dd74
         run: |
           set -euo pipefail
           api="repos/$GITHUB_REPOSITORY"
@@ -30,11 +30,20 @@ jobs:
             echo "Qualification branch differs from the master revision" >&2
             exit 1
           fi
+          for choice in ide-assess-goal polyglot-verify; do
+            choice_ref="$ref-$choice"
+            pinned="$(gh api "$api/git/ref/heads/$choice_ref" --jq .object.sha)"
+            if [[ "$pinned" != "$sha" ]]; then
+              echo "Consolidated branch differs from the master revision" >&2
+              exit 1
+            fi
+          done
           workflows=(
             m3-external-provider-state-admission.yml
             m3db-exact-source-java17-preflight.yml
             m3-lint-all-real-host-20261206.yml
             m3-operator-proof-qualification.yml
+            m3-jdk25-formatter-args-contract.yml
             m3-cargo-gradle-real-evidence.yml
             m3-cdt-gradle-real-evidence.yml
             m3-eclipse-gradle-real-evidence.yml
@@ -48,6 +57,13 @@ jobs:
             if [[ "$existing" == 0 ]]; then
               printf 'Dispatching %s at %s\n' "$workflow" "$sha"
               gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "$ref"
+            fi
+          done
+          for choice in ide-assess-goal polyglot-verify; do
+            choice_ref="$ref-$choice"
+            existing="$(gh api --method GET "$api/actions/workflows/checks-superset.yml/runs" -f head_sha="$sha" -f branch="$choice_ref" --jq '[.workflow_runs[] | select(.event == "workflow_dispatch" and .conclusion != "cancelled")] | length')"
+            if [[ "$existing" == 0 ]]; then
+              gh workflow run checks-superset.yml --repo "$GITHUB_REPOSITORY" --ref "$choice_ref" -f only="$choice"
             fi
           done
           test "$(gh api "$api/git/ref/heads/master" --jq .object.sha)" = "$sha"
