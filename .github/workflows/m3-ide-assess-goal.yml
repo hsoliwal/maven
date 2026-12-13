@@ -38,16 +38,25 @@ jobs:
           cache-dependency-path: |
             pom.xml
             tools/m3-ide-bridge/maven-plugin/pom.xml
+      - name: Select verified Maven Central for the IDE plugin and Maven API tests
+        run: |
+          set -euo pipefail
+          bash tools/m3-polyglot-maven-plugin/scripts/select-maven-central.sh \
+            "$RUNNER_TEMP/m3-ide-central-settings.xml" "$RUNNER_TEMP/m3-ide-central-selection.tsv" \
+            "$RUNNER_TEMP/m3-ide-standalone-settings.xml" \
+            org/apache/maven/maven-parent/50/maven-parent-50.pom \
+            cf9f5cddd094740deb8912cfe06ddeda81f8bd914779aa9037488c27d08fe7da
+          install -D -m 600 "$RUNNER_TEMP/m3-ide-standalone-settings.xml" "$HOME/.m2/settings.xml"
       - name: Bootstrap Maven 4 CLI for building the fork
         run: |
-          mvn --errors --batch-mode --show-version \
+          mvn --errors --batch-mode --show-version -C -s "$RUNNER_TEMP/m3-ide-central-settings.xml" \
             org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper '-Dmaven=4.0.0-rc-7'
       - name: Install original M3 Maven API and implementation
         run: |
-          ./mvnw -B -ntp -pl impl/maven-impl -am install
+          ./mvnw -B -ntp -C -s "$RUNNER_TEMP/m3-ide-central-settings.xml" -pl impl/maven-impl -am install
       - name: Build and test standalone Maven 4 IDE plugin
         run: |
-          ./mvnw -B -ntp -f tools/m3-ide-bridge/maven-plugin/pom.xml verify
+          ./mvnw -B -ntp -C -s "$RUNNER_TEMP/m3-ide-central-settings.xml" -f tools/m3-ide-bridge/maven-plugin/pom.xml verify
       - name: Inspect the actual generated Maven plugin descriptor
         run: |
           jarfile=tools/m3-ide-bridge/maven-plugin/target/m3-ide-bridge-maven-plugin-0.1.0-SNAPSHOT.jar

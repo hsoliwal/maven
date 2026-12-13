@@ -290,15 +290,20 @@ public final class M3LifecycleAdmissionTestMain {
 
     private static void keepsFullCompilerPolicyOnPortableBackends(Path temporary) throws Exception {
         for (String backend : List.of("file", "embedded", "legacy")) {
-            verifyFullCompilerPolicy(temporary, backend, "default-descriptor", true, true);
-            verifyFullCompilerPolicy(temporary, backend, "unknown-predecessor", true, false);
+            verifyFullCompilerPolicy(temporary, backend, "default-descriptor", "3.14.1", true, true);
+            verifyFullCompilerPolicy(temporary, backend, "unknown-predecessor", "3.14.1", true, false);
         }
-        verifyFullCompilerPolicy(temporary, "file", "default-descriptor", false, false);
+        verifyFullCompilerPolicy(temporary, "file", "default-descriptor", "3.14.1", false, false);
+        verifyFullCompilerPolicy(temporary, "file", "default-descriptor", "3.16.0", true, false);
     }
 
     private static void verifyFullCompilerPolicy(Path temporary, String backend, String preceding,
-            boolean enabled, boolean mustInvalidate) throws Exception {
-        Fixture fixture = fixture(temporary, "test-compiler-" + backend + "-" + preceding + "-" + enabled);
+            String compilerVersion, boolean enabled, boolean mustInvalidate) throws Exception {
+        Fixture fixture = fixture(temporary,
+                "test-compiler-" + compilerVersion + "-" + backend + "-" + preceding + "-" + enabled);
+        if ("3.16.0".equals(compilerVersion)) {
+            fixture.session().getSystemProperties().setProperty("maven.version", "4.2.0-SNAPSHOT");
+        }
         fixture.project().getModel().setPackaging("maven-plugin");
         fixture.session().getUserProperties().setProperty("m3.lifecycle.incremental", "true");
         fixture.session().getUserProperties().setProperty("m3.lifecycle.backend", backend);
@@ -313,10 +318,10 @@ public final class M3LifecycleAdmissionTestMain {
         MojoExecution descriptor = goal("maven-plugin-plugin", "3.15.2", "descriptor");
         MojoExecution predecessor = preceding.equals("default-descriptor") ? descriptor
                 : new MojoExecution(descriptor.getMojoDescriptor(), preceding, MojoExecution.Source.LIFECYCLE);
-        MojoExecution compiler = goal("maven-compiler-plugin", "3.14.1", "testCompile");
+        MojoExecution compiler = goal("maven-compiler-plugin", compilerVersion, "testCompile");
         scalar(compiler, "proc", "none");
         var plugin = compiler.getMojoDescriptor().getPluginDescriptor();
-        var binary = new DefaultArtifact("org.apache.maven.plugins", "maven-compiler-plugin", "3.14.1",
+        var binary = new DefaultArtifact("org.apache.maven.plugins", "maven-compiler-plugin", compilerVersion,
                 "compile", "jar", null, new DefaultArtifactHandler("jar"));
         binary.setFile(Files.writeString(fixture.root().resolve("compiler.jar"), "sealed fixture artifact").toFile());
         plugin.setPluginArtifact(binary);
@@ -335,7 +340,8 @@ public final class M3LifecycleAdmissionTestMain {
             ran.add(execution);
             if (execution == compiler) {
                 check(Files.exists(inputList) != mustInvalidate,
-                        "portable backend full compiler checks source bytes for " + backend + "/" + preceding + "/" + enabled);
+                        "unexpected inventory change for compiler " + compilerVersion
+                                + " with " + backend + "/" + preceding + "/" + enabled);
             }
         });
         check(ran.equals(List.of(predecessor, compiler)), "portable backend retains both original Maven goals");
@@ -682,17 +688,19 @@ public final class M3LifecycleAdmissionTestMain {
         Properties normal = new Properties();
         normal.setProperty("fixture.property", "original");
         String baseline = propertyFingerprint(normal, true);
-        String leaseName;
+        String leaseName = "io.synexia.maven.polyglot.ModuleStateDb.lease.v3." + "a".repeat(64);
+        List<String> before = System.getProperties().stringPropertyNames().stream()
+                .filter(ModuleStateDb::isJvmLeaseProperty).sorted().toList();
         Path module = Files.createDirectories(temporary.resolve("property-coordination"));
         try (ModuleStateDb state = ModuleStateDb.open(module, "embedded")) {
             state.record("property-probe", "a".repeat(64), "b".repeat(64));
             List<String> leases = System.getProperties().stringPropertyNames().stream()
-                    .filter(ModuleStateDb::isJvmLeaseProperty).toList();
-            check(leases.size() == 1, "the active lease uses one recognizable string property");
-            leaseName = leases.get(0);
+                    .filter(ModuleStateDb::isJvmLeaseProperty).sorted().toList();
+            check(leases.equals(before), "a live registry lease does not mutate system properties");
+            check(ModuleStateDb.isJvmLeaseProperty(leaseName), "a legacy lease property remains recognizable");
             Properties withLease = new Properties();
             withLease.putAll(normal);
-            withLease.setProperty(leaseName, System.getProperty(leaseName));
+            withLease.setProperty(leaseName, "legacy-owner");
             check(baseline.equals(propertyFingerprint(withLease, true)),
                     "an embedded Maven system-property snapshot does not inherit temporary lease ownership");
             check(!propertyFingerprint(normal, false).equals(propertyFingerprint(withLease, false)),
@@ -709,7 +717,8 @@ public final class M3LifecycleAdmissionTestMain {
                             && !baseline.equals(propertyFingerprint(withLease, true)),
                     "lookalike property names cannot escape input tracking");
         }
-        check(!System.getProperties().containsKey(leaseName), "closing the lease removes its coordination property");
+        check(System.getProperties().stringPropertyNames().stream().filter(ModuleStateDb::isJvmLeaseProperty)
+                .sorted().toList().equals(before), "closing a registry lease leaves legacy properties untouched");
     }
 
     /** Internal module receipts and watcher snapshots must not invalidate the original goal. */

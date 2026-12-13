@@ -162,6 +162,19 @@ jobs:
             </mirrors>
           </settings>
           SETTINGS
+          # ApiRunner reads top-level Maven 4 repositories from the user settings.
+          cat > "$evidence/standalone-settings.xml" <<SETTINGS
+          <settings xmlns="http://maven.apache.org/SETTINGS/2.0.0">
+            <repositories>
+              <repository>
+                <id>central</id>
+                <url>$selected</url>
+                <releases><checksumPolicy>fail</checksumPolicy></releases>
+                <snapshots><enabled>false</enabled></snapshots>
+              </repository>
+            </repositories>
+          </settings>
+          SETTINGS
       - name: Execute the actual OpenRewrite Maven recipe test on exact source
         id: rewrite
         shell: bash
@@ -177,6 +190,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The model tests also use file repositories with the id central.
+          install -D -m 600 "$RUNNER_TEMP/m3-report-conservation/standalone-settings.xml" "$HOME/.m2/settings.xml"
           export M3_LINT_JUNIT_ASSERTION_RECEIPT="$RUNNER_TEMP/m3-report-conservation/DIRECT_ASSERTION_RECEIPT.tsv"
           mvn -B -ntp -C -s "$RUNNER_TEMP/m3-report-conservation/central-settings.xml" -pl impl/maven-cli -am test \
             2>&1 | tee "$RUNNER_TEMP/m3-report-conservation/MAVEN_CLI_TESTS.log"

@@ -169,9 +169,17 @@ public final class IdeAssessMojo implements Mojo {
 
     /** Confined, read-only, no-follow operation. The caller owns the packet bytes. */
     static byte[] loadPacket(Path projectDirectory, Path packetFile) throws IOException {
-        Path root = Objects.requireNonNull(projectDirectory, "projectDirectory").toRealPath();
+        Path project = Objects.requireNonNull(projectDirectory, "projectDirectory");
+        Path root = project.toRealPath();
         Path requested = Objects.requireNonNull(packetFile, "packetFile");
         Path packet = (requested.isAbsolute() ? requested : root.resolve(requested)).normalize();
+        if (requested.isAbsolute() && !packet.startsWith(root)) {
+            // Rebase a declared project alias before the no-follow checks on its descendants.
+            Path declaredRoot = project.toAbsolutePath().normalize();
+            if (packet.startsWith(declaredRoot)) {
+                packet = root.resolve(declaredRoot.relativize(packet));
+            }
+        }
         if (!packet.startsWith(root) || packet.equals(root)) {
             throw new IOException("IDE packet must be inside the project directory");
         }

@@ -131,7 +131,7 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
             final GoalPaths paths;
             final List<Path> resolved;
             final List<Path> testClasspath;
-            boolean testDelta = testCandidate && ("m3db".equals(backend) || "native".equals(backend));
+            boolean testDelta = testCandidate && isNativeBackend(backend);
             final List<Artifact> attachments;
             try {
                 paths = paths(session, goal, root);
@@ -592,6 +592,10 @@ public final class M3LifecycleExecutionStrategy implements MojosExecutionStrateg
     static boolean explicitlyDisablesProcessing(MavenSession session, MojoExecution goal,
             PluginParameterExpressionEvaluator evaluator) throws Exception {
         return "none".equals(value(evaluator, goal, "proc", property(session, "maven.compiler.proc", "")));
+    }
+
+    static boolean isNativeBackend(String backend) {
+        return "m3db".equals(backend) || "native".equals(backend);
     }
 
     private static Xpp3Dom child(MojoExecution goal, String name) {

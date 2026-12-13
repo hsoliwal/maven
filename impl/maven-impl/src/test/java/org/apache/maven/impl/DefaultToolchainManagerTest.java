@@ -142,11 +142,13 @@ class DefaultToolchainManagerTest {
         when(mockToolchain.getType()).thenReturn("jdk");
         when(mockToolchain.getModel()).thenReturn(selected);
         when(jdkFactory.createToolchain(selected)).thenReturn(mockToolchain);
-        when(unselectedProject.getModel()).thenReturn(Model.newBuilder()
-                .build(Build.newBuilder()
-                        .sources(List.of(Source.newBuilder().targetVersion("6").build()))
-                        .build())
-                .build());
+        when(unselectedProject.getModel())
+                .thenReturn(Model.newBuilder()
+                        .build(Build.newBuilder()
+                                .sources(List.of(
+                                        Source.newBuilder().targetVersion("6").build()))
+                                .build())
+                        .build());
 
         testManager.storeToolchainToBuildContext(session, mockToolchain);
         clearInvocations(session);

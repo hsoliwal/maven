@@ -23,7 +23,7 @@ PIN = {
     'ModuleStateDb.java': 'f6ccc49279c329310dadde1aa48f301d5e8a76497dc3caa46db3a9083b60a0fd',
     'M3DbModuleStore.java': 'd1a33805dc043f0717ad2909055900e435dbf53b33f2a444e94106e9ab29f388',
     'M3ModuleJdbcStorage.java': 'f3578d9939db344959054ee42c7599dc9084dc1f87b2a46975cc5230722f8dc9',
-    'M3ModuleDbRunLock.java': '44a0f4ccff1547acfc0019a27bcd57337e4c218b9c0760457262108dc64b794d',
+    'M3ModuleDbRunLock.java': '1e4745543aeb1aed5808e3141bbf39f3ef0320f73da63b5977a19993a8448e44',
     'StateFiles.java': '5c1e8d3596c465388e73c4eb32c7747eea2f7839b8bf4d0012b3f3a02222b0ba',
 }
 
