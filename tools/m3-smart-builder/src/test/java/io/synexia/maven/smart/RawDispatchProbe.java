@@ -33,7 +33,14 @@ public final class RawDispatchProbe {
         long before=launches(b);
         var cli=new ProcessBuilder(List.of(Path.of(System.getProperty("java.home"),"bin","java").toString(),"-cp",System.getProperty("java.class.path"),McpAdviser.class.getName(),"--module-jar",jar.toString(),"--backend","cli","--binary",b.toString(),"--model",model.toString(),"--timeout-seconds","8")).redirectError(ProcessBuilder.Redirect.DISCARD).start();
         try {
-            try(var out=cli.getOutputStream()) { try { out.write("task".getBytes(StandardCharsets.UTF_8)); } catch(IOException refusedEarly) { if(baseline) throw refusedEarly; } }
+            try (var out = cli.getOutputStream()) {
+                out.write("task".getBytes(StandardCharsets.UTF_8));
+            } catch (IOException refusedEarly) {
+                // The refusing child may close stdin before the buffered stream flushes.
+                if (baseline) {
+                    throw refusedEarly;
+                }
+            }
             check(cli.waitFor(15,TimeUnit.SECONDS),"CLI terminated");
             String text=new String(cli.getInputStream().readAllBytes(),StandardCharsets.UTF_8);
             check(cli.exitValue()==(baseline?0:1),"CLI exit");
