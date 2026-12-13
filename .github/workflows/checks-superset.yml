@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Superset of this fork's own checks (additive consolidation; runner-starvation fix).
-# Each job after 'changes' is the single job of one former workflow, with its steps verbatim. The former
+# Each job after 'changes' retains a former workflow's verification steps. The former
 # workflow file stays in .github/workflows with only workflow_dispatch, so it can still be run by hand.
 # 'changes' recomputes each former workflow's triggers (event, branches, paths) with plain git and gates the
 # job on them; a change to this file runs every job, as a change to a former file ran that workflow.
@@ -41,6 +41,8 @@ on:
       - 'tools/m3-smart-builder/**'
       - '.github/workflows/m3-smart-builder.yml'
       - '.github/workflows/checks-superset.yml'
+      - 'tools/m3-ide-bridge/maven-plugin/**'
+      - '.github/workflows/m3-ide-assess-goal.yml'
   workflow_dispatch:
     inputs:
       only:
@@ -139,7 +141,7 @@ jobs:
             {
              "analyzer-report-adapter": {"workflow": "M3 Original Analyzer Report Adapter", "file": ".github/workflows/m3-analyzer-report-adapter.yml", "triggers": {"pull_request": {"paths": ["tools/m3-analyzer-report-adapter/**", ".github/workflows/m3-analyzer-report-adapter.yml"]}}},
              "git-fixture-cleanup": {"workflow": "M3 Maven Git fixture Windows cleanup proof", "file": ".github/workflows/m3-git-fixture-cleanup.yml", "triggers": {"pull_request": {"paths": ["impl/maven-cli/src/test/java/org/apache/maven/cling/M3GitHubPatchBootstrapSelfTest.java", ".github/workflows/m3-git-fixture-cleanup.yml"]}, "push": {"branches": ["fix/m3-patch-git-fixture-windows-cleanup-20261027"], "paths": ["impl/maven-cli/src/test/java/org/apache/maven/cling/M3GitHubPatchBootstrapSelfTest.java", ".github/workflows/m3-git-fixture-cleanup.yml"]}}},
-             "ide-assess-goal": {"workflow": "M3 Native Maven IDE Assessment Goal", "file": ".github/workflows/m3-ide-assess-goal.yml", "triggers": {"pull_request": {"paths": ["tools/m3-ide-bridge/maven-plugin/**", ".github/workflows/m3-ide-assess-goal.yml"]}}},
+             "ide-assess-goal": {"workflow": "M3 Native Maven IDE Assessment Goal", "file": ".github/workflows/m3-ide-assess-goal.yml", "triggers": {"pull_request": {"paths": ["tools/m3-ide-bridge/maven-plugin/**", ".github/workflows/m3-ide-assess-goal.yml", "tools/m3-polyglot-maven-plugin/scripts/select-maven-central.sh"]}, "push": {"branches": ["master"], "paths": ["tools/m3-ide-bridge/maven-plugin/**", ".github/workflows/m3-ide-assess-goal.yml", "tools/m3-polyglot-maven-plugin/scripts/select-maven-central.sh"]}}},
              "native-pr-patch-bootstrap": {"workflow": "M3 Native GitHub Patch Bootstrap", "file": ".github/workflows/m3-native-pr-patch-bootstrap.yml", "triggers": {"pull_request": {"paths": ["impl/maven-cli/src/main/java/org/apache/maven/cling/M3GitHubPatchBootstrap.java", "impl/maven-cli/src/main/java/org/apache/maven/cling/MavenCling.java", "impl/maven-cli/src/test/java/org/apache/maven/cling/M3GitHubPatchBootstrap*", "m3/PATCH_RECIPE_BOOT.md", ".github/workflows/m3-native-pr-patch-bootstrap.yml"]}}},
              "polyglot-verify": {"workflow": "M3 Polyglot Maven Plugin", "file": ".github/workflows/m3-polyglot-verify.yml", "triggers": {"pull_request": {"paths": ["tools/m3-polyglot-maven-plugin/**", "tools/m3-smart-builder/extension/**", ".github/workflows/m3-polyglot-verify.yml"]}, "push": {"branches": ["master"], "paths": ["tools/m3-polyglot-maven-plugin/**", "tools/m3-smart-builder/extension/**", ".github/workflows/m3-polyglot-verify.yml"]}}},
              "smart-builder": {"workflow": "M3 Smart Maven Builder", "file": ".github/workflows/m3-smart-builder.yml", "triggers": {"pull_request": {"paths": ["tools/m3-smart-builder/**", ".github/workflows/m3-smart-builder.yml"]}, "push": {"branches": ["master"], "paths": ["tools/m3-smart-builder/**", ".github/workflows/m3-smart-builder.yml"]}}}
@@ -320,7 +322,7 @@ jobs:
           set -euo pipefail
           git diff --check HEAD^ HEAD
 
-  # Former workflow 'M3 Native Maven IDE Assessment Goal' (.github/workflows/m3-ide-assess-goal.yml): job and steps verbatim.
+  # Original native Maven IDE assessment lanes.
   maven4-native-plugin:
     needs: changes
     if: needs.changes.outputs.ide-assess-goal == 'true'
@@ -351,16 +353,25 @@ jobs:
           cache-dependency-path: |
             pom.xml
             tools/m3-ide-bridge/maven-plugin/pom.xml
+      - name: Select verified Maven Central for the IDE plugin and Maven API tests
+        run: |
+          set -euo pipefail
+          bash tools/m3-polyglot-maven-plugin/scripts/select-maven-central.sh \
+            "$RUNNER_TEMP/m3-ide-central-settings.xml" "$RUNNER_TEMP/m3-ide-central-selection.tsv" \
+            "$RUNNER_TEMP/m3-ide-standalone-settings.xml" \
+            org/apache/maven/maven-parent/50/maven-parent-50.pom \
+            cf9f5cddd094740deb8912cfe06ddeda81f8bd914779aa9037488c27d08fe7da
+          install -D -m 600 "$RUNNER_TEMP/m3-ide-standalone-settings.xml" "$HOME/.m2/settings.xml"
       - name: Bootstrap Maven 4 CLI for building the fork
         run: |
-          mvn --errors --batch-mode --show-version \
+          mvn --errors --batch-mode --show-version -C -s "$RUNNER_TEMP/m3-ide-central-settings.xml" \
             org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper '-Dmaven=4.0.0-rc-7'
       - name: Install original M3 Maven API and implementation
         run: |
-          ./mvnw -B -ntp -pl impl/maven-impl -am install
+          ./mvnw -B -ntp -C -s "$RUNNER_TEMP/m3-ide-central-settings.xml" -pl impl/maven-impl -am install
       - name: Build and test standalone Maven 4 IDE plugin
         run: |
-          ./mvnw -B -ntp -f tools/m3-ide-bridge/maven-plugin/pom.xml verify
+          ./mvnw -B -ntp -C -s "$RUNNER_TEMP/m3-ide-central-settings.xml" -f tools/m3-ide-bridge/maven-plugin/pom.xml verify
       - name: Inspect the actual generated Maven plugin descriptor
         run: |
           jarfile=tools/m3-ide-bridge/maven-plugin/target/m3-ide-bridge-maven-plugin-0.1.0-SNAPSHOT.jar

@@ -2,14 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
-if [[ "$#" != 2 ]]; then
-  echo 'usage: select-maven-central.sh <settings.xml> <selection.tsv>' >&2
+if [[ "$#" != 2 && "$#" != 5 ]]; then
+  echo 'usage: select-maven-central.sh <settings.xml> <selection.tsv> [<standalone-settings.xml> <artifact> <sha256>]' >&2
   exit 2
 fi
 settings="$1"
 report="$2"
-artifact=org/apache/maven/plugins/maven-plugin-plugin/3.15.2/maven-plugin-plugin-3.15.2.pom
-expected=d63424fa6544a00d81e901fdad39344d9a73b9b88ca7118776336ad8634da314
+standalone_settings="${3:-}"
+artifact="${4:-org/apache/maven/plugins/maven-plugin-plugin/3.15.2/maven-plugin-plugin-3.15.2.pom}"
+expected="${5:-d63424fa6544a00d81e901fdad39344d9a73b9b88ca7118776336ad8634da314}"
 probe="$(mktemp)"
 trap 'rm -f "$probe"' EXIT
 selected=
@@ -26,7 +27,7 @@ for endpoint in https://repo1.maven.org/maven2 https://repo.maven.apache.org/mav
   observed="${observed%% *}"
   printf '%s\t%s\t%s\n' "$endpoint" "$status" "$observed" >> "$report"
   if [[ "$observed" != "$expected" ]]; then
-    echo "Maven Central returned a changed pinned Maven Plugin Plugin POM at $endpoint" >&2
+    echo "Maven Central returned changed pinned bytes for $artifact at $endpoint" >&2
     exit 1
   fi
   selected="$endpoint"
@@ -45,3 +46,18 @@ cat > "$settings" <<SETTINGS
   </mirrors>
 </settings>
 SETTINGS
+
+if [[ -n "$standalone_settings" ]]; then
+  cat > "$standalone_settings" <<SETTINGS
+<settings xmlns="http://maven.apache.org/SETTINGS/2.0.0">
+  <repositories>
+    <repository>
+      <id>central</id>
+      <url>$selected</url>
+      <releases><checksumPolicy>fail</checksumPolicy></releases>
+      <snapshots><enabled>false</enabled></snapshots>
+    </repository>
+  </repositories>
+</settings>
+SETTINGS
+fi
