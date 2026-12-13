@@ -44,7 +44,8 @@ public final class M3PortableDbContractTestMain {
 
     public static void main(String[] args) throws Exception {
         if (args.length == 2 && "lease-probe".equals(args[0])) {
-            try (ModuleStateDb ignored = ModuleStateDb.open(Path.of(args[1]), "embedded")) {
+            try (ModuleStateDb probe = ModuleStateDb.open(Path.of(args[1]), "embedded")) {
+                probe.lookup("lease-probe");
                 System.out.println("lease acquired");
             } catch (IOException failure) {
                 if (!failure.getMessage().startsWith("module build cache is already in use:")) throw failure;
