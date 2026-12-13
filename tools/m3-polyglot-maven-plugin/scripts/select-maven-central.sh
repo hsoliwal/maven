@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+
+if [[ "$#" != 2 ]]; then
+  echo 'usage: select-maven-central.sh <settings.xml> <selection.tsv>' >&2
+  exit 2
+fi
+settings="$1"
+report="$2"
+artifact=org/apache/maven/plugins/maven-plugin-plugin/3.15.2/maven-plugin-plugin-3.15.2.pom
+expected=d63424fa6544a00d81e901fdad39344d9a73b9b88ca7118776336ad8634da314
+probe="$(mktemp)"
+trap 'rm -f "$probe"' EXIT
+selected=
+printf 'endpoint\thttp_status\tobserved_sha256\n' > "$report"
+for endpoint in https://repo1.maven.org/maven2 https://repo.maven.apache.org/maven2 \
+    https://maven-central.storage-download.googleapis.com/maven2; do
+  status="$(curl --disable --silent --connect-timeout 5 --max-time 10 --proto '=https' \
+    --max-filesize 131072 --output "$probe" --write-out '%{http_code}' "$endpoint/$artifact")" || status=000
+  if [[ "$status" != 200 ]]; then
+    printf '%s\t%s\t-\n' "$endpoint" "$status" >> "$report"
+    continue
+  fi
+  observed="$(sha256sum "$probe")"
+  observed="${observed%% *}"
+  printf '%s\t%s\t%s\n' "$endpoint" "$status" "$observed" >> "$report"
+  if [[ "$observed" != "$expected" ]]; then
+    echo "Maven Central returned a changed pinned Maven Plugin Plugin POM at $endpoint" >&2
+    exit 1
+  fi
+  selected="$endpoint"
+  break
+done
+selected="${selected:-https://repo.maven.apache.org/maven2}"
+printf 'selected\t%s\n' "$selected" | tee -a "$report"
+cat > "$settings" <<SETTINGS
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+  <mirrors>
+    <mirror>
+      <id>central-official-https</id>
+      <mirrorOf>central</mirrorOf>
+      <url>$selected</url>
+    </mirror>
+  </mirrors>
+</settings>
+SETTINGS

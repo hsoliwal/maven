@@ -101,7 +101,9 @@ public class DefaultToolchainManager implements ToolchainManager {
     public Optional<Toolchain> getToolchainFromBuildContext(
             @Nonnull Session session, @Nonnull Project project, @Nonnull String type) throws ToolchainManagerException {
         Objects.requireNonNull(project, "project");
-        return getToolchainFromContext(retrieveContext(session, project), type,
+        return getToolchainFromContext(
+                retrieveContext(session, project),
+                type,
                 () -> checkJdkSourceLevelCompatibility(() -> getProjectRequiredSourceLevel(project)));
     }
 
@@ -177,8 +179,10 @@ public class DefaultToolchainManager implements ToolchainManager {
      * @return the required source level as a major version, or {@code -1} if none is specified
      */
     int getProjectRequiredSourceLevel(Session session) {
-        return session.getService(Lookup.class).lookupOptional(Project.class)
-                .map(this::getProjectRequiredSourceLevel).orElse(-1);
+        return session.getService(Lookup.class)
+                .lookupOptional(Project.class)
+                .map(this::getProjectRequiredSourceLevel)
+                .orElse(-1);
     }
 
     private int getProjectRequiredSourceLevel(Project project) {
@@ -307,8 +311,10 @@ public class DefaultToolchainManager implements ToolchainManager {
             TOOLCHAIN_CONTEXT_KEY = (SessionData.Key) SessionData.key(ConcurrentHashMap.class, "toolchain-context");
 
     protected Map<String, Object> retrieveContext(Session session) {
-        return session.getService(Lookup.class).lookupOptional(Project.class)
-                .map(project -> retrieveContext(session, project)).orElseGet(HashMap::new);
+        return session.getService(Lookup.class)
+                .lookupOptional(Project.class)
+                .map(project -> retrieveContext(session, project))
+                .orElseGet(HashMap::new);
     }
 
     private Map<String, Object> retrieveContext(Session session, Project project) {

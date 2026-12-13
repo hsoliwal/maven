@@ -423,8 +423,18 @@ jobs:
         run: sh tools/m3-polyglot-maven-plugin/scripts/verify.sh
       - name: Maven Central 429 retry contract
         run: bash tools/m3-polyglot-maven-plugin/scripts/test-retry-maven-central-429.sh
+      - name: Select verified Maven Central for the provider and its Maven consumers
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/m3-polyglot-maven-plugin/scripts/select-maven-central.sh \
+            "$RUNNER_TEMP/m3-provider-central-settings.xml" "$RUNNER_TEMP/m3-provider-central-selection.tsv"
+          install -D -m 600 "$RUNNER_TEMP/m3-provider-central-settings.xml" "$HOME/.m2/settings.xml"
       - name: Maven plugin descriptor, compile and contract verification
-        run: bash tools/m3-polyglot-maven-plugin/scripts/retry-maven-central-429.sh mvn --batch-mode --no-transfer-progress -f tools/m3-polyglot-maven-plugin/pom.xml install
+        shell: bash
+        run: |
+          bash tools/m3-polyglot-maven-plugin/scripts/retry-maven-central-429.sh \
+            mvn --batch-mode --no-transfer-progress -C -f tools/m3-polyglot-maven-plugin/pom.xml install
       - name: Required real Clang C and C++ native regression
         shell: bash
         run: |
@@ -468,6 +478,7 @@ jobs:
           path: |
             ${{ runner.temp }}/m3-llvm-18-toolchain.txt
             ${{ runner.temp }}/m3-llvm-sixlang-result.txt
+            ${{ runner.temp }}/m3-provider-central-selection.tsv
             ${{ runner.temp }}/m3-native-provider-head.txt
           if-no-files-found: warn
           retention-days: 14
