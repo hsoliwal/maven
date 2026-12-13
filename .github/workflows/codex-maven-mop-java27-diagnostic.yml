@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Diagnose Maven MOP admission on Java 27
+
+on:
+  push:
+    branches: [codex/diagnose-maven-mop-a071]
+
+permissions:
+  contents: read
+
+jobs:
+  original-admission-fixture:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out the exact master source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a071d204206639f9a9a08312366073d8af5cb21c
+          persist-credentials: false
+      - name: Set up Temurin Java 27
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '27'
+      - name: Replay both original fixture modes with child diagnostics
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = a071d204206639f9a9a08312366073d8af5cb21c
+          java -version
+          for attempt in 1 2 3; do
+            echo "Original MOP admission replay $attempt"
+            if bash tools/m3-smart-builder/scripts/verify.sh --mop-admission; then
+              continue
+            fi
+            find tools/m3-smart-builder/target -maxdepth 2 -type f \
+              \( -name raw-normal.log -o -name raw-interpreted.log \) \
+              -print -exec tail -n 25 {} \;
+            exit 1
+          done
