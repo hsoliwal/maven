@@ -1,0 +1,122 @@
+{
+  "schema": "m3.smart-builder.maven4-maintained-replay.v2",
+  "status": "PASS_SOURCE_BUILT_MAVEN4_MAINTAINED_REVISIONS_STABLE_LEASE_AND_INDEPENDENT_CLEAN",
+  "sourceBuiltMavenRevision": "9f43226161584a52cde9ea66d1274267efa0877f",
+  "sourceBuiltArchiveSha256": "57c0fb1903488030186b5194125bbc4deee64652dde1eb32212dd22b10eff0c5",
+  "nativeExtensionSha256": "0b6228c7e4958529944875ebe7fbc1662eb92cc46e01bac07c1cbc84657264ce",
+  "extensionReviewHead": "04f0d9ced3d9f1fb71e44dfd3e902d39e0eb3326",
+  "stableModuleDatabaseSha256": "358640270f404df13fe7e0e71c7d71b7b2908d0c2808ff40333d49f6a2b5e8c5",
+  "stableModuleDatabaseReviewHead": "a5fb916f86f79f240d61bcac549c46c77a08fb58",
+  "nativeDonorSha256": "b0b535b34ab563756ec13b54a95a074a3f6320947d0bab3e8807059562a14533",
+  "beforeRevision": "213e8fb2ee5300484298bb00dd6e9ab1b6cbff76",
+  "changedRevision": "77b800a283f9e5382f143d8eeb2935ab9132ae86",
+  "unchangedTrackedFiles": 207,
+  "changedPath": "tools/m3-polyglot-maven-plugin/src/test/java/io/synexia/maven/polyglot/ModuleStateDbContractTestMain.java",
+  "oldSourceSha256": "29ec3a55b5128bc90d7acbc78e79db0b1a7a230653192fe33d9cd8e9022b44c3",
+  "newSourceSha256": "36f942476263a233189241c595346e6d748739346dd7ec7c00efc96f2b0b263e",
+  "baselineNative": {
+    "testCompilerVersion": "3.14.1",
+    "testSourceParses": 46,
+    "originalNamedGates": 43,
+    "originalProviderChecks": 48,
+    "mavenWallSeconds": 306.658,
+    "mavenJvmCpuSeconds": 134.21875,
+    "mavenJvmPeakWorkingSetBytes": 1314816000,
+    "logSha256": "5d3929fd305c91bd7b00a86585b8e56a40fcfe3d7a3c7656c093099d20bd8197"
+  },
+  "changedNative": {
+    "testCompilerVersion": "3.14.1",
+    "testSourceParses": 1,
+    "originalNamedGates": 43,
+    "originalProviderChecks": 48,
+    "mavenWallSeconds": 277.2298,
+    "mavenJvmCpuSeconds": 82.82812,
+    "mavenJvmPeakWorkingSetBytes": 1037275136,
+    "logSha256": "c535aecba7d307aabcef2992ae8e03a715129715d7f0f18580c8259f2ce54dc3"
+  },
+  "changedIndependentStock": {
+    "testCompilerVersion": "3.14.1",
+    "testSourceParses": 46,
+    "originalNamedGates": 43,
+    "originalProviderChecks": 48,
+    "mavenWallSeconds": 284.0249,
+    "mavenJvmCpuSeconds": 112.17188,
+    "mavenJvmPeakWorkingSetBytes": 1144172544,
+    "logSha256": "de815cd8f42ba42616ccfbae2a9d24f8543c4d32ad1ab4634567e142724343f0"
+  },
+  "runtimeMeasurementScope": "Elapsed time includes original forked verification. CPU time and peak working set identify the Maven JVM only.",
+  "nativeTypedComparison": {
+    "status": "PASS_INDEPENDENT_TYPED_NATIVE_COMPARISON",
+    "sourceMembership": 46,
+    "unchangedStampedSources": 36,
+    "unchangedOpaqueSources": 9,
+    "dependencyRowsA": 3634,
+    "dependencyRowsB": 3638,
+    "unchangedDependencyRows": 3426,
+    "unchangedClassIdentities": 87,
+    "closuresInBothGenerations": 1,
+    "replacedClassIdentities": 2,
+    "catalogueSha256A": "a7eedf8b1ae6beec47aa88336a366a6e9707e194ea974b5f3ed8a04b5882bf41",
+    "catalogueSha256B": "529a96df43f69b19e425f3b2444f312d1398e2cf4adf4808a20d6330bf3115f5",
+    "contextSha256": "1ad8be5125488c6aa6b2c81958382447d94dfe49b9f65a3f186a32edb703c6cf",
+    "logSha256": "01af0bfd5e0e98a38670b998f9493db90837ffaaa0982088ba1d62504c786a43",
+    "providerScopeLogSha256": "bed038afb850ef0b6f621627969bd2f05c037bde6f31f71fa95b176eb2c313a3",
+    "providerScope": {
+      "A": {
+        "mainProviderRows": 3568,
+        "testProviderRows": 66,
+        "mainProviderIdentities": 58,
+        "testProviderIdentities": 3,
+        "consumerIdentities": 44,
+        "editedSourceMainProviderRows": 208,
+        "editedSourceTestProviderRows": 0,
+        "otherConsumerOccurrencesReferencingEditedTest": 0,
+        "affectedSourceClosure": [
+          "io/synexia/maven/polyglot/ModuleStateDbContractTestMain.java"
+        ]
+      },
+      "B": {
+        "mainProviderRows": 3572,
+        "testProviderRows": 66,
+        "mainProviderIdentities": 58,
+        "testProviderIdentities": 3,
+        "consumerIdentities": 44,
+        "editedSourceMainProviderRows": 212,
+        "editedSourceTestProviderRows": 0,
+        "otherConsumerOccurrencesReferencingEditedTest": 0,
+        "affectedSourceClosure": [
+          "io/synexia/maven/polyglot/ModuleStateDbContractTestMain.java"
+        ]
+      }
+    },
+    "signedDependencyRowDelta": {
+      "added": 155,
+      "removed": 151
+    },
+    "editedSourceProviderIdentityDelta": {
+      "added": 0,
+      "removed": 0
+    },
+    "runtimeOwnerArtifactSha256": {
+      "mindexdb-canonical-fixture.jar": "b0b535b34ab563756ec13b54a95a074a3f6320947d0bab3e8807059562a14533",
+      "canonical-polyglot-stable-registry-v2.jar": "358640270f404df13fe7e0e71c7d71b7b2908d0c2808ff40333d49f6a2b5e8c5",
+      "descriptor-extension.jar": "0b6228c7e4958529944875ebe7fbc1662eb92cc46e01bac07c1cbc84657264ce"
+    }
+  },
+  "resolvedEditedSourceProviderIdentities": [
+    "main/io/synexia/maven/polyglot/M3DbModuleStore.java",
+    "main/io/synexia/maven/polyglot/ModuleStateDb.java",
+    "main/io/synexia/maven/polyglot/TaskManifest.java"
+  ],
+  "unchangedFactsReused": 45,
+  "factsRecomputed": 1,
+  "testSourceCompilationsAvoided": 45,
+  "byteIdenticalProducts": 277,
+  "byteIdenticalProductInventorySha256": "a782c8a9b585b3534c87c3b8afd1c75eab8691f7531fe77153c9348de6d1f939",
+  "receiptSha256": {
+    "directMeasurement": "2309a62eb478fe3ba0598a71bf2445e062de6fb2e006ac2dd5f9fa6748c9de6b",
+    "typedAudit": "2801481155215ec0646df6abcff6a80bd85ef380121f4b931afe152202c8eb1c",
+    "driverLaunch": "a17091b7e8c6cd768e9ecf95c0616e705ebadd1443b3eb7d50f4ffdf10910d06",
+    "driverTerminal": "0cf661b1c3c8d54564761fb9b3a590abaff03984d9bc094397590ba688ed2e23"
+  }
+}

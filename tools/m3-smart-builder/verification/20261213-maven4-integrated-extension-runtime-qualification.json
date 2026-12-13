@@ -1,0 +1,228 @@
+{
+  "actual_distribution_commit": "9f43226161584a52cde9ea66d1274267efa0877f",
+  "core_equivalence": {
+    "comparison": {
+      "integration-source": {
+        "org/apache/maven/impl/DefaultToolchainManager.class": "e351b20eeb70c312043118a35feffd439d9806c12d8c5f949afdbbe12c1f101d"
+      },
+      "packaged-owner-source": {
+        "org/apache/maven/impl/DefaultToolchainManager.class": "e351b20eeb70c312043118a35feffd439d9806c12d8c5f949afdbbe12c1f101d"
+      }
+    },
+    "new_source_sha256": "fd1f385f75740d98e3dfeb242f347db1dc38771e5842484a30741cb9b3138acc",
+    "old_source_sha256": "12961299638022be1b23020369078e6569776ac10f20fbee0edcb5b6be64ab97",
+    "status": "PASS_FORMAT_ONLY_CORE_BYTECODE_PARITY_WITHOUT_DEBUG_METADATA"
+  },
+  "exact_extension_assembly": {
+    "base_extension_sha256": "0b6228c7e4958529944875ebe7fbc1662eb92cc46e01bac07c1cbc84657264ce",
+    "changed_classes": {
+      "io/synexia/maven/smart/extension/M3LifecycleExecutionStrategy$GoalPaths.class": {
+        "after_sha256": "adac0a613b4a7cb615f5ccb5de08f155c5f3d3bc5ab9fb46f0979355064945be",
+        "before_sha256": "ff90a470809cbdf5be339804072bfef94049b4dc2e8fbee52b8177750b129de8"
+      },
+      "io/synexia/maven/smart/extension/M3LifecycleExecutionStrategy.class": {
+        "after_sha256": "d344d0002e021cd91dcb83dd3a96a7c558778d4781f17bfe711e60b8ad5b1b82",
+        "before_sha256": "cb0aba678e988bddc95d5278a09ac2983d527d2782e6c559b470520ba9ff44bf"
+      },
+      "io/synexia/maven/smart/extension/M3SelectiveTestCompiler$Plan.class": {
+        "after_sha256": "6c80d9b237efa04936582f9bf838fc31ffb1589fbee8b6b9569330acebe5dd51",
+        "before_sha256": "8f31f498015de31f893228079b38199647ec2abdc7f7e1ded6fbb1a54c895875"
+      },
+      "io/synexia/maven/smart/extension/M3SelectiveTestCompiler$ScratchDirectory.class": {
+        "after_sha256": "0fc98ed625c8ca81b61ab74ba3d4fcacfd23d0a5842f017afdb297071ec7e3be",
+        "before_sha256": "98eca1d7464ae32750d8c3f49991c3a14e69fb699d0730482ed32c9c968115e2"
+      },
+      "io/synexia/maven/smart/extension/M3SelectiveTestCompiler.class": {
+        "after_sha256": "e9e6cbd41f94b8edf19dac5703c67ad8ee3a255b3d21f43d8865c225e374281a",
+        "before_sha256": "8772819fed8f33b848b4b386421114c6d0ee890c100629a5cfc41775d719bb21"
+      }
+    },
+    "extension_git_blobs": {
+      "M3LifecycleExecutionStrategy.java": "7a108ecb22bc0695cbacf5cc1aa60dd543e43112",
+      "M3SelectiveTestCompiler.java": "8ca90c4278f18f7563b846c22f860d7154ed09f6"
+    },
+    "integration_commit": "5493b64352f0939a2cd15c3e90bffca6bfb967f9",
+    "module_database_sha256": "358640270f404df13fe7e0e71c7d71b7b2908d0c2808ff40333d49f6a2b5e8c5",
+    "native_donor_sha256": "b0b535b34ab563756ec13b54a95a074a3f6320947d0bab3e8807059562a14533",
+    "source_built_jar_sha256": "5748e070c52ae4c8caa1404d0d1229fbeec6d337aa4cd93c07b9f4011a409ddd"
+  },
+  "integration_commit": "5493b64352f0939a2cd15c3e90bffca6bfb967f9",
+  "integration_review": "https://github.com/hsoliwal/maven/pull/422",
+  "lease_review": "https://github.com/hsoliwal/maven/pull/424",
+  "maven_jdk21": {
+    "archive_maven_cmd_sha256": "4e516abb2acb782b88664c3823e1d5499b4aa897e16d27fe936110b9d8a1c515",
+    "clean_stock": {
+      "all_javac_parses": 10,
+      "maven_log_sha256": "47132959e1f475d7778ea444ea0150b156775b01d28d5074c041b9e36b4cfe61",
+      "receipt_sha256": "09bba58692b1d624db06962d64233d60b1a84e6eade23568feb856ccc8ddfb89",
+      "sampled_java_mib": 480.727,
+      "sampled_tree_cpu_seconds": 43.8125,
+      "test_javac_parses": 6,
+      "test_javac_source_names": {
+        "parallel-alpha": [
+          "AffectedTest.java",
+          "ChangedProbe.java",
+          "IndependentTest.java"
+        ],
+        "parallel-beta": [
+          "AffectedTest.java",
+          "ChangedProbe.java",
+          "IndependentTest.java"
+        ]
+      },
+      "wall_seconds": 32.561
+    },
+    "cold": {
+      "all_javac_parses": 10,
+      "authoritative_maven_review_receipt_sha256": "9ae4dffc62c0407e955e9cd6bd1b9ca253ae8e0d0b4245bc1aa4c9f9c280004b",
+      "maven_log_sha256": "d4bf02f77a74a314ebc0c1a273cef1e66688f4bc9cb23256578ede1e7639bfaa",
+      "receipt_sha256": "f1f33c668a3fa1d0f184279c30d070065eebf0afa7065f0cf123a268d5872274",
+      "sampled_java_mib": 530.176,
+      "sampled_tree_cpu_seconds": 59.3125,
+      "test_javac_parses": 6,
+      "test_javac_source_names": {
+        "parallel-alpha": [
+          "AffectedTest.java",
+          "ChangedProbe.java",
+          "IndependentTest.java"
+        ],
+        "parallel-beta": [
+          "AffectedTest.java",
+          "ChangedProbe.java",
+          "IndependentTest.java"
+        ]
+      },
+      "wall_seconds": 23.376
+    },
+    "compiler_and_descriptor_versions": "3.16.0 (implicit)",
+    "launcher_sha256": "f4b7f59fdd5d2d4b1d8af4937ffe1d2fe7584784126d13b9ce9aaddf52cdd687",
+    "matching_product_sha256": "e1a3ada6f6b82c508e7f9470cb5c5cd3f3a0c02852a7954b6f6106319c178bec",
+    "matching_stock_products": 20,
+    "native_after": {
+      "parallel-alpha": {
+        "catalogue": "b05b54246d61f4a3a07f83a4c2afe9b685265c3d420d4132485abd6456657e37",
+        "classes": 3,
+        "context": "23ba334ed115e49cfd1dfc289bf5a0a52bdf7582e3439024186c3687fcf83256",
+        "inputs": "a5db79afe96cb7e353ebd48a9db201cfc24bc4c1f021d29bbfddbad65b1a010a",
+        "log_sha256": "de0bc5fb29fea380ee7706d4f01f7e01262132ec90a5603bca9fc1640801c028",
+        "occurrences": 912,
+        "pid": 23592,
+        "sources": 3
+      },
+      "parallel-beta": {
+        "catalogue": "40b0bb2f4e1de70e5ba03028b677554c73de65c35995e75d31f04d1821e1eacc",
+        "classes": 3,
+        "context": "dbe91f3e8f3c4dafde927f6676c808feb9cccacaf89c5a362d98e8e9a6c0b972",
+        "inputs": "943506b46c6dd2f662b685ca7609710590a3ad9f95af95033fc0870b5619d481",
+        "log_sha256": "795bb1312677301d7151363e11aad4d7c1dd20b4182ea2808b811696f78e3890",
+        "occurrences": 912,
+        "pid": 25504,
+        "sources": 3
+      }
+    },
+    "native_before": {
+      "parallel-alpha": {
+        "catalogue": "3b81d042d91a78efcd633439b46540067fa513e0f98ebad7cb3c8ee257262208",
+        "classes": 3,
+        "context": "23ba334ed115e49cfd1dfc289bf5a0a52bdf7582e3439024186c3687fcf83256",
+        "inputs": "2fbc3c4258e654c24a6676dc9d5383107e70300b2881bcc4adce815f4c6a2efe",
+        "log_sha256": "225cbfa4e9c32e1e44cbc35627b1818de9ae7ceea765719221e74d20c494f2f7",
+        "occurrences": 910,
+        "pid": 88708,
+        "sources": 3
+      },
+      "parallel-beta": {
+        "catalogue": "9d149e0a382cd6eaf96b742cfe23b4d17f792d7d5fa5dda760f67757e45d7a24",
+        "classes": 3,
+        "context": "dbe91f3e8f3c4dafde927f6676c808feb9cccacaf89c5a362d98e8e9a6c0b972",
+        "inputs": "a5aec7d00e280d1f7e4da22e5a7073f3676bb13ab5ddec86f24f0bfdadfd6f24",
+        "log_sha256": "aa42cd762d720488c758b4db9fa65da6570f700bf184e5a2ac534caf445defd9",
+        "occurrences": 910,
+        "pid": 93492,
+        "sources": 3
+      }
+    },
+    "original_test_count_each": 4,
+    "same_mtime_changed_sources": true,
+    "stock_independent_checkout_and_repository": true,
+    "warm": {
+      "all_javac_parses": 4,
+      "authoritative_maven_review_receipt_sha256": "329fbd46b17d27d393790b22c758513fb675dbb7c41b1b5c893a5294d29ed84a",
+      "maven_log_sha256": "379526a98d58dfdee58d6c7f720fc16ef2f63b391c01079005a5e28e7f15bffc",
+      "receipt_sha256": "74dd32c6d7bfaae20fa2ed74b024352a6916b0e420c96fcae86d2203df23043b",
+      "sampled_java_mib": 505.109,
+      "sampled_tree_cpu_seconds": 61.5312,
+      "test_javac_parses": 4,
+      "test_javac_source_names": {
+        "parallel-alpha": [
+          "AffectedTest.java",
+          "ChangedProbe.java"
+        ],
+        "parallel-beta": [
+          "AffectedTest.java",
+          "ChangedProbe.java"
+        ]
+      },
+      "wall_seconds": 23.16
+    }
+  },
+  "maven_jdk27": {
+    "backend": "file",
+    "compiler_and_descriptor_versions": "3.16.0 (implicit)",
+    "integrated_422_cold": {
+      "all_javac_parses": 10,
+      "maven_log_sha256": "be9cfe0670efd305ac324a9c6992bf067e804dbf287e2b2c029d14ff5cad0657",
+      "native_staged_parses": 0,
+      "receipt_sha256": "53f2ecd818ba8b9a6c5b40b231dc98cbe3068565b3ac9cf0db7a7abb046a3d08",
+      "sampled_java_mib": 551.23,
+      "sampled_tree_cpu_seconds": 41.6562,
+      "test_javac_parses": 6,
+      "wall_seconds": 17.65
+    },
+    "integrated_422_warm": {
+      "all_javac_parses": 0,
+      "maven_log_sha256": "b01aa67c6cd9da33ad357f5e0551900d6674c3ba7517de5a9cf149255e61c586",
+      "native_staged_parses": 0,
+      "receipt_sha256": "02a153d517ff19cb5a5225595642c10104c33e4ceeae52ab4d16e1cb52f5df23",
+      "sampled_java_mib": 452.367,
+      "sampled_tree_cpu_seconds": 35.0156,
+      "test_javac_parses": 0,
+      "wall_seconds": 11.74
+    },
+    "java_executable_sha256": "e0e51e363f94fb4cce61e9564bfdeb29b5cff2e5460b0114263b0421ec99184b",
+    "matching_prior_products": 20,
+    "matching_product_sha256": "f4b0b72001587b56832daa069105cebf8bcffd7cc6b389bb1b14280de20cc2be",
+    "original_test_count_each": 4,
+    "prior_420_cold": {
+      "all_javac_parses": 10,
+      "maven_log_sha256": "b0ca9dbe540fd2d6e26a73093805f005f6d21cd81456225810739f4c5e37f161",
+      "native_staged_parses": 0,
+      "receipt_sha256": "63350b7d2dcc39a8d67ecc5349c59657ad15d6ecd6105f79fa746a4319c2740c",
+      "sampled_java_mib": 399.816,
+      "sampled_tree_cpu_seconds": 41.6719,
+      "test_javac_parses": 6,
+      "wall_seconds": 17.701
+    },
+    "prior_420_warm": {
+      "all_javac_parses": 6,
+      "maven_log_sha256": "dd6810902447b3c33ce164fc6eee7504aaf581de278d6d75cba2a06675e6b22a",
+      "native_staged_parses": 0,
+      "receipt_sha256": "bc7d522d200b7bf0001c4d834d1d0e2beaeefc2ef31362e4a2b07e1356f1352c",
+      "sampled_java_mib": 417.156,
+      "sampled_tree_cpu_seconds": 47.3125,
+      "test_javac_parses": 6,
+      "wall_seconds": 18.22
+    },
+    "runtime": "Temurin 27.0.1.1+4",
+    "source_inputs_unchanged_between_seed_and_repeat": true
+  },
+  "measurement_scope": "Recorded Maven commands ran in overlapping fixture scopes. Resource samples identify each command's process tree. This is a correctness/avoided-work qualification, not a throughput benchmark.",
+  "raw_receipt_sha256": {
+    "assembly": "bdf0cba3b00a04c13810d5c71f98871bfcb8bde144e07f6eb94a2abc5e751e66",
+    "core_parity": "8cd5c7ccf7a103468d04b9ede23ae24482282197c464c66fb79528bed7bf9c81",
+    "jdk21_native": "9607fa4191089792c14a99f226f3ea6157dc5779eb46f59beefc832d386e0f7d",
+    "jdk27_portable": "2618c1b22e35a2c455339e6caa8a05e230f4f1769f2e52c84a653429c2f376e8"
+  },
+  "scope": "Two-module default Maven plugin fixture. Original Maven 4 packaged 9f432261 core retained. The integration's only production core source delta was formatted and has independently equal javac class bytes without debug metadata. Both changed integration extension sources were built twice byte-identically and combined with the v2 lease artifact.",
+  "status": "PASS_EXACT_INTEGRATION_EXTENSION_JDK21_NATIVE_AND_JDK27_PORTABLE"
+}
