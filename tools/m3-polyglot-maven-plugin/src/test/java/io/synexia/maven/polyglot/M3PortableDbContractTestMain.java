@@ -6,14 +6,18 @@ package io.synexia.maven.polyglot;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.lang.management.ManagementFactory;
+import java.lang.reflect.InvocationTargetException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -25,6 +29,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import javax.management.InstanceAlreadyExistsException;
+import javax.management.ObjectName;
+import javax.management.MBeanRegistrationException;
 
 /** Offline JDK-only portability contract; JDBC runtime drivers require separate qualification. */
 public final class M3PortableDbContractTestMain {
@@ -34,11 +42,24 @@ public final class M3PortableDbContractTestMain {
 
     private M3PortableDbContractTestMain() {}
 
-    public static void main(String[] ignored) throws Exception {
+    public static void main(String[] args) throws Exception {
+        if (args.length == 2 && "lease-probe".equals(args[0])) {
+            try (ModuleStateDb probe = ModuleStateDb.open(Path.of(args[1]), "embedded")) {
+                probe.lookup("lease-probe");
+                System.out.println("lease acquired");
+            } catch (IOException failure) {
+                if (!failure.getMessage().startsWith("module build cache is already in use:")) throw failure;
+                System.out.println("lease busy");
+                System.exit(7);
+            }
+            return;
+        }
         Path root = Files.createTempDirectory("m3-portable-db-");
         try {
             propertySerialization(root.resolve("properties"));
-            lostPropertyOwnership(root.resolve("lost-properties"));
+            survivesPropertyRestore(root.resolve("property-restore"));
+            registryTamperRefused(root.resolve("registry-tamper"));
+            lostFileLease(root.resolve("lost-file-lease"));
             Path first = Files.createDirectories(root.resolve("a"));
             Path second = Files.createDirectories(root.resolve("b"));
             try (M3ModuleDbRunLock lock = M3ModuleDbRunLock.acquire(first)) {
@@ -94,81 +115,143 @@ public final class M3PortableDbContractTestMain {
         serializesProperties(properties, "before lease");
         Properties before = new Properties();
         before.putAll(properties);
+        Set<ObjectName> registryBefore = leaseRegistrations();
         try (ModuleStateDb state = ModuleStateDb.open(root, "embedded")) {
             state.record("task-properties", INPUT, OUTPUT);
-            Set<String> added = leaseProperties(properties);
-            added.removeAll(leaseProperties(before));
-            check(added.size() == 1, "one string marker identifies the canonical module lease");
-            String key = added.iterator().next();
-            String token = properties.getProperty(key);
-            check(token != null && !token.isEmpty(), "lease ownership token is a standard string property");
+            Set<ObjectName> added = leaseRegistrations();
+            added.removeAll(registryBefore);
+            check(added.size() == 1, "one registry marker identifies the canonical module lease");
+            ObjectName name = added.iterator().next();
+            var info = ManagementFactory.getPlatformMBeanServer().getMBeanInfo(name);
+            check(info.getAttributes().length == 0 && info.getOperations().length == 0,
+                    "lease marker exposes no management attributes or operations");
+            check(properties.equals(before), "a live lease does not mutate system properties");
             serializesProperties(properties, "during lease");
-            expectFailure(() -> ModuleStateDb.open(root, "file"), "duplicate owner remains refused with string markers");
-            check(token.equals(properties.getProperty(key)), "duplicate refusal does not remove the owner's token");
+            expectFailure(() -> ModuleStateDb.open(root, "file"), "duplicate owner remains refused");
+            check(leaseRegistrations().contains(name), "duplicate refusal retains the original marker");
             Path independent = Files.createDirectories(root.resolve("independent"));
             try (ModuleStateDb other = ModuleStateDb.open(independent, "file")) {
                 check(other.lookup("task-properties") == null, "independent module remains concurrent");
-                check(leaseProperties(properties).size() == leaseProperties(before).size() + 2,
-                        "independent roots have separate string markers");
+                check(leaseRegistrations().size() == registryBefore.size() + 2,
+                        "independent roots have separate markers");
                 serializesProperties(properties, "during two leases");
             }
-            check(token.equals(properties.getProperty(key)), "closing another root retains this lease marker");
+            check(leaseRegistrations().contains(name), "closing another root retains this lease marker");
         }
+        check(leaseRegistrations().equals(registryBefore), "close removes its registry marker");
         check(properties.equals(before), "closed lease leaves the original system properties unchanged");
         serializesProperties(properties, "after lease");
         expectFailure(() -> ModuleStateDb.open(root, "ext-unavailable-properties-probe"),
                 "backend failure after acquiring lease remains explicit");
-        check(properties.equals(before), "failed open removes only its temporary lease marker");
+        check(leaseRegistrations().equals(registryBefore), "failed open removes its temporary registry marker");
     }
 
-    private static void lostPropertyOwnership(Path root) throws Exception {
+    private static void survivesPropertyRestore(Path root) throws Exception {
         Files.createDirectories(root);
-        Properties properties = System.getProperties();
-        Set<String> before = leaseProperties(properties);
+        Properties original = System.getProperties();
+        Properties clone = (Properties) original.clone();
+        URL ownerCode = ModuleStateDb.class.getProtectionDomain().getCodeSource().getLocation();
+        try (ModuleStateDb state = ModuleStateDb.open(root, "embedded");
+                URLClassLoader realm = new URLClassLoader(new URL[] {ownerCode}, ClassLoader.getPlatformClassLoader())) {
+            state.record("task-properties", INPUT, OUTPUT);
+            try {
+                System.setProperties(clone);
+                check(state.hit("task-properties", INPUT, OUTPUT), "property restoration preserves live lookup");
+                state.record("task-other", OUTPUT, INPUT);
+                Class<?> otherOwner = realm.loadClass(ModuleStateDb.class.getName());
+                check(otherOwner != ModuleStateDb.class, "duplicate owner has an independent Maven-style realm");
+                try {
+                    AutoCloseable unexpected = (AutoCloseable) otherOwner.getMethod("open", Path.class, String.class)
+                            .invoke(null, root, "file");
+                    unexpected.close();
+                    throw new AssertionError("cross-realm duplicate acquired the live lease");
+                } catch (InvocationTargetException refused) {
+                    check(refused.getCause() instanceof IOException
+                                    && refused.getCause().getCause() instanceof InstanceAlreadyExistsException,
+                            "cross-realm duplicate is refused before a second descriptor opens");
+                }
+                check(runLeaseProbe(root) == 7, "a second JVM is refused by the live OS file lock");
+            } finally {
+                System.setProperties(original);
+            }
+            check(state.hit("task-other", OUTPUT, INPUT), "property restoration preserves publication");
+        }
+        try (ModuleStateDb state = ModuleStateDb.open(root, "embedded")) {
+            check(state.hit("task-properties", INPUT, OUTPUT) && state.hit("task-other", OUTPUT, INPUT),
+                    "a clean subsequent owner reuses both records");
+        }
+        check(runLeaseProbe(root) == 0, "a second JVM acquires after release");
+    }
+
+    private static int runLeaseProbe(Path root) throws Exception {
+        String name = System.getProperty("os.name", "").startsWith("Windows") ? "java.exe" : "java";
+        String executable = Path.of(System.getProperty("java.home"), "bin", name).toString();
+        String classpath = Path.of(M3PortableDbContractTestMain.class.getProtectionDomain().getCodeSource()
+                        .getLocation().toURI()) + File.pathSeparator
+                + Path.of(ModuleStateDb.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Process process = new ProcessBuilder(executable, "-XX:-UsePerfData", "-cp", classpath,
+                M3PortableDbContractTestMain.class.getName(), "lease-probe", root.toString())
+                .redirectErrorStream(true).start();
+        if (!process.waitFor(30, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new AssertionError("timed out waiting for the independent lease probe");
+        }
+        int result = process.exitValue();
+        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        check(result == 0 && output.contains("lease acquired") || result == 7 && output.contains("lease busy"),
+                "independent lease probe completed: " + output);
+        return result;
+    }
+
+    private static void registryTamperRefused(Path root) throws Exception {
+        Files.createDirectories(root);
+        var registry = ManagementFactory.getPlatformMBeanServer();
+        Set<ObjectName> before = leaseRegistrations();
         try (ModuleStateDb state = ModuleStateDb.open(root, "embedded")) {
             state.record("task-properties", INPUT, OUTPUT);
-            Set<String> added = leaseProperties(properties);
+            Set<ObjectName> added = leaseRegistrations();
             added.removeAll(before);
-            String key = added.iterator().next();
-            properties.setProperty(key, "replacement-owner");
+            check(added.size() == 1, "registered live owner can be located");
+            ObjectName name = added.iterator().next();
             try {
-                expectStateFailure(() -> state.lookup("task-properties"), "lost token refuses cached lookup");
-                expectStateFailure(() -> state.record("task-other", INPUT, OUTPUT), "lost token refuses publication");
-                expectFailure(state::close, "lost token cannot mark a session clean");
-                check("replacement-owner".equals(properties.getProperty(key)), "close cannot remove another ownership token");
-                check(Files.readAllLines(root.resolve(ModuleStateDb.MARKER)).get(3).equals("dirty"),
-                        "lost coordination leaves durable state dirty");
-            } finally { properties.remove(key, "replacement-owner"); }
+                registry.unregisterMBean(name);
+                throw new AssertionError("external registry mutation removed the live owner");
+            } catch (MBeanRegistrationException refused) {
+                check(refused.getCause() instanceof IOException, "only the retained owner may deregister the marker");
+            }
+            check(registry.isRegistered(name), "refused deregistration preserves the marker");
+            check(state.hit("task-properties", INPUT, OUTPUT), "refused deregistration preserves the live store");
+        }
+        check(leaseRegistrations().equals(before), "owner close removes the marker");
+    }
+
+    private static void lostFileLease(Path root) throws Exception {
+        Files.createDirectories(root);
+        Set<ObjectName> before = leaseRegistrations();
+        try (ModuleStateDb state = ModuleStateDb.open(root, "embedded")) {
+            state.record("task-properties", INPUT, OUTPUT);
+            var store = ModuleStateDb.class.getDeclaredField("store");
+            store.setAccessible(true);
+            var lease = M3DbModuleStore.class.getDeclaredField("lease");
+            lease.setAccessible(true);
+            var lock = M3ModuleDbRunLock.class.getDeclaredField("lock");
+            lock.setAccessible(true);
+            ((FileLock) lock.get(lease.get(store.get(state)))).release();
+            expectStateFailure(() -> state.lookup("task-properties"), "lost file lock refuses cached lookup");
+            expectStateFailure(() -> state.record("task-other", INPUT, OUTPUT), "lost file lock refuses publication");
+            expectFailure(state::close, "lost file lock cannot mark a session clean");
+            check(Files.readAllLines(root.resolve(ModuleStateDb.MARKER)).get(3).equals("dirty"),
+                    "lost file lock leaves durable state dirty");
         }
         try (ModuleStateDb state = ModuleStateDb.open(root, "embedded")) {
             check(state.lookup("task-properties") == null, "lost ownership cannot revive the abandoned image");
-            state.record("task-properties", INPUT, OUTPUT);
-            Set<String> added = leaseProperties(properties);
-            added.removeAll(before);
-            String key = added.iterator().next();
-            Properties replacement = new Properties();
-            replacement.putAll(properties);
-            try {
-                System.setProperties(replacement);
-                expectStateFailure(() -> state.lookup("task-properties"), "replaced system properties refuse reuse");
-                expectStateFailure(() -> state.record("task-other", INPUT, OUTPUT), "replaced system properties refuse publication");
-                expectFailure(state::close, "replaced system properties cannot mark a session clean");
-                check(!properties.containsKey(key), "close cleans the captured property table");
-                check(replacement.containsKey(key), "close does not mutate a replacement property table");
-            } finally { System.setProperties(properties); }
         }
-        try (ModuleStateDb state = ModuleStateDb.open(root, "embedded")) {
-            check(state.lookup("task-properties") == null, "replaced property table cannot bless earlier work");
-        }
-        check(leaseProperties(properties).equals(before), "ownership failure paths leave no temporary marker");
+        check(leaseRegistrations().equals(before), "ownership failure leaves no temporary marker");
     }
 
-    private static Set<String> leaseProperties(Properties properties) {
-        Set<String> result = new HashSet<>();
-        for (String name : properties.stringPropertyNames()) {
-            if (ModuleStateDb.isJvmLeaseProperty(name)) result.add(name);
-        }
-        return result;
+    private static Set<ObjectName> leaseRegistrations() throws Exception {
+        return new HashSet<>(ManagementFactory.getPlatformMBeanServer().queryNames(
+                ObjectName.getInstance("io.synexia.maven.polyglot:moduleRunLease=*"), null));
     }
 
     private static void serializesProperties(Properties properties, String phase) throws IOException {

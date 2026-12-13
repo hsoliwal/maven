@@ -1,0 +1,51 @@
+{
+  "status": "PASS_EXACT_M3DB_LEASE_REGRESSION_REPRODUCTION",
+  "baseModuleDatabaseSha256": "18ad28decbfdc945b854044d34955da738825ef8f28958e2c66fd5d82828221c",
+  "fixedModuleDatabaseSha256": "358640270f404df13fe7e0e71c7d71b7b2908d0c2808ff40333d49f6a2b5e8c5",
+  "baseline": {
+    "exit": 1,
+    "logSha256": "d988698fc8c24da30a9a88e6dcd2d9054ca66c925dd0a623796ac8f73a5837ef"
+  },
+  "candidate": {
+    "exit": 0,
+    "logSha256": "1a431b6477f2b6638c8c5b147db54279f3e1a541f75b563f9b44062c03b94d8f"
+  },
+  "exactRecompiledEntries": [
+    "io/synexia/maven/polyglot/M3ModuleDbRunLock$LeaseMarker.class",
+    "io/synexia/maven/polyglot/M3ModuleDbRunLock$LeaseMarkerMBean.class",
+    "io/synexia/maven/polyglot/M3ModuleDbRunLock.class"
+  ],
+  "ownerGitBlobs": {
+    "tools/m3-polyglot-maven-plugin/src/main/java/io/synexia/maven/polyglot/M3ModuleDbRunLock.java": {
+      "base": "f19873f331e79143f2b2a48232c2061799955596",
+      "candidate": "cc9adf685783d98cee1958ae2db91fac7bc18029"
+    },
+    "tools/m3-polyglot-maven-plugin/src/test/java/io/synexia/maven/polyglot/M3PortableDbContractTestMain.java": {
+      "base": "c41a8f51f5b34ba8ff37f60e1d101084371511ec",
+      "candidate": "24299fede990024b9ceaf28ab8e58a7b874e72af"
+    },
+    "tools/m3-smart-builder/extension/src/test/java/io/synexia/maven/smart/extension/M3LifecycleAdmissionTestMain.java": {
+      "base": "ac6abe697be69efed48b29b8e0db8bbc15f7552a",
+      "candidate": "f798406abfcf43ff563624e8bfe3123fd04b43e8"
+    }
+  },
+  "ownerChecks": {
+    "native": {
+      "checks": 91,
+      "logSha256": "1e94c6db6f719a851e404e87133d5d68d1dea40a153c627d2fbfe60ac1c7b248",
+      "symlinkSubcaseSkipped": true
+    },
+    "portable": {
+      "checks": 99,
+      "logSha256": "1c847b7a9d07f34ba638da1cdfeb0bc30b6110e455c0109d2259b5e5f104211b",
+      "symlinkSubcaseSkipped": false
+    },
+    "lifecycle": {
+      "checks": 242,
+      "logSha256": "5323b4f5f78e11dd572d2bebde2ef63d563f3b2568b621469ec7fa1f8b9fd02e",
+      "symlinkSubcaseSkipped": false
+    }
+  },
+  "jdkVersion": "21.0.12.1",
+  "javacRelease": 17
+}
