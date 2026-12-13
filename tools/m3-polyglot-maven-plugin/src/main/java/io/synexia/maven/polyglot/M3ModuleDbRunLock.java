@@ -5,6 +5,7 @@
 package io.synexia.maven.polyglot;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
@@ -16,8 +17,11 @@ import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
-import java.util.Properties;
-import java.util.UUID;
+import javax.management.InstanceAlreadyExistsException;
+import javax.management.JMException;
+import javax.management.MBeanServer;
+import javax.management.ObjectName;
+import javax.management.StandardMBean;
 
 /**
  * One module lease shared by every storage backend and all facade callers.
@@ -29,22 +33,23 @@ import java.util.UUID;
 final class M3ModuleDbRunLock implements AutoCloseable {
     static final String FILE = ".m3/module-state.run.lock";
     private static final int MAX_ROOT_CHARS = 8192;
+    private static final String JVM_LEASE_DOMAIN = "io.synexia.maven.polyglot";
     private static final String JVM_LEASE_PREFIX = "io.synexia.maven.polyglot.ModuleStateDb.lease.v3.";
 
     private final Path root;
-    private final Properties properties;
-    private final String property;
-    private final String token;
+    private final MBeanServer registry;
+    private final ObjectName name;
+    private final LeaseMarker marker;
     private final FileChannel channel;
     private final FileLock lock;
     private boolean closed;
 
-    private M3ModuleDbRunLock(Path root, Properties properties, String property, String token,
-            FileChannel channel, FileLock lock) {
+    private M3ModuleDbRunLock(Path root, MBeanServer registry, ObjectName name,
+            LeaseMarker marker, FileChannel channel, FileLock lock) {
         this.root = root;
-        this.properties = properties;
-        this.property = property;
-        this.token = token;
+        this.registry = registry;
+        this.name = name;
+        this.marker = marker;
         this.channel = channel;
         this.lock = lock;
     }
@@ -62,16 +67,17 @@ final class M3ModuleDbRunLock implements AutoCloseable {
                 && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("module cache lock is not a regular file");
         }
-        Properties properties = System.getProperties();
-        String property = leaseProperty(root);
-        String token = UUID.randomUUID().toString();
-        synchronized (properties) {
-            if (properties.containsKey(property)) {
-                throw new IOException("module build cache is already in use: " + root);
-            }
-            // Keep the standard Properties contract: every key and value we add
-            // is a String, including while store/storeToXML/list are called.
-            properties.setProperty(property, token);
+        // The platform registry is shared across Maven realms and remains stable
+        // when plugins such as Surefire replace the JVM's Properties table.
+        MBeanServer registry = ManagementFactory.getPlatformMBeanServer();
+        ObjectName name = leaseName(root);
+        LeaseMarker marker = new LeaseMarker();
+        try {
+            registry.registerMBean(marker, name);
+        } catch (InstanceAlreadyExistsException busy) {
+            throw new IOException("module build cache is already in use: " + root, busy);
+        } catch (JMException failure) {
+            throw new IOException("cannot register module build cache lease: " + root, failure);
         }
         FileChannel channel = null;
         try {
@@ -86,13 +92,14 @@ final class M3ModuleDbRunLock implements AutoCloseable {
             if (lock == null) {
                 throw new IOException("module build cache is already in use: " + root);
             }
-            return new M3ModuleDbRunLock(root, properties, property, token, channel, lock);
+            return new M3ModuleDbRunLock(root, registry, name, marker, channel, lock);
         } catch (IOException | RuntimeException | Error failure) {
             if (channel != null) {
                 try { channel.close(); }
-                catch (IOException suppressed) { failure.addSuppressed(suppressed); }
+                catch (IOException | RuntimeException | Error suppressed) { failure.addSuppressed(suppressed); }
             }
-            releaseJvmLease(properties, property, token);
+            try { releaseJvmLease(registry, name, marker); }
+            catch (IOException | RuntimeException | Error suppressed) { failure.addSuppressed(suppressed); }
             throw failure;
         }
     }
@@ -114,10 +121,7 @@ final class M3ModuleDbRunLock implements AutoCloseable {
     Path root() { return root; }
 
     synchronized boolean isValid() {
-        synchronized (properties) {
-            return !closed && lock.isValid() && System.getProperties() == properties
-                    && token.equals(properties.get(property));
-        }
+        return !closed && lock.isValid() && marker.registered;
     }
 
     static boolean isJvmLeaseProperty(String name) {
@@ -130,19 +134,50 @@ final class M3ModuleDbRunLock implements AutoCloseable {
         return true;
     }
 
-    private static String leaseProperty(Path root) {
+    private static ObjectName leaseName(Path root) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(root.toString().getBytes(StandardCharsets.UTF_8));
-            return JVM_LEASE_PREFIX + HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new AssertionError("SHA-256 unavailable", impossible);
+            return ObjectName.getInstance(JVM_LEASE_DOMAIN, "moduleRunLease", HexFormat.of().formatHex(digest));
+        } catch (NoSuchAlgorithmException | JMException impossible) {
+            throw new AssertionError("Cannot encode module lease name", impossible);
         }
     }
 
-    private static void releaseJvmLease(Properties properties, String property, String token) {
-        synchronized (properties) {
-            if (token.equals(properties.get(property))) properties.remove(property);
+    private static void releaseJvmLease(MBeanServer registry, ObjectName name, LeaseMarker marker)
+            throws IOException {
+        if (!marker.registered) return;
+        marker.releaseThread = Thread.currentThread();
+        try {
+            registry.unregisterMBean(name);
+        } catch (JMException failure) {
+            throw new IOException("cannot release module build cache JVM lease", failure);
+        } finally {
+            marker.releaseThread = null;
+        }
+    }
+
+    /** A process-local registration with no JMX attributes or operations. */
+    public interface LeaseMarkerMBean {}
+
+    private static final class LeaseMarker extends StandardMBean implements LeaseMarkerMBean {
+        private volatile boolean registered = true;
+        private volatile Thread releaseThread;
+
+        private LeaseMarker() {
+            super(LeaseMarkerMBean.class, false);
+        }
+
+        @Override public void preDeregister() throws Exception {
+            if (releaseThread != Thread.currentThread()) {
+                throw new IOException("only the module build cache owner may release its JVM lease");
+            }
+            super.preDeregister();
+        }
+
+        @Override public void postDeregister() {
+            registered = false;
+            super.postDeregister();
         }
     }
 
@@ -161,7 +196,12 @@ final class M3ModuleDbRunLock implements AutoCloseable {
             if (error == null) error = failure;
             else error.addSuppressed(failure);
         }
-        releaseJvmLease(properties, property, token);
+        try {
+            releaseJvmLease(registry, name, marker);
+        } catch (IOException | RuntimeException | Error failure) {
+            if (error == null) error = failure;
+            else error.addSuppressed(failure);
+        }
         if (error instanceof IOException io) throw io;
         if (error instanceof RuntimeException runtime) throw runtime;
         if (error instanceof Error fatal) throw fatal;

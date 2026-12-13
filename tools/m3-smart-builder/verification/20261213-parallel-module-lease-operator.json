@@ -1,0 +1,115 @@
+{
+  "schema": "m3.smart-builder.parallel-module-lease-replay.v1",
+  "status": "PASS_ORDINARY_MAVEN4_PLUGIN_FINAL_LEASE_V2",
+  "sourceBuiltMavenRevision": "9f43226161584a52cde9ea66d1274267efa0877f",
+  "sourceBuiltArchiveSha256": "57c0fb1903488030186b5194125bbc4deee64652dde1eb32212dd22b10eff0c5",
+  "moduleDatabaseJarSha256": "358640270f404df13fe7e0e71c7d71b7b2908d0c2808ff40333d49f6a2b5e8c5",
+  "smartBuilderExtensionSha256": "0b6228c7e4958529944875ebe7fbc1662eb92cc46e01bac07c1cbc84657264ce",
+  "profileSha256": "a85c99727b9030d510b6b2bf3dcac119adf69102a25aae6d2ff9ce94858bf155",
+  "launcherSha256": "f4b7f59fdd5d2d4b1d8af4937ffe1d2fe7584784126d13b9ce9aaddf52cdd687",
+  "compilerAndDescriptorVersion": "3.16.0",
+  "forkedSurefireVersion": "3.2.5",
+  "threadsPerReactor": 2,
+  "matchedStockProducts": 20,
+  "originalTestsPerRevision": 4,
+  "cleanComparatorReceiptSha256": "3ea42864e747238666663d854af6a82a7ea40ba17424145d542d8c15131c9822",
+  "scope": "Two fresh native A/B pairs with exact ordinary operator. Independent stock B comparator was run on the exact source-built package with its own source checkout and dependency repository.",
+  "originalProblem": "An overlapping forked Surefire call restores a different JVM Properties object. The pre-fix store fails ensureOpen during Maven's lifecycle revocation.",
+  "preFixReproductionLogSha256": "f3a187b99e7a49a701b9f4a4d2769b345ce1fd97e6fc4103d4bee22d3b70ef74",
+  "ownerContractsReceiptSha256": "a807311ed4d356484fa10ec479d8ff223883a00f6424ed062203b7c1f1463c1e",
+  "fullOperatorReceiptSha256": "9310365c55d2f060e7726b6fb678901ecce5ec3f916822b8d4140c51f4568032",
+  "runs": [
+    {
+      "cold": {
+        "wall_seconds": 43.533,
+        "sampled_java_mib": 495.652,
+        "sampled_tree_cpu_seconds": 67.6406,
+        "receipt_sha256": "bded9c6d66995e51ac59e5665a44a07ab9fc18375ce2c8e0d1eddfb808766cc8",
+        "maven_log_sha256": "cef8d36aeff8ad784e402c2da77ad3167931f27be1b9453ad9f1f89b0be05e2a",
+        "javac_test_sources": {
+          "parallel-alpha": [
+            "AffectedTest.java",
+            "ChangedProbe.java",
+            "IndependentTest.java"
+          ],
+          "parallel-beta": [
+            "AffectedTest.java",
+            "ChangedProbe.java",
+            "IndependentTest.java"
+          ]
+        }
+      },
+      "warm": {
+        "wall_seconds": 28.945,
+        "sampled_java_mib": 514.434,
+        "sampled_tree_cpu_seconds": 75.1094,
+        "receipt_sha256": "de3b4e2faaf61818b5755a210be22ecb63d54154a699bd0fcd8193630af0f131",
+        "maven_log_sha256": "ea783cb0f9fc64b0f89934257e909a7b84984965cdaa0f5e00ea28901fc85798",
+        "javac_test_sources": {
+          "parallel-alpha": [
+            "AffectedTest.java",
+            "ChangedProbe.java"
+          ],
+          "parallel-beta": [
+            "AffectedTest.java",
+            "ChangedProbe.java"
+          ]
+        }
+      },
+      "reopenedStableContexts": [
+        "3fa23416e4ed20b2f87eb60093bbdc3a86b579769f11c4e2cd5a0b34a5403621",
+        "fba4414790efaeca254283d8e2f2535577a3895f99624828ea952b5bf5ad0d53"
+      ],
+      "catalogueDependencyRowsPerModule": {
+        "before": 910,
+        "after": 912
+      }
+    },
+    {
+      "cold": {
+        "wall_seconds": 32.851,
+        "sampled_java_mib": 519.648,
+        "sampled_tree_cpu_seconds": 90.9844,
+        "receipt_sha256": "ab3d24ffcfc6813609cb4965e3e64d93369993eaf254dce903d9f87033bf20b2",
+        "maven_log_sha256": "2fc46b59dc7951ccbb8c02855f870f06aeee1137bbca9e921109bb4612a5cc07",
+        "javac_test_sources": {
+          "parallel-alpha": [
+            "AffectedTest.java",
+            "ChangedProbe.java",
+            "IndependentTest.java"
+          ],
+          "parallel-beta": [
+            "AffectedTest.java",
+            "ChangedProbe.java",
+            "IndependentTest.java"
+          ]
+        }
+      },
+      "warm": {
+        "wall_seconds": 21.161,
+        "sampled_java_mib": 472.641,
+        "sampled_tree_cpu_seconds": 63.0,
+        "receipt_sha256": "59d17257ad78d5fc87b569aa281d8458fd0e3ccc4f76df6755a2f655bb5693ff",
+        "maven_log_sha256": "bc611a931f9cbd47c94822cb5d2679582fc24c8b1ab00019069a258405b7667b",
+        "javac_test_sources": {
+          "parallel-alpha": [
+            "AffectedTest.java",
+            "ChangedProbe.java"
+          ],
+          "parallel-beta": [
+            "AffectedTest.java",
+            "ChangedProbe.java"
+          ]
+        }
+      },
+      "reopenedStableContexts": [
+        "2d7177c960028ee330e831717791bbd5033dc381f670561a5f312bd9970d4865",
+        "37f992075f90b69ff6f8917b0e21ee2511ba96d1e424c4e86a2b18e02d12333b"
+      ],
+      "catalogueDependencyRowsPerModule": {
+        "before": 910,
+        "after": 912
+      }
+    }
+  ]
+}
