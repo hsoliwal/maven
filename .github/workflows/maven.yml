@@ -469,6 +469,7 @@ jobs:
           retention-days: 1
           path: |
             **/target/surefire-reports/*
+            **/target/mop-admission-*/*.log
             target/rat.txt
             **/target/java_heapdump.hprof
 
