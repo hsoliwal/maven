@@ -1,34 +1,40 @@
-name: Dispatch current Maven native qualification
+name: Dispatch remaining Maven native checks
 on:
   push:
     branches: ['codex/dispatch-maven-native-current']
 permissions: {}
 jobs:
   dispatch:
-    if: ${{ github.repository == 'hsoliwal/maven' && github.event.before == 'a69de3fa908a6dc36287f7f20e44bfb69286b814' }}
+    if: ${{ github.repository == 'hsoliwal/maven' && github.event.before == '6a6a353617cd4b83b6c9896e390391ae728f27fd' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     permissions:
       actions: write
       contents: read
     steps:
-      - name: Start missing checks on the current pinned master revision
+      - name: Start missing native checks for the pinned master revision
         env:
           GH_TOKEN: ${{ github.token }}
+          MAVEN_EXPECTED_REVISION: a071d204206639f9a9a08312366073d8af5cb21c
         run: |
           set -euo pipefail
           api="repos/$GITHUB_REPOSITORY"
           sha="$(gh api "$api/git/ref/heads/master" --jq .object.sha)"
-          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          if [[ "$sha" != "$MAVEN_EXPECTED_REVISION" ]]; then
+            echo "Current master differs from the intended qualification revision" >&2
+            exit 1
+          fi
           ref="codex/qualify-maven-${sha:0:8}"
           pinned="$(gh api "$api/git/ref/heads/$ref" --jq .object.sha)"
           if [[ "$pinned" != "$sha" ]]; then
-            echo "The selected qualification ref does not point to the current master SHA" >&2
+            echo "Qualification branch differs from the master revision" >&2
             exit 1
           fi
           workflows=(
             m3-external-provider-state-admission.yml
             m3db-exact-source-java17-preflight.yml
+            m3-lint-all-real-host-20261206.yml
+            m3-operator-proof-qualification.yml
             m3-cargo-gradle-real-evidence.yml
             m3-cdt-gradle-real-evidence.yml
             m3-eclipse-gradle-real-evidence.yml
@@ -44,10 +50,4 @@ jobs:
               gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref "$ref"
             fi
           done
-          existing="$(gh api --method GET "$api/actions/workflows/checks-superset.yml/runs" \
-            -f head_sha="$sha" -f branch="$ref" -f event=workflow_dispatch --jq .total_count)"
-          if [[ "$existing" == 0 ]]; then
-            printf 'Dispatching consolidated polyglot verification at %s\n' "$sha"
-            gh workflow run checks-superset.yml --repo "$GITHUB_REPOSITORY" --ref "$ref" -f only=polyglot-verify
-          fi
           test "$(gh api "$api/git/ref/heads/master" --jq .object.sha)" = "$sha"
