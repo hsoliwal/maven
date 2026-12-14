@@ -40,6 +40,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+import org.apache.maven.execution.MavenExecutionRequest;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.logging.Log;
@@ -196,10 +197,11 @@ final class LintAllMode implements DiagnosticListener<JavaFileObject> {
 
     @SuppressWarnings("unchecked")
     void bind(MavenSession session, MojoExecution execution) {
-        if (session == null || execution == null) {
+        MavenExecutionRequest request = session == null ? null : session.getRequest();
+        if (request == null || execution == null) {
             return;
         }
-        Object executions = session.getRequest().getData().get(INVOCATION_RECEIPTS);
+        Object executions = request.getData().get(INVOCATION_RECEIPTS);
         if (executions instanceof Map<?, ?>) {
             Object receiver = ((Map<?, ?>) executions).get(execution);
             if (receiver instanceof BiConsumer<?, ?>) {
