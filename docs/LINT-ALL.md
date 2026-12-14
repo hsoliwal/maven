@@ -167,6 +167,19 @@ summary and diagnostics, with their receipt hash. A forked compiler still uses t
 to a stock compiler plugin. These files describe observed executions and preserve the active diagnostic filters.
 The existing reactor report, its exit status and the legacy compiler TSVs keep their current behavior.
 
+For the supported Plexus javac compiler, each execution attachment also records the explicit source-file list
+and the SHA-256 of those files before and after the compiler call. These observations cover Maven's selected
+compiler inputs, including when selection is incremental. An empty explicit list, unsupported compiler,
+unreadable input, or observation that exceeds the recorded budget is marked unverified. Replacing a file
+without changing its bytes is detectable when the filesystem supplies file keys at both boundaries.
+The attachment reports boundary observations. Compiler-discovered inputs, generated inputs outside that list,
+the classpath, and the bytes read during compilation are outside this evidence.
+
+In these comments, each source path is unpadded Base64URL of its UTF-8, reactor-relative path using `/`
+separators. Each `source-boundary` line records the phase, status, file count, byte count, and manifest hash.
+The hash covers the path, file size, and file SHA-256 of each `source-file` row in relative-path order, with
+tab separators and LF terminators. Each boundary admits up to 4,096 files and 128 MiB of source bytes.
+
 ## Known limits
 
 - A module with an error produces no class files (javac stops before generation), so its downstream modules

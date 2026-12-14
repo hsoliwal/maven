@@ -99,6 +99,7 @@ final class LintAllCompiler implements Compiler {
                     ? new LintAllJavacCompiler(mode)
                     : null;
             mode.captured("failed");
+            mode.captureExplicitSources(configuration, delegate.getClass() == JavacCompiler.class);
             CompilerResult result = (tee != null ? tee : delegate).performCompile(configuration);
             if (tee != null && tee.captured()) {
                 mode.captured("javax.tools");

@@ -109,6 +109,7 @@ final class LintAllMode implements DiagnosticListener<JavaFileObject> {
     private int errors;
     private String capture = "not-compiled";
     private BiConsumer<String, String> invocationReceipt;
+    private LintAllSourceEvidence sourceEvidence;
 
     LintAllMode(
             Function<String, String> properties,
@@ -207,6 +208,12 @@ final class LintAllMode implements DiagnosticListener<JavaFileObject> {
             if (receiver instanceof BiConsumer<?, ?>) {
                 invocationReceipt = (BiConsumer<String, String>) receiver;
             }
+        }
+    }
+
+    void captureExplicitSources(CompilerConfiguration configuration, boolean supported) {
+        if (invocationReceipt != null) {
+            sourceEvidence = new LintAllSourceEvidence(reactorRoot, configuration::getSourceFiles, supported);
         }
     }
 
@@ -443,7 +450,9 @@ final class LintAllMode implements DiagnosticListener<JavaFileObject> {
                 + '\n';
         if (invocationReceipt != null) {
             try {
-                invocationReceipt.accept(capture, SUMMARY_HEADER + "\n" + summary + DIAGNOSTICS_HEADER + "\n" + sb);
+                String inputs = sourceEvidence == null ? "" : sourceEvidence.finish();
+                invocationReceipt.accept(
+                        capture, inputs + SUMMARY_HEADER + "\n" + summary + DIAGNOSTICS_HEADER + "\n" + sb);
             } catch (RuntimeException e) {
                 log.warn("lint-all: could not report current compiler execution");
             }
