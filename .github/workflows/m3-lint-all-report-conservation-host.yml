@@ -73,8 +73,11 @@ jobs:
           python3 "$root/scripts/lint_all_report_spotless_source_sealed_20261211.py" \
             "$RUNNER_TEMP/m3-report-conservation/replayed-reactor-conservation.java" \
             "$RUNNER_TEMP/m3-report-conservation/replayed-spotless.java"
+          python3 "$root/scripts/lint_all_report_invocation_receipts_source_sealed_20261214.py" \
+            "$RUNNER_TEMP/m3-report-conservation/replayed-spotless.java" \
+            "$RUNNER_TEMP/m3-report-conservation/replayed-invocation-receipts.java"
           cmp -s "impl/maven-cli/src/main/java/org/apache/maven/cling/invoker/mvn/LintAllReport.java" \
-            "$RUNNER_TEMP/m3-report-conservation/replayed-spotless.java"
+            "$RUNNER_TEMP/m3-report-conservation/replayed-invocation-receipts.java"
           sha256sum "$root/resources/org/apache/maven/recipes/lintall/original.java.txt" \
             "$root/resources/org/apache/maven/recipes/lintall/expected.java.txt" \
             "$RUNNER_TEMP/m3-report-conservation/replayed.java" \
@@ -85,6 +88,7 @@ jobs:
             "$RUNNER_TEMP/m3-report-conservation/replayed-publication.java" \
             "$RUNNER_TEMP/m3-report-conservation/replayed-reactor-conservation.java" \
             "$RUNNER_TEMP/m3-report-conservation/replayed-spotless.java" \
+            "$RUNNER_TEMP/m3-report-conservation/replayed-invocation-receipts.java" \
             | tee "$RUNNER_TEMP/m3-report-conservation/SOURCE_SHA256.txt"
           echo "SOURCE_PREIMAGE_EXACT_POSTIMAGE_MATCH=PASS"
       - name: Check native receipt admission before either Maven invocation
@@ -230,4 +234,5 @@ jobs:
             ${{ runner.temp }}/m3-report-conservation/replayed-publication.java
             ${{ runner.temp }}/m3-report-conservation/replayed-reactor-conservation.java
             ${{ runner.temp }}/m3-report-conservation/replayed-spotless.java
+            ${{ runner.temp }}/m3-report-conservation/replayed-invocation-receipts.java
             ${{ runner.temp }}/m3-report-conservation/replayed.java
