@@ -158,6 +158,15 @@ examples each, the other modules and the other tool outputs.
   message64`). The TSV maps onto it: `code` to `rule`, `kind` to `severity`, `file` to `path`, `message` to
   `message64`. Publishing lint-all results as V1 receipts is a follow-up.
 
+## Current invocation receipts
+
+The native CLI writes a separate `INDEX.tsv` under `target/lint-all/invocation-<id>/` and prints its path.
+Each row describes one compiler goal Maven started in that invocation. `OBSERVED` links the current compiler
+summary and diagnostics, with their receipt hash. A forked compiler still uses the existing
+`compiler-messages` capture route. `NO_CURRENT_RECEIPT` means the goal supplied no receipt, which also applies
+to a stock compiler plugin. These files describe observed executions and preserve the active diagnostic filters.
+The existing reactor report, its exit status and the legacy compiler TSVs keep their current behavior.
+
 ## Known limits
 
 - A module with an error produces no class files (javac stops before generation), so its downstream modules
