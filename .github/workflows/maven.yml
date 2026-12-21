@@ -244,6 +244,44 @@ jobs:
           path: |
             ~/.mimir/*.log
 
+  m3-plugin-evidence-adapter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: 21
+          distribution: 'temurin'
+
+      - name: Checkout maven
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Maven 4.2 API closure
+        run: ./mvnw -fae install -pl impl/maven-impl -am -DskipTests -e -B -V
+
+      - name: Check and test the M3 plugin-evidence adapter
+        run: ./mvnw -fae -f tools/m3-plugin-evidence-adapter/pom.xml checkstyle:check verify -e -B -V
+
+      - name: Assert the generated resources goal descriptor
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          descriptor = Path("tools/m3-plugin-evidence-adapter/target/classes/META-INF/maven/plugin.xml")
+          root = ET.parse(descriptor).getroot()
+          namespace = {"m": "http://maven.apache.org/PLUGIN/2.0.0"}
+          goals = {mojo.findtext("m:goal", namespaces=namespace)
+                   for mojo in root.findall("m:mojos/m:mojo", namespace)}
+          if "resources" not in goals:
+              raise SystemExit(f"resources goal missing from {descriptor}: {sorted(goals)}")
+          print(f"PASS: {descriptor} declares the resources goal")
+          PY
+
   full-build:
     needs: initial-build
     runs-on: ${{ matrix.os }}
