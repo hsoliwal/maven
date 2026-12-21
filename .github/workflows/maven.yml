@@ -259,6 +259,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Maven
+        run: mvn --errors --batch-mode --show-version org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper "-Dmaven=4.0.0-rc-7"
+
       - name: Install the Maven 4.2 API closure
         run: ./mvnw -fae install -pl impl/maven-impl -am -DskipTests -e -B -V
 
