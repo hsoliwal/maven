@@ -86,6 +86,23 @@ describes the shared artifact settings and size limits.
 - **Input:** the hook appends the project's `pom.xml` and, after a build, the given log. The command receives these
   original files, and its retained output lines enter the model prompt. Configure it to emit only the information
   appropriate for that prompt.
+
+To use the Synexia CPULLM adapter for a multifaceted CPU-only summary, point the hook at the
+checkout's `mop.py maven-summary` command:
+
+```sh
+mvn -Dchromellm.advice=true \\
+  -Dm3.smart.summarizer='python -I /opt/com.synexia/tools/mop/mop.py maven-summary' verify
+```
+
+The pre-build hook passes the POM; a post-build hook also passes its build log. The adapter
+reports project coordinates and structure, input hashes, Maven rule and test-count facts,
+Luhn-ranked log lines, CPULLM's sentence-level Luhn result and token facets. It needs the
+Synexia checkout to supply the CPULLM owners; when they are absent the report marks those
+facets `NOT_RUN` and keeps the built-in facts. Leave `--model` off for the summarizer command so this
+step stays CPU-only; Maven's configured CLI/JNI provider remains the optional inference call.
+Any model result stays a candidate.
+
 - **Run:** the command runs in the project directory.
 - **Admission:** rejected requested preparation or atom/pattern receipts prevent command launch. The report records
   `summaryStatus: blocked-admission` and empty `summaryLines`; an earlier summary file is not consumed as current facts.
