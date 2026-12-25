@@ -12,10 +12,10 @@ Everything else in this file is detail. The work itself is one loop:
 2. **Pack it:** the unit's bytes and hashes, its parent's public contract, the rules that apply,
    the gates, and earlier evidence for the same input.
 3. **Run one pass:** an existing recipe first, the local Chrome model next, a larger model only for
-   what is left. A model answer is only a candidate; the gates decide. New code and refactoring: a
-   recipe scaffolds stubs that log every call and state WHAT the method does, HOW, WHY, IN, OUT,
-   EFFECTS, COST and EXAMPLES; a driver runs them; each body is synthesized from that description
-   and its logged examples, one method per pass, and enters the source only through a recipe.
+   what is left. A model answer is only a candidate; the gates decide. New code/refactoring/bugs:
+   recipe-scaffold missing call-logging stubs or test-only debug probes: WHAT, HOW, WHY, IN, OUT,
+   EFFECTS, COST and EXAMPLES. Driver runs them; reproduce red, drill down to first divergence;
+   fill/fix one method or file from logs through a recipe. Unresolved stubs HOLD, never fake success.
 4. **Gate it:** a gate that did not run, for any reason (not configured, skipped, no runner), has
    the result NOT_RUN: never FAIL, never PASS. Other results are PASS or FAIL. Run diff, lint,
    compile, tests, runtime, in that order, never failing fast (Maven `-fae`).
@@ -145,4 +145,7 @@ LDD is mandatory for new development, repair, atomization and patternization, in
 7. **Delivery:** keep scoped, additive changes and preserve existing instruction files and contracts. No force-push, rebase or squash of protected append-only development history. Reconcile with the canonical owner before publishing reusable recipes/tools; product repositories receive qualified outputs, not unverified donor code. If shared tools or gates are unavailable, record the limitation and keep work unqualified.
 
 This invariant governs implementation and documentation; it does not supersede stricter safety, privacy, licensing, repository-specific constraints or required approval gates.
+
+<!-- SYNEXIA-LDD-DEBUG-CONSOLIDATION-20261225 -->
+**Consolidation-first debug and repair (2026-12-25; SYNEXIA-LDD-1).** Applies to every project and module, including bugs, docs, requirements, proposals, tests and process changes. Before new work, reconcile the local source, history, tests, recipes and catalogues; reuse/configure/bridge the qualified owner first. Fork or build only for a documented gap with compatibility and license checks. Scaffold only missing behavior; a reached stub stays unimplemented and blocks the affected callers and ancestor scopes, not unrelated passing scopes. Use the project's existing tracing/test facilities to capture a bounded, redacted, source-pinned observation at the first failing boundary. A log localizes the problem; an independent red/green test verifies the fix. Preserve local gates and contracts, replan if source or relevant dependency edges drift, and remove debug-only instrumentation before admission. Prefer an existing small Maven goal where applicable. Use deterministic M3/MOP CPU extraction/summarization first; use bounded CpuLLM only for typed residue. Deposit only permitted evidence; a policy update does not establish execution or release qualification.
 <!-- END SYNEXIA-LDD-INVARIANT-1 -->
