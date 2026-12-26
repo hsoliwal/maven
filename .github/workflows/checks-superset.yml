@@ -27,6 +27,7 @@ on:
       - '.github/workflows/m3-polyglot-verify.yml'
       - 'tools/m3-smart-builder/**'
       - '.github/workflows/m3-smart-builder.yml'
+      - '.github/workflows/maven.yml'
       - '.github/workflows/checks-superset.yml'
   push:
     branches:  # union of the former push branches filters
@@ -40,6 +41,7 @@ on:
       - '.github/workflows/m3-polyglot-verify.yml'
       - 'tools/m3-smart-builder/**'
       - '.github/workflows/m3-smart-builder.yml'
+      - '.github/workflows/maven.yml'
       - '.github/workflows/checks-superset.yml'
       - 'tools/m3-ide-bridge/maven-plugin/**'
       - '.github/workflows/m3-ide-assess-goal.yml'
@@ -139,12 +141,12 @@ jobs:
           # Former on: blocks, parsed from the former workflow files (pull_request / push filters).
           GATES: |
             {
-             "analyzer-report-adapter": {"workflow": "M3 Original Analyzer Report Adapter", "file": ".github/workflows/m3-analyzer-report-adapter.yml", "triggers": {"pull_request": {"paths": ["tools/m3-analyzer-report-adapter/**", ".github/workflows/m3-analyzer-report-adapter.yml"]}}},
+             "analyzer-report-adapter": {"workflow": "M3 Original Analyzer Report Adapter", "file": ".github/workflows/m3-analyzer-report-adapter.yml", "triggers": {"pull_request": {"paths": ["tools/m3-analyzer-report-adapter/**", ".github/workflows/m3-analyzer-report-adapter.yml", ".github/workflows/maven.yml"]}}},
              "git-fixture-cleanup": {"workflow": "M3 Maven Git fixture Windows cleanup proof", "file": ".github/workflows/m3-git-fixture-cleanup.yml", "triggers": {"pull_request": {"paths": ["impl/maven-cli/src/test/java/org/apache/maven/cling/M3GitHubPatchBootstrapSelfTest.java", ".github/workflows/m3-git-fixture-cleanup.yml"]}, "push": {"branches": ["fix/m3-patch-git-fixture-windows-cleanup-20261027"], "paths": ["impl/maven-cli/src/test/java/org/apache/maven/cling/M3GitHubPatchBootstrapSelfTest.java", ".github/workflows/m3-git-fixture-cleanup.yml"]}}},
-             "ide-assess-goal": {"workflow": "M3 Native Maven IDE Assessment Goal", "file": ".github/workflows/m3-ide-assess-goal.yml", "triggers": {"pull_request": {"paths": ["tools/m3-ide-bridge/maven-plugin/**", ".github/workflows/m3-ide-assess-goal.yml", "tools/m3-polyglot-maven-plugin/scripts/select-maven-central.sh"]}, "push": {"branches": ["master"], "paths": ["tools/m3-ide-bridge/maven-plugin/**", ".github/workflows/m3-ide-assess-goal.yml", "tools/m3-polyglot-maven-plugin/scripts/select-maven-central.sh"]}}},
+             "ide-assess-goal": {"workflow": "M3 Native Maven IDE Assessment Goal", "file": ".github/workflows/m3-ide-assess-goal.yml", "triggers": {"pull_request": {"paths": ["tools/m3-ide-bridge/maven-plugin/**", ".github/workflows/m3-ide-assess-goal.yml", "tools/m3-polyglot-maven-plugin/scripts/select-maven-central.sh", ".github/workflows/maven.yml"]}, "push": {"branches": ["master"], "paths": ["tools/m3-ide-bridge/maven-plugin/**", ".github/workflows/m3-ide-assess-goal.yml", "tools/m3-polyglot-maven-plugin/scripts/select-maven-central.sh", ".github/workflows/maven.yml"]}}},
              "native-pr-patch-bootstrap": {"workflow": "M3 Native GitHub Patch Bootstrap", "file": ".github/workflows/m3-native-pr-patch-bootstrap.yml", "triggers": {"pull_request": {"paths": ["impl/maven-cli/src/main/java/org/apache/maven/cling/M3GitHubPatchBootstrap.java", "impl/maven-cli/src/main/java/org/apache/maven/cling/MavenCling.java", "impl/maven-cli/src/test/java/org/apache/maven/cling/M3GitHubPatchBootstrap*", "m3/PATCH_RECIPE_BOOT.md", ".github/workflows/m3-native-pr-patch-bootstrap.yml"]}}},
-             "polyglot-verify": {"workflow": "M3 Polyglot Maven Plugin", "file": ".github/workflows/m3-polyglot-verify.yml", "triggers": {"pull_request": {"paths": ["tools/m3-polyglot-maven-plugin/**", "tools/m3-smart-builder/extension/**", ".github/workflows/m3-polyglot-verify.yml"]}, "push": {"branches": ["master"], "paths": ["tools/m3-polyglot-maven-plugin/**", "tools/m3-smart-builder/extension/**", ".github/workflows/m3-polyglot-verify.yml"]}}},
-             "smart-builder": {"workflow": "M3 Smart Maven Builder", "file": ".github/workflows/m3-smart-builder.yml", "triggers": {"pull_request": {"paths": ["tools/m3-smart-builder/**", ".github/workflows/m3-smart-builder.yml"]}, "push": {"branches": ["master"], "paths": ["tools/m3-smart-builder/**", ".github/workflows/m3-smart-builder.yml"]}}}
+             "polyglot-verify": {"workflow": "M3 Polyglot Maven Plugin", "file": ".github/workflows/m3-polyglot-verify.yml", "triggers": {"pull_request": {"paths": ["tools/m3-polyglot-maven-plugin/**", "tools/m3-smart-builder/extension/**", ".github/workflows/m3-polyglot-verify.yml", ".github/workflows/maven.yml"]}, "push": {"branches": ["master"], "paths": ["tools/m3-polyglot-maven-plugin/**", "tools/m3-smart-builder/extension/**", ".github/workflows/m3-polyglot-verify.yml", ".github/workflows/maven.yml"]}}},
+             "smart-builder": {"workflow": "M3 Smart Maven Builder", "file": ".github/workflows/m3-smart-builder.yml", "triggers": {"pull_request": {"paths": ["tools/m3-smart-builder/**", ".github/workflows/m3-smart-builder.yml", ".github/workflows/maven.yml"]}, "push": {"branches": ["master"], "paths": ["tools/m3-smart-builder/**", ".github/workflows/m3-smart-builder.yml", ".github/workflows/maven.yml"]}}}
             }
         run: |
           python3 - <<'PY'
