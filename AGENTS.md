@@ -5,7 +5,7 @@
 <!-- MOP-LOCAL-CHROME-LLM-2026-12-20-1 -->
 <!-- MOP-EASE-RECORD-2026-12-20-1 -->
 
-Everything else in this file is detail. The work itself is one loop:
+Everything else in this file is detail. **Consolidation is priority #1:** Before new feature work, reconcile and verify existing work in the affected scope against its canonical owner; prioritize fixes that unblock this. Preserve the compatible additive superset, record what is verified or on hold, and keep all existing acceptance gates. The work itself is one loop:
 
 1. **Pick one unit:** a file, package, module, project or recipe, at a pinned revision. One LLM
    pass works on one unit and never edits a file outside it.
