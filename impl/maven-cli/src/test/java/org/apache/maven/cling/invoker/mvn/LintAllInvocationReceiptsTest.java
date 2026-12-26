@@ -34,6 +34,7 @@ import org.apache.maven.model.Plugin;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.project.MavenProject;
 import org.eclipse.aether.DefaultRepositorySystemSession;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -48,6 +49,12 @@ class LintAllInvocationReceiptsTest {
 
     @TempDir
     Path workspace;
+
+    @BeforeEach
+    void canonicalizeWorkspace() throws java.io.IOException {
+        // The platform temporary directory may itself have a symlink ancestor (macOS /var).
+        workspace = workspace.toRealPath();
+    }
 
     @Test
     void isolatesConcurrentInvocationsAndRejectsChangedOrEndedReceipts() throws Exception {
