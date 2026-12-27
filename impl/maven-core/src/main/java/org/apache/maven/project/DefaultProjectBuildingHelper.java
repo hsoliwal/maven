@@ -219,7 +219,7 @@ public class DefaultProjectBuildingHelper implements ProjectBuildingHelper {
 
         if (extensionPlugins.isEmpty()) {
             if (logger.isDebugEnabled()) {
-                logger.debug("Extension realms for project " + model.getId() + ": (none)");
+                logger.debug("Extension realms for project {}: (none)", model.getId());
             }
 
             return new ProjectRealmCache.CacheRecord(null, null);
@@ -260,7 +260,7 @@ public class DefaultProjectBuildingHelper implements ProjectBuildingHelper {
         }
 
         if (logger.isDebugEnabled()) {
-            logger.debug("Extension realms for project " + model.getId() + ": " + extensionRealms);
+            logger.debug("Extension realms for project {}: {}", model.getId(), extensionRealms);
         }
 
         ProjectRealmCache.Key projectRealmKey = projectRealmCache.createKey(extensionRealms);
