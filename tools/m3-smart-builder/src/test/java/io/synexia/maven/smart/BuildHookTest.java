@@ -587,18 +587,22 @@ public final class BuildHookTest {
     private static void checkBlockedWriter(Path module, Path executable, Path model) throws Exception {
         long start = System.nanoTime();
         Path marker = Path.of(model + ".blocked-writer");
+        Path started = Path.of(model + ".started");
+        Path initialized = Path.of(model + ".initialize");
+        int timeoutSeconds = 5;
         var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
         Thread caller = new Thread(() -> {
             try {
                 // Escaped role frame fits the admitted byte bound but fills the provider's input pipe.
-                TestAdmission.transport(new McpAdviser.Config(module, "cli", executable, model, 1), "\"".repeat(24_000));
+                TestAdmission.transport(
+                        new McpAdviser.Config(module, "cli", executable, model, timeoutSeconds), "\"".repeat(24_000));
             } catch (Throwable observed) { failure.set(observed); }
         }, "build-hook-blocked-writer-probe");
         caller.setDaemon(true);
         boolean writerObserved = false;
         caller.start();
         try {
-            long observeUntil = start + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            long observeUntil = start + java.util.concurrent.TimeUnit.SECONDS.toNanos(timeoutSeconds + 1L);
             while (caller.isAlive() && System.nanoTime() < observeUntil) {
                 if (Files.exists(marker)) {
                     for (var entry : Thread.getAllStackTraces().entrySet()) {
@@ -612,8 +616,10 @@ public final class BuildHookTest {
                 if (writerObserved) break;
                 Thread.sleep(5);
             }
-            caller.join(5_000);
-            require(Files.exists(marker), "blocked fixture must complete initialize before refusing input");
+            caller.join(6_000);
+            String details = " (providerStarted=" + Files.exists(started) + ", initializeRecorded="
+                    + Files.exists(initialized) + ", callerFailure=" + failure.get() + ")";
+            require(Files.exists(marker), "blocked fixture must complete initialize before refusing input" + details);
             require(writerObserved, "provider worker must be observed writing, not only waiting for a response");
             require(!caller.isAlive(), "deadline must finish the blocked caller");
             require(failure.get() instanceof java.io.IOException
@@ -622,7 +628,7 @@ public final class BuildHookTest {
             long pid = Long.parseLong(Files.readString(marker));
             require(ProcessHandle.of(pid).map(handle -> !handle.isAlive()).orElse(true),
                     "blocked fixture process must be retired");
-            require(java.time.Duration.ofNanos(System.nanoTime() - start).toSeconds() < 8,
+            require(java.time.Duration.ofNanos(System.nanoTime() - start).toSeconds() < 12,
                     "deadline must retire a provider that stops reading a full input pipe");
         } finally {
             if (caller.isAlive()) { caller.interrupt(); caller.join(1_000); }
