@@ -5,6 +5,16 @@
 <!-- MOP-LOCAL-CHROME-LLM-2026-12-20-1 -->
 <!-- MOP-EASE-RECORD-2026-12-20-1 -->
 
+<!-- MOP-M3-ROLES-AS-NEEDED-20261227 -->
+**MOP/M3 design roles, as needed.** For every code change, identify what contract
+callers depend on, what shared invariant or lifecycle needs enforcement, and
+what concrete behavior must run. Reuse an interface, an abstract base or a
+language-native equivalent only when it has that job. Record the roles reused,
+added or not needed. Do not generate empty layers, force inheritance onto
+helpers or data, or break existing contracts. Verify the selected roles and
+behavior with the existing recipe and gates.
+<!-- /MOP-M3-ROLES-AS-NEEDED-20261227 -->
+
 Everything else in this file is detail. The work itself is one loop:
 
 1. **Pick one unit:** a file, package, module, project or recipe, at a pinned revision. One LLM
