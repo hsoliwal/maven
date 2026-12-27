@@ -28,6 +28,8 @@ public final class MavenizerContractTestMain {
         Path temp = Files.createTempDirectory("mavenizer-test-").toRealPath();
         try {
             detectsEachToolFamily(temp.resolve("detect"));
+            selectsOnlyDeclaredLifecycleTargets();
+            generatesExtendedProfile(temp.resolve("extended"));
             selectsForkLLVMForCMake(temp.resolve("llvm-cmake"));
             mavenizesANestedRepositoryWithoutOverwriting(temp.resolve("repo"));
             mavenizesAGradleMultiProjectBuildAsOneProject(temp.resolve("gradle-multi"));
@@ -38,6 +40,54 @@ public final class MavenizerContractTestMain {
         } finally {
             erase(temp);
         }
+    }
+
+    private static void selectsOnlyDeclaredLifecycleTargets() {
+        List<String> expanded = List.of("validate", "initialize", "generate-sources", "generate-resources",
+                "compile", "process-classes", "test", "package", "verify");
+        require(PolyglotPhases.extension(false).equals(List.of("validate", "compile", "test", "package", "verify")),
+                "existing extension targets");
+        require(PolyglotPhases.mavenizer(false).equals(List.of("validate", "compile", "test", "package")),
+                "existing profile targets");
+        require(PolyglotPhases.extension(true).equals(expanded) && PolyglotPhases.mavenizer(true).equals(expanded),
+                "same extended order for both entry points");
+        var names = java.util.Set.of("verify", "install", "deploy", "clean", "initialize", "test", "other");
+        require(PolyglotPhases.selected(names, expanded).equals(List.of("initialize", "test", "verify")),
+                "select only supported targets in Maven order");
+        require(PolyglotPhases.selected(java.util.Set.of(), expanded).isEmpty(), "no implicit targets");
+        List<Mavenizer.Step> steps = List.of(
+                new Mavenizer.Step("initialize", "probe", "make", List.of("probe")),
+                new Mavenizer.Step("generate-sources", "generate", "make", List.of("generate")));
+        require(!Mavenizer.manifest(steps).contains("task\tinitialize\t"), "legacy aggregation is unchanged");
+        require(Mavenizer.manifest(steps, expanded).contains("dep\tgenerate-sources\tgenerate\n"),
+                "expanded phase aggregation names the original command");
+        passed++;
+    }
+
+    private static void generatesExtendedProfile(Path root) throws Exception {
+        String manifest = TaskManifest.MAGIC + "\n"
+                + "task\tverify\t-\t.\ntask\tgenerate-sources\t-\t.\ntask\tinitialize\t-\t.\n"
+                + "task\tclean\t-\t.\ntask\tinstall\t-\t.\ntask\tdeploy\t-\t.\n";
+        Path nativeDir = dir(root, "native", "Makefile", "all:\n", "m3-build.tsv", manifest);
+        Path pom = nativeDir.resolve("pom.xml");
+        Mavenizer.mavenize(root, "g", "1", false, true);
+        require(!Files.exists(pom) && !Files.exists(root.resolve("pom.xml")), "extended dry run does not write");
+        Mavenizer.mavenize(root, "g", "1", true, true);
+        var document = xml(pom);
+        var expected = List.of("initialize", "generate-sources", "verify");
+        for (String tag : List.of("phase", "target")) {
+            var elements = document.getElementsByTagName(tag);
+            require(elements.getLength() == expected.size(), "no undeclared targets or publishing bindings");
+            for (int i = 0; i < expected.size(); i++) {
+                require(expected.get(i).equals(elements.item(i).getTextContent()), tag + " order at " + i);
+            }
+        }
+        require(!Files.readString(root.resolve("pom.xml")).contains("<executions>"), "no aggregator bindings");
+        require(Files.readString(nativeDir.resolve("m3-build.tsv")).equals(manifest), "kept original manifest");
+        String generated = Files.readString(pom);
+        Mavenizer.mavenize(root, "g", "1", true);
+        require(generated.equals(Files.readString(pom)), "preserved existing profile");
+        passed++;
     }
 
     private static void detectsEachToolFamily(Path root) throws Exception {

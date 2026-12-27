@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.synexia.maven.smart.extension;
 
+import io.synexia.maven.polyglot.PolyglotPhases;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -29,7 +30,8 @@ public final class PolyglotLifecycleParticipant extends AbstractMavenLifecyclePa
     static final String ARTIFACT = "m3-polyglot-maven-plugin";
     static final String VERSION = "0.1.0-SNAPSHOT";
     static final String MANIFEST = "m3-build.tsv";
-    static final List<String> PHASES = List.of("validate", "compile", "test", "package", "verify");
+    static final List<String> PHASES = PolyglotPhases.extension(false);
+    static final String EXTENDED = "m3.polyglot.extendedLifecycle";
     private static final Logger LOG = LoggerFactory.getLogger(PolyglotLifecycleParticipant.class);
 
     @Override
@@ -42,11 +44,13 @@ public final class PolyglotLifecycleParticipant extends AbstractMavenLifecyclePa
             LOG.info("Polyglot lifecycle skipped: " + GROUP + ":" + ARTIFACT + ":" + VERSION + " is not in the local repository");
             return;
         }
+        boolean extended = "true".equals(session.getUserProperties()
+                .getProperty(EXTENDED, session.getSystemProperties().getProperty(EXTENDED)));
         for (MavenProject project : session.getProjects()) {
             Path manifest = project.getBasedir().toPath().resolve(MANIFEST);
             if (!Files.isRegularFile(manifest)) continue;
             try {
-                Set<String> phases = phaseTargets(manifest);
+                Set<String> phases = phaseTargets(manifest, extended);
                 if (bind(project, phases)) {
                     LOG.info("Polyglot lifecycle: " + project.getArtifactId() + " runs m3-build.tsv targets " + phases);
                 }
@@ -58,16 +62,16 @@ public final class PolyglotLifecycleParticipant extends AbstractMavenLifecyclePa
 
     /** The manifest's task names that equal a bound Maven phase, in phase order. */
     static Set<String> phaseTargets(Path manifest) throws IOException {
+        return phaseTargets(manifest, false);
+    }
+
+    static Set<String> phaseTargets(Path manifest, boolean extended) throws IOException {
         Set<String> names = new LinkedHashSet<>();
         for (String line : Files.readAllLines(manifest, StandardCharsets.UTF_8)) {
             String[] cells = line.split("\t", -1);
             if (cells.length >= 2 && cells[0].equals("task")) names.add(cells[1]);
         }
-        Set<String> phases = new LinkedHashSet<>();
-        for (String phase : PHASES) {
-            if (names.contains(phase)) phases.add(phase);
-        }
-        return phases;
+        return new LinkedHashSet<>(PolyglotPhases.selected(names, PolyglotPhases.extension(extended)));
     }
 
     /** One m3-polyglot:run execution per phase target, unless the project declares the plugin itself. */

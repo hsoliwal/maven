@@ -542,6 +542,15 @@ plugin itself keeps its own bindings.
 mvn -Dm3.polyglot.lifecycle=true -Dm3.polyglot.incremental=true verify
 ```
 
+Add `-Dm3.polyglot.extendedLifecycle=true` alongside `-Dm3.polyglot.lifecycle=true`
+to also bind declared `initialize`, `generate-sources`, `generate-resources` and
+`process-classes` tasks. The extra switch alone leaves the extension inactive.
+The extended order is `validate`, `initialize`, `generate-sources`,
+`generate-resources`, `compile`, `process-classes`, `test`, `package`, `verify`.
+Maven still controls how far the build proceeds. Neither mode adds implicit
+`clean`, `install` or `deploy` bindings. Task prerequisites still run through
+the normal task runner and may repeat across phases without incremental reuse.
+
 ### Mavenizer: migrate a folder built by other tools
 
 `m3-polyglot:mavenize` needs no Maven project. It scans the folder (and sub-folders, four levels deep; build
@@ -626,6 +635,15 @@ fork's separate core extension. Pure aggregators have no native executions,
 and existing hand-written POMs remain untouched. Install/pin the plugin
 before activating the profile. Choose either the profile or the fork's
 explicit extension property for a particular build, not both.
+
+For a new POM in a detected native project, add
+`-Dm3.polyglot.mavenize.extendedLifecycle=true` to the `mavenize` goal to
+generate the same extended phase selection, including `verify`. If a module
+already has an `m3-build.tsv`, this mode reads its declared targets. Otherwise
+it binds the phase targets of the detected steps. This option neither creates
+extra commands nor overwrites existing POMs or manifests. Use
+`-Dm3.polyglot.dryRun=true` to preview the file decisions, then activate
+the generated profile separately with `-Pm3-polyglot`.
 
 `src/it/test_mavenize.sh` proves it on a repository of a Node app, a Go module, a Python package, a Make project
 and a Rust crate, built and tested by their own tools through one `mvn verify`.
