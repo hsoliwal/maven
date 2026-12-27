@@ -7,6 +7,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -263,6 +264,9 @@ public final class BuildHookTest {
         Path project = Files.createDirectories(root.resolve("project with spaces"));
         Path source = Files.createDirectories(project.resolve("src"));
         Path javaSource = Files.writeString(source.resolve("Example.java"), "class Example { native void run(); }");
+        // Child JVMs may restore timestamps through a filesystem with coarser precision than its reader.
+        long stableMillis = Math.floorDiv(System.currentTimeMillis(), 1_000L) * 1_000L;
+        Files.setLastModifiedTime(javaSource, FileTime.fromMillis(stableMillis));
         Files.writeString(project.resolve("pom.xml"), "<project><modelVersion>4.0.0</modelVersion>"
                 + "<groupId>test</groupId><artifactId>evidence</artifactId><version>1</version></project>");
         Path receipt = Files.createDirectories(project.resolve(".reports")).resolve("preparation.json");
