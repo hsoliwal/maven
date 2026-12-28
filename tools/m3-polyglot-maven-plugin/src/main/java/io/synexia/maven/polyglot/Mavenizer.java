@@ -280,12 +280,38 @@ public final class Mavenizer {
         String tool = has(dir, "pnpm-lock.yaml") ? "pnpm" : has(dir, "yarn.lock") ? "yarn"
                 : has(dir, "bun.lock") || has(dir, "bun.lockb") ? "bun" : "npm";
         add(steps, "validate", tool, "npm".equals(tool) && has(dir, "package-lock.json") ? "ci" : "install");
-        Matcher scripts = SCRIPTS.matcher(read(dir, "package.json"));
-        String block = scripts.find() ? scripts.group(1) : "";
+        String block = scriptsBlock(read(dir, "package.json"));
         if (block.matches("(?s).*\"build\"\\s*:.*")) add(steps, "compile", tool, "run", "build");
         // The script value is a JSON string: escaped quotes (\") belong to it.
         Matcher test = Pattern.compile("\"test\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(block);
         if (test.find() && !test.group(1).contains("no test specified")) add(steps, "test", tool, "test");
+    }
+
+    /** Only npm's top-level scripts object binds phases; nested package metadata cannot supply scripts. */
+    private static String scriptsBlock(String json) {
+        Matcher scripts = SCRIPTS.matcher(json);
+        int depth = 0;
+        boolean quoted = false;
+        boolean escaped = false;
+        for (int index = 0; index < json.length(); index++) {
+            char c = json.charAt(index);
+            if (quoted) {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == '"') quoted = false;
+                continue;
+            }
+            switch (c) {
+                case '"' -> {
+                    if (depth == 1 && scripts.region(index, json.length()).lookingAt()) return scripts.group(1);
+                    quoted = true;
+                }
+                case '{', '[' -> depth++;
+                case '}', ']' -> depth--;
+                default -> { }
+            }
+        }
+        return "";
     }
 
     /**
