@@ -236,8 +236,12 @@ That profile adds test-scope RocksDB JNI 11.8.1, MapDB 3.1.0, LmdbJava
 derbytools driver). It requires the actual engines and persistence/restart/
 revocation/backend-switch contracts to pass. The LMDB adapter targets the actual **LmdbJava 0.9.3** API:
 `Env.Builder.open(File, EnvFlags...)`, `Env.openDbi(String, DbiFlags...)`,
-and `Dbi.put(Txn, key, value, PutFlags...)`. These methods differ from the
-unreleased LmdbJava 1.0 builder API, so a different runtime fails compatibility
+and `Dbi.put(Txn, key, value, PutFlags...)`. The adapter selects the public
+`ByteArrayProxy.PROXY_BA` through `Env.create(BufferProxy)`, rather than the
+default direct-buffer proxy that reflects into JDK-internal buffers on Java 21.
+The same named database, key, image bytes and synchronous transaction flags are
+retained. These methods differ from the unreleased LmdbJava 1.0 builder API,
+so a different runtime fails compatibility
 preflight instead of silently opening an unexpected layout. MapDB and LMDB
 also **open existing collections without create flags on reads**; only an
 explicit write may create the store. All four donor adapters preflight their

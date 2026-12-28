@@ -7,7 +7,6 @@ package io.synexia.maven.polyglot;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Array;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -53,7 +52,7 @@ public final class M3LmdbBackendProvider implements M3ModuleDbBackendProvider {
         } catch (NoSuchMethodException incompatible) {
             throw new IOException("LmdbJava 0.9.3 API incompatible with M3 portable provider", incompatible);
         }
-        M3PortableDbRuntime.callStatic(env, "create", NONE);
+        builder(env);
     }
 
     @Override public byte[] read(Path root) throws IOException {
@@ -69,19 +68,13 @@ public final class M3LmdbBackendProvider implements M3ModuleDbBackendProvider {
             Object tx = M3PortableDbRuntime.call(environment, "txnRead", NONE);
             try {
                 Object value = M3PortableDbRuntime.call(database, "get",
-                        new Class<?>[] {transactionType, Object.class}, tx, direct(KEY));
+                        new Class<?>[] {transactionType, Object.class}, tx, KEY.clone());
                 if (value == null) return null;
-                if (!(value instanceof ByteBuffer buffer)) {
-                    throw new IOException("LMDB returned a non-ByteBuffer module image");
+                if (!(value instanceof byte[] image)) {
+                    throw new IOException("LMDB returned a non-byte-array module image");
                 }
-                ByteBuffer copy = buffer.asReadOnlyBuffer();
-                if (copy.remaining() > M3PortableDbRuntime.MAX_IMAGE) {
-                    throw new IOException("LMDB module image exceeds limit");
-                }
-                byte[] image = new byte[copy.remaining()];
-                copy.get(image);
                 M3PortableDbRuntime.bounded(image);
-                return image;
+                return image.clone();
             } finally {
                 M3PortableDbRuntime.close(tx);
             }
@@ -100,7 +93,7 @@ public final class M3LmdbBackendProvider implements M3ModuleDbBackendProvider {
                 Object saved = M3PortableDbRuntime.call(database, "put",
                         new Class<?>[] {transactionType, Object.class, Object.class,
                                 emptyFlags.getClass()},
-                        tx, direct(KEY), direct(image), emptyFlags);
+                        tx, KEY.clone(), image.clone(), emptyFlags);
                 if (!Boolean.TRUE.equals(saved)) throw new IOException("LMDB module image was not stored");
                 // The default LMDB flags preserve its synchronous two-page
                 // ACID commit; no MDB_NOSYNC/MDB_NOMETASYNC/WRITEMAP flags.
@@ -112,11 +105,12 @@ public final class M3LmdbBackendProvider implements M3ModuleDbBackendProvider {
         });
     }
 
-    private static ByteBuffer direct(byte[] bytes) {
-        ByteBuffer buffer = ByteBuffer.allocateDirect(bytes.length);
-        buffer.put(bytes);
-        buffer.flip();
-        return buffer;
+    /** Public 0.9.3 donor byte-array proxy avoids JDK-internal direct-buffer reflection. */
+    private static Object builder(Class<?> env) throws IOException {
+        Class<?> proxyType = M3PortableDbRuntime.peer(env, "org.lmdbjava.BufferProxy");
+        Class<?> byteArrayProxy = M3PortableDbRuntime.peer(env, "org.lmdbjava.ByteArrayProxy");
+        Object proxy = M3PortableDbRuntime.constant(byteArrayProxy, "PROXY_BA");
+        return M3PortableDbRuntime.callStatic(env, "create", new Class<?>[] {proxyType}, proxy);
     }
 
     @FunctionalInterface
@@ -129,7 +123,7 @@ public final class M3LmdbBackendProvider implements M3ModuleDbBackendProvider {
         Class<?> flagsType = M3PortableDbRuntime.peer(envType, "org.lmdbjava.DbiFlags");
         Class<?> envFlagsType = M3PortableDbRuntime.peer(envType, "org.lmdbjava.EnvFlags");
         Class<?> txnType = M3PortableDbRuntime.peer(envType, "org.lmdbjava.Txn");
-        Object builder = M3PortableDbRuntime.callStatic(envType, "create", NONE);
+        Object builder = builder(envType);
         Object sized = M3PortableDbRuntime.call(builder, "setMapSize",
                 new Class<?>[] {long.class}, MAP_BYTES);
         Object namedDatabases = M3PortableDbRuntime.call(sized, "setMaxDbs",
