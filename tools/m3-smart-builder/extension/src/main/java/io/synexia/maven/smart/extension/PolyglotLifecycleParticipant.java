@@ -32,6 +32,7 @@ public final class PolyglotLifecycleParticipant extends AbstractMavenLifecyclePa
     static final String MANIFEST = "m3-build.tsv";
     static final List<String> PHASES = PolyglotPhases.extension(false);
     static final String EXTENDED = "m3.polyglot.extendedLifecycle";
+    static final String DESIGN = "m3.polyglot.designLifecycle";
     private static final Logger LOG = LoggerFactory.getLogger(PolyglotLifecycleParticipant.class);
 
     @Override
@@ -46,11 +47,13 @@ public final class PolyglotLifecycleParticipant extends AbstractMavenLifecyclePa
         }
         boolean extended = "true".equals(session.getUserProperties()
                 .getProperty(EXTENDED, session.getSystemProperties().getProperty(EXTENDED)));
+        boolean design = Boolean.getBoolean("maven.m3.design.enabled") && "true".equals(session.getUserProperties()
+                .getProperty(DESIGN, session.getSystemProperties().getProperty(DESIGN)));
         for (MavenProject project : session.getProjects()) {
             Path manifest = project.getBasedir().toPath().resolve(MANIFEST);
             if (!Files.isRegularFile(manifest)) continue;
             try {
-                Set<String> phases = phaseTargets(manifest, extended);
+                Set<String> phases = phaseTargets(manifest, extended, design);
                 if (bind(project, phases)) {
                     LOG.info("Polyglot lifecycle: " + project.getArtifactId() + " runs m3-build.tsv targets " + phases);
                 }
@@ -66,12 +69,17 @@ public final class PolyglotLifecycleParticipant extends AbstractMavenLifecyclePa
     }
 
     static Set<String> phaseTargets(Path manifest, boolean extended) throws IOException {
+        return phaseTargets(manifest, extended, false);
+    }
+
+    static Set<String> phaseTargets(Path manifest, boolean extended, boolean design) throws IOException {
         Set<String> names = new LinkedHashSet<>();
         for (String line : Files.readAllLines(manifest, StandardCharsets.UTF_8)) {
             String[] cells = line.split("\t", -1);
             if (cells.length >= 2 && cells[0].equals("task")) names.add(cells[1]);
         }
-        return new LinkedHashSet<>(PolyglotPhases.selected(names, PolyglotPhases.extension(extended)));
+        List<String> allowed = PolyglotPhases.withDesign(PolyglotPhases.extension(extended), design);
+        return new LinkedHashSet<>(PolyglotPhases.selected(names, allowed));
     }
 
     /** One m3-polyglot:run execution per phase target, unless the project declares the plugin itself. */

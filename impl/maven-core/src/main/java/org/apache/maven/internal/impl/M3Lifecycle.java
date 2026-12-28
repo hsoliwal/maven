@@ -32,46 +32,90 @@ import static org.apache.maven.internal.impl.Lifecycles.phase;
  * Use explicit edges as the concurrent builder follows dependencies rather than list order.
  */
 enum M3Lifecycle implements Lifecycle {
-    INSTANCE;
+    INSTANCE(
+            "m3",
+            List.of(
+                    "m3-admission",
+                    "m3-inventory",
+                    "m3-extract",
+                    "m3-atomize",
+                    "m3-patternize",
+                    "m3-resolve",
+                    "m3-nominate",
+                    "m3-materialize",
+                    "m3-diff",
+                    "m3-lint",
+                    "m3-compile",
+                    "m3-test",
+                    "m3-runtime",
+                    "m3-ratify",
+                    "m3-checkpoint",
+                    "m3-publish")),
+    DESIGN(
+            "m3-design",
+            List.of(
+                    "m3-requirements",
+                    "m3-use-cases",
+                    "m3-nouns",
+                    "m3-verbs",
+                    "m3-constraints",
+                    "m3-hld",
+                    "m3-domains",
+                    "m3-services",
+                    "m3-interfaces",
+                    "m3-lld",
+                    "m3-stack",
+                    "m3-algorithms",
+                    "m3-donors",
+                    "m3-compose",
+                    "m3-faq",
+                    "m3-contracts",
+                    "m3-edge-cases",
+                    "m3-qualify",
+                    "m3-refine"));
 
     static final String ENABLED = "maven.m3.lifecycle.enabled";
+    static final String DESIGN_ENABLED = "maven.m3.design.enabled";
 
-    private static final List<String> NAMES = List.of(
-            "m3-admission",
-            "m3-inventory",
-            "m3-extract",
-            "m3-atomize",
-            "m3-patternize",
-            "m3-resolve",
-            "m3-nominate",
-            "m3-materialize",
-            "m3-diff",
-            "m3-lint",
-            "m3-compile",
-            "m3-test",
-            "m3-runtime",
-            "m3-ratify",
-            "m3-checkpoint",
-            "m3-publish");
-    private static final List<Phase> PHASES = orderedPhases();
+    private final String id;
+    private final List<String> names;
+    private final List<Phase> phases;
 
-    private static List<Phase> orderedPhases() {
-        List<Phase> result = new ArrayList<>(NAMES.size());
-        result.add(phase(NAMES.get(0)));
-        for (int i = 1; i < NAMES.size(); i++) {
-            result.add(phase(NAMES.get(i), after(NAMES.get(i - 1))));
+    M3Lifecycle(String id, List<String> names) {
+        this.id = id;
+        this.names = names;
+        this.phases = orderedPhases(names);
+    }
+
+    /** Snapshot the independent JVM switches once per registry, including in embedded builds. */
+    static List<M3Lifecycle> enabledLifecycles() {
+        List<M3Lifecycle> enabled = new ArrayList<>(2);
+        if (Boolean.getBoolean(ENABLED)) {
+            enabled.add(INSTANCE);
+        }
+        if (Boolean.getBoolean(DESIGN_ENABLED)) {
+            enabled.add(DESIGN);
+        }
+        return List.copyOf(enabled);
+    }
+
+    private static List<Phase> orderedPhases(List<String> names) {
+        List<Phase> result = new ArrayList<>(names.size());
+        result.add(phase(names.get(0)));
+        for (int i = 1; i < names.size(); i++) {
+            result.add(phase(names.get(i), after(names.get(i - 1))));
         }
         return List.copyOf(result);
     }
 
     @Override
     public String id() {
-        return "m3";
+        return id;
     }
 
     @Override
     public Collection<Phase> phases() {
-        return PHASES;
+        return phases;
     }
 
     @Override
@@ -80,18 +124,27 @@ enum M3Lifecycle implements Lifecycle {
     }
 
     // The sequential and concurrent builders resolve duplicates in different orders.
-    static void checkCompatibility(Lifecycle other) {
-        if (INSTANCE.id().equals(other.id())) {
-            throw new IllegalArgumentException("Lifecycle 'm3' is already registered");
+    void requireCompatible(Lifecycle other) {
+        if (id.equals(other.id())) {
+            throw new IllegalArgumentException("Lifecycle '" + id + "' is already registered");
         }
         other.allPhases().forEach(p -> checkName(p.name()));
         other.v3phases().stream().flatMap(Phase::allPhases).forEach(p -> checkName(p.name()));
         other.aliases().forEach(alias -> checkName(alias.v3Phase()));
     }
 
-    private static void checkName(String name) {
-        if (NAMES.contains(name)) {
+    private void checkName(String name) {
+        if (names.contains(name) || conflictsWithHook(name)) {
             throw new IllegalArgumentException("Lifecycle phase '" + name + "' is already registered");
         }
+    }
+
+    private boolean conflictsWithHook(String name) {
+        for (String prefix : List.of(BEFORE, AT, AFTER)) {
+            if (name.startsWith(prefix) && names.contains(name.substring(prefix.length()))) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -55,15 +55,44 @@ class M3LifecycleTest {
             "m3-checkpoint",
             "m3-publish");
 
+    private static final String DESIGN_SWITCH = "maven.m3.design.enabled";
+    private static final List<String> DESIGN = List.of(
+            "m3-requirements",
+            "m3-use-cases",
+            "m3-nouns",
+            "m3-verbs",
+            "m3-constraints",
+            "m3-hld",
+            "m3-domains",
+            "m3-services",
+            "m3-interfaces",
+            "m3-lld",
+            "m3-stack",
+            "m3-algorithms",
+            "m3-donors",
+            "m3-compose",
+            "m3-faq",
+            "m3-contracts",
+            "m3-edge-cases",
+            "m3-qualify",
+            "m3-refine");
+
     private String prior;
+    private String priorDesign;
 
     @BeforeEach
     void clearSwitch() {
         prior = System.clearProperty(M3Lifecycle.ENABLED);
+        priorDesign = System.clearProperty(DESIGN_SWITCH);
     }
 
     @AfterEach
     void restoreSwitch() {
+        if (priorDesign == null) {
+            System.clearProperty(DESIGN_SWITCH);
+        } else {
+            System.setProperty(DESIGN_SWITCH, priorDesign);
+        }
         if (prior == null) {
             System.clearProperty(M3Lifecycle.ENABLED);
         } else {
@@ -82,9 +111,10 @@ class M3LifecycleTest {
         assertTrue(original.lookup("m3").isEmpty());
         assertTrue(enabled.lookup("m3").isPresent());
         assertEquals(original.stream().count() + 1, enabled.stream().count());
-        original.stream().forEach(lifecycle -> assertEquals(
-                original.computePhases(lifecycle),
-                enabled.computePhases(enabled.lookup(lifecycle.id()).orElseThrow())));
+        original.stream()
+                .forEach(lifecycle -> assertEquals(
+                        original.computePhases(lifecycle),
+                        enabled.computePhases(enabled.lookup(lifecycle.id()).orElseThrow())));
     }
 
     @Test
@@ -136,6 +166,86 @@ class M3LifecycleTest {
         assertTrue(new DefaultLifecycleRegistry(List.of(() -> List.of(independent)))
                 .lookup("extra")
                 .isPresent());
+    }
+
+    @Test
+    void designRegistrationIsIndependentAndScoped() {
+        var baseline = new DefaultLifecycleRegistry();
+        assertTrue(baseline.lookup("m3-design").isEmpty());
+        System.setProperty(DESIGN_SWITCH, "yes");
+        assertTrue(enable().lookup("m3-design").isEmpty());
+        System.clearProperty(M3Lifecycle.ENABLED);
+        System.setProperty(DESIGN_SWITCH, "true");
+        var designOnly = new DefaultLifecycleRegistry();
+        assertTrue(designOnly.lookup("m3").isEmpty());
+        var both = enable();
+        System.clearProperty(DESIGN_SWITCH);
+        assertTrue(new DefaultLifecycleRegistry().lookup("m3-design").isEmpty());
+        assertEquals(baseline.stream().count() + 2, both.stream().count());
+        assertTrue(designOnly.lookup("m3-design").isPresent());
+        assertTrue(both.lookup("m3-design").isPresent());
+        assertEquals(ORDER, phaseNames(both.lookup("m3").orElseThrow()));
+        baseline.stream()
+                .forEach(lifecycle -> assertEquals(
+                        baseline.computePhases(lifecycle),
+                        both.computePhases(both.lookup(lifecycle.id()).orElseThrow())));
+    }
+
+    @Test
+    void bothBuildersSeeTheSameDesignOrderWithoutImplicitGoals() {
+        System.setProperty(DESIGN_SWITCH, "true");
+        var registry = enable();
+        Lifecycle design = registry.lookup("m3-design").orElseThrow();
+        assertEquals(DESIGN, phaseNames(design));
+        assertTrue(design.aliases().isEmpty());
+        assertThrows(UnsupportedOperationException.class, design.phases()::clear);
+        assertEquals(
+                DESIGN.stream()
+                        .flatMap(name -> Stream.of("before:" + name, name, "after:" + name))
+                        .toList(),
+                registry.computePhases(design));
+        var phases = design.allPhases().toList();
+        assertTrue(phases.get(0).links().isEmpty());
+        assertTrue(phases.stream().allMatch(p -> p.plugins().isEmpty()));
+        for (int i = 1; i < phases.size(); i++) {
+            var links = phases.get(i).links();
+            assertEquals(1, links.size());
+            var link = links.iterator().next();
+            assertEquals(Lifecycle.Link.Kind.AFTER, link.kind());
+            assertEquals(Lifecycle.Pointer.Type.PROJECT, link.pointer().type());
+            assertEquals(DESIGN.get(i - 1), link.pointer().phase());
+        }
+    }
+
+    @Test
+    void onlyEnabledDesignNamesAndHooksAreReserved() {
+        var id = new Other("m3-design", List.of(), List.of());
+        var nested = new Other("custom", List.of(phase("sub", phase("m3-faq"))), List.of());
+        var hook = new Other("custom", List.of(phase("mine")), List.of(alias("before:m3-refine", "mine")));
+        var v3 = new Other("custom", List.of(phase("mine")), List.of(alias("m3-donors", "mine")));
+        for (Other other : List.of(id, nested, hook, v3)) {
+            System.clearProperty(DESIGN_SWITCH);
+            assertTrue(new DefaultLifecycleRegistry(List.of(() -> List.of(other)))
+                    .lookup(other.id())
+                    .isPresent());
+            System.setProperty(DESIGN_SWITCH, "true");
+            assertThrows(
+                    IllegalArgumentException.class, () -> new DefaultLifecycleRegistry(List.of(() -> List.of(other))));
+        }
+    }
+
+    @Test
+    void executionAliasesCannotShadowQualifiedHookPositions() {
+        System.setProperty(M3Lifecycle.ENABLED, "true");
+        for (String prefix : List.of("before:", "after:", "at:")) {
+            var other = new Other("custom", List.of(phase("mine")), List.of(alias(prefix + "m3-test", "mine")));
+            assertThrows(
+                    IllegalArgumentException.class, () -> new DefaultLifecycleRegistry(List.of(() -> List.of(other))));
+        }
+    }
+
+    private static List<String> phaseNames(Lifecycle lifecycle) {
+        return lifecycle.allPhases().map(Lifecycle.Phase::name).toList();
     }
 
     private DefaultLifecycleRegistry enable() {
