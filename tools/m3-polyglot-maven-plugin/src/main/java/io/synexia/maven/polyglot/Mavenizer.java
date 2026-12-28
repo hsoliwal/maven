@@ -28,7 +28,9 @@ public final class Mavenizer {
     static final Set<String> SKIP = Set.of(".git", ".hg", ".svn", ".m3", ".gradle", ".idea", ".vscode",
             "node_modules", "target", "build", "dist", "out", "bin", "obj", "vendor", "venv", ".venv", "__pycache__");
     static final List<String> PHASES = PolyglotPhases.mavenizer(false);
-    private static final Pattern SCRIPTS = Pattern.compile("\"scripts\"\\s*:\\s*\\{([^}]*)\\}", Pattern.DOTALL);
+    // A scripts object contains JSON string keys and values. Braces inside quoted strings are not boundaries.
+    private static final Pattern SCRIPTS = Pattern.compile(
+            "\"scripts\"\\s*:\\s*\\{((?:[^{}\"\\\\]++|\"(?:[^\"\\\\]++|\\\\.)*+\")*+)\\}", Pattern.DOTALL);
     static final String CMAKE_BUILD = "build/cmake";
     static final String CMAKE_CONFIG = "Debug";
     /** CTest's own JUnit XML, converted by the surefire report runner's junit format. */

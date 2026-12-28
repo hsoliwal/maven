@@ -174,6 +174,13 @@ public final class MavenizerContractTestMain {
     private static void detectsNodeTools(Path root) throws Exception {
         expect(dir(root, "npm", "package.json", "{\"scripts\": {\"build\": \"tsc\", \"test\": \"vitest\"}}", "package-lock.json", "{}"),
                 "validate npm-validate npm [ci]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
+        expect(dir(root, "npm-script-braces", "package.json",
+                "{\"scripts\": {\"lint\": \"node -e \\\"console.log({})\\\"\", "
+                        + "\"build\": \"tsc\", \"test\": \"vitest\"}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
+        expect(dir(root, "npm-script-string-delimiters", "package.json",
+                "{\"scripts\": {\"build\": \"node -e \\\"console.log({})\\\"\", \"test\": \"vitest\"}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
         expect(dir(root, "npm-placeholder", "package.json",
                 "{\"scripts\": {\"test\": \"echo \\\"Error: no test specified\\\" && exit 1\"}}"),
                 "validate npm-validate npm [install]");
