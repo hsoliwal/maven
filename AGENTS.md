@@ -72,6 +72,17 @@ under the License.
 
 # Agent Guide for maven
 
+## Apache Maven core
+
+- Discuss public API (`api/`), user-visible behavior and dependency graph or resolution order changes first on the issue or [dev list](https://maven.apache.org/mailing-lists.html).
+- Target `master`. Request applicable `maven-4.0.x` backports in the PR. Maven 3 development targets `maven-3.10.x`. Reserve `maven-3.9.x` for security fixes and migration compatibility.
+- Use the first shipping release for `@since`. Name new tests under `its/core-it-suite` after the issue (`MavenITgh<N>...`).
+- Iterate with `mvn verify -pl impl/maven-core -am -Dtest=ClassName -Dsurefire.failIfNoSpecifiedTests=false`.
+- Before opening the PR run `mvn -P run-its clean install -Dmaven.repo.local=<new empty directory>` once. ITs need installed artifacts and a fresh repository. Report JDK and IT results.
+
+Follow [CONTRIBUTING.md](CONTRIBUTING.md). Keep one concern per PR and show failing then passing regression tests.
+
+
 ## Priority 0 — universal additive superset, full-history merge and last-checked rule (2026-11-18)
 
 Preserve the **backward-compatible optimized superset** of all applicable accepted upstream/fork capabilities, source/binary/public APIs, behavior, fixes, platform/runtime contracts and previous qualified optimizations. Compare candidate algorithms and branches on differential correctness, worst-case complexity, CPU/heap/native cost, scalability and maintainability; choose the best **proven** implementation, allowing compatible additive API extensions but no silent removal. Before merge, inspect the earliest reachable ancestors across every relevant branch/tag, old merged/closed/reverted PR, merge base and both merge parents, to identify bad commits, lost code, removed APIs and lost optimizations; never rebase `develop`. Persist last-checked date, precise ref/head SHA, scope, oldest ancestor checked, last verified SHA, branch/PR coverage, loss findings and PENDING/PARTIAL/VERIFIED/HOLD in the canonical Synexia checkpoint register. An observed HEAD is **not** an exhaustive history audit. First-party separable new work prefers Apache-2.0; preserve original upstream and derivative license/NOTICE obligations. LLM atomization/patternization does not by itself change copyright or code licensing. Source-changing work follows canonical Synexia Maven/OpenRewrite recipe/historical-proof gates; public product forks remain clean postimage-only receivers. Policy and initial explicitly **PENDING** repository inventory: [Synexia PR #18764](https://github.com/hsoliwal/com.synexia/pull/18764).
@@ -81,6 +92,8 @@ This file is read by automated agents (security scanners, code
 analyzers, AI assistants) operating on this repository.
 
 ## Security
+
+Report vulnerabilities privately via [SECURITY.md](SECURITY.md). Before reporting scan findings, read it and the linked threat model.
 
 Security model: [SECURITY.md](./SECURITY.md)
 
