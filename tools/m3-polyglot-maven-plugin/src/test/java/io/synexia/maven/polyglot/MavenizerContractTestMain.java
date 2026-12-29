@@ -193,6 +193,13 @@ public final class MavenizerContractTestMain {
         expect(dir(root, "npm-placeholder", "package.json",
                 "{\"scripts\": {\"test\": \"echo \\\"Error: no test specified\\\" && exit 1\"}}"),
                 "validate npm-validate npm [install]");
+        // A successful test script mentioning the placeholder words is not npm's generated failure.
+        expect(dir(root, "npm-nonplaceholder-phrase", "package.json",
+                "{\"scripts\":{\"test\":\"node --test && echo no test specified\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
+        expect(dir(root, "npm-placeholder-exit-zero", "package.json",
+                "{\"scripts\":{\"test\":\"echo \\\"Error: no test specified\\\" && exit 0\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
         expect(dir(root, "pnpm", "package.json", "{}", "pnpm-lock.yaml", ""), "validate pnpm-validate pnpm [install]");
     }
 
