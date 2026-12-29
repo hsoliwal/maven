@@ -1,0 +1,21 @@
+{
+  "gate_stage": "UNMODIFIED_APPLY_STAGE_NOT_QUALIFIED",
+  "identity": "PATH_ROSTER_AND_ATOM_MAP_EQUIVALENT_IN_SYNTHETIC_FIXTURE",
+  "original": {
+    "atom_map": "M.java\tEXISTING\tLEAF\nA.java\tEXISTING\tLEAF\n",
+    "exit": 0,
+    "gate_diff": "git add -A -N && git diff --check",
+    "index_sha256_same": false,
+    "script": "baseline_leaf_packet.py",
+    "targets": "A.java,M.java"
+  },
+  "patched": {
+    "atom_map": "M.java\tEXISTING\tLEAF\nA.java\tEXISTING\tLEAF\n",
+    "exit": 0,
+    "gate_diff": "git add -A -N && git diff --check",
+    "index_sha256_same": true,
+    "script": "leaf_packet.py",
+    "targets": "A.java,M.java"
+  },
+  "schema": "M3_LEAF_PACKET_PREPOST_INPUT_PARITY_V1"
+}

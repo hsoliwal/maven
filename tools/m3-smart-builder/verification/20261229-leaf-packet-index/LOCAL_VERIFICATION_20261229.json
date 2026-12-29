@@ -1,0 +1,158 @@
+{
+  "base_commit": "1f6ddf1f207efec0a1fe7d5dcfa9deb7244aff07",
+  "base_ref": "master",
+  "behavior": "Source discovery is read-only; retain tracked, staged, ignored and new Java inputs without adding intent-to-add entries to Git index",
+  "candidate_execution": "PASS_ISOLATED_CPU",
+  "canonical_owner": "tools/m3-smart-builder/scripts/gates/leaf_packet.py",
+  "files": {
+    "10_baseline_RED.stderr.log": {
+      "bytes": 7356,
+      "git_blob_sha1": "63d9e70e7a9addb1936badb420204b61ea296fca",
+      "sha256": "cad898d5eb70411c45bb580fef83b844bdb6c3a4482cd13e9b650761a55b0b5e"
+    },
+    "10_baseline_RED.stdout.log": {
+      "bytes": 0,
+      "git_blob_sha1": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "20_GREEN.stderr.log": {
+      "bytes": 1329,
+      "git_blob_sha1": "c69fa8e0abce53880e27d0d302886f54edc3f2ee",
+      "sha256": "71a5e2c8129730a26333df0654b60650a20020955898e72649300535685b6658"
+    },
+    "30_LINT.stderr.log": {
+      "bytes": 0,
+      "git_blob_sha1": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "30_LINT.stdout.log": {
+      "bytes": 0,
+      "git_blob_sha1": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "40_COMPILE.stderr.log": {
+      "bytes": 0,
+      "git_blob_sha1": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "40_COMPILE.stdout.log": {
+      "bytes": 0,
+      "git_blob_sha1": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "50_TEST.stderr.log": {
+      "bytes": 1329,
+      "git_blob_sha1": "f2d818cc0b49246ea57a1b122f8ca990283e72ba",
+      "sha256": "08b579a169297ada1dd7c9aa8933667cf0622694d0d24cb79334efb314d72fd8"
+    },
+    "50_TEST.stdout.log": {
+      "bytes": 0,
+      "git_blob_sha1": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "60_RUNTIME.stderr.log": {
+      "bytes": 268,
+      "git_blob_sha1": "43cbeaf84473f5b8f3dc78debb0862c621253187",
+      "sha256": "62e41190d586f95fd473c299b230dab1be8af9c2b83ee094cd6b445029511abd"
+    },
+    "70_REPLAY.stderr.log": {
+      "bytes": 268,
+      "git_blob_sha1": "55b7c733fb1da962fbc0613fa24dbdd0209a76c1",
+      "sha256": "8032e48bb9574e64aa49101e1b5a48a84f521c1ddba767a62e3fbe979ab38693"
+    },
+    "PROPOSED_DIFF.md": {
+      "bytes": 3596,
+      "git_blob_sha1": "09a10cd224bbfca3dc48d0268aa2908cfb9943d2",
+      "sha256": "2daab1870b9c092baf6b1b3d0a160aca9fcd6d4c76bc5de98bcf5dbcc41aa99b"
+    },
+    "SESSION_LOG_20261229.md": {
+      "bytes": 1894,
+      "git_blob_sha1": "d8d33e3bd6e7f7366855388fb8c83bca71e9c787",
+      "sha256": "e1c86506aee468df3e18b048228c540e1815db25258a755685ed7cb5e6c72cea"
+    },
+    "SOURCE_PATCH.diff": {
+      "bytes": 2179,
+      "git_blob_sha1": "ecccffb3fe912c0ec69b3b5f9591ef62a4d5d146",
+      "sha256": "139cec4adbe79f66968e849d60b1c47fc605f6cd88ad6cfbc6d87c6f7ebc04e8"
+    },
+    "leaf_packet.py": {
+      "bytes": 10766,
+      "git_blob_sha1": "697cd778c5405323fc2668f308d84849f1db2868",
+      "sha256": "0fe96af1e4847dfca0eb475a53eb5cbdf2bb8b64926152df54d1ab662ae9449b"
+    },
+    "test_leaf_packet_index.py": {
+      "bytes": 7264,
+      "git_blob_sha1": "3370653070ff45080f0be5cc796495667e81c119",
+      "sha256": "f095f2bb156ecf04da1168b4c44ad1a2b17dc9e22004770a90317003109542c2"
+    }
+  },
+  "integration_and_release": {
+    "CANON_GATE_APPLY_STAGE": "NOT_RUN",
+    "CPULLM_INFERENCE": "NOT_RUN",
+    "JAVA_JUNIT": "NOT_RUN",
+    "JMOD": "NOT_RUN",
+    "JNI_NATIVE": "NOT_RUN",
+    "MAVEN_REACTOR": "NOT_RUN",
+    "OPENREWRITE": "NOT_RUN",
+    "RELEASE": "NOT_RUN",
+    "WINDOWS": "NOT_RUN"
+  },
+  "merged": false,
+  "ordered_gates": [
+    {
+      "evidence": "PROPOSED_DIFF.md",
+      "stage": "DOCS",
+      "status": "PASS"
+    },
+    {
+      "evidence": "Git preimage blob exact match",
+      "stage": "EXACT_SOURCE",
+      "status": "PASS"
+    },
+    {
+      "evidence": "10_baseline_RED.stderr.log",
+      "outcome": "8 tests; 7 failures expected",
+      "stage": "RED",
+      "status": "PASS"
+    },
+    {
+      "evidence": "SOURCE_PATCH.diff",
+      "stage": "DIFF",
+      "status": "PASS"
+    },
+    {
+      "evidence": "30_LINT.stderr.log; exit 0",
+      "stage": "LINT",
+      "status": "PASS"
+    },
+    {
+      "evidence": "40_COMPILE.stderr.log; exit 0",
+      "stage": "COMPILE",
+      "status": "PASS"
+    },
+    {
+      "evidence": "50_TEST.stderr.log; 8/8 tests",
+      "stage": "TEST",
+      "status": "PASS"
+    },
+    {
+      "evidence": "60_RUNTIME.stderr.log",
+      "stage": "RUNTIME",
+      "status": "PASS"
+    },
+    {
+      "evidence": "70_REPLAY.stderr.log",
+      "stage": "REPLAY",
+      "status": "PASS"
+    }
+  ],
+  "postimage_git_blob_sha1": "697cd778c5405323fc2668f308d84849f1db2868",
+  "preimage_git_blob_sha1": "194bcae6b6c38115adb1d3e7b4b6f83bfddc38dc",
+  "remote_drive": "NOT_RUN",
+  "remote_github": "NOT_RUN",
+  "repository": "hsoliwal/maven",
+  "review_only": true,
+  "schema": "M3_PUBLIC_MAVEN_LEAF_PACKET_INDEX_RECEIPT_V1",
+  "source_compatibility": "retains ordinary Git roster, no public Java API/ABI change",
+  "utc_date": "2026-12-29"
+}
