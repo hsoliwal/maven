@@ -182,8 +182,9 @@ public final class MavenizerContractTestMain {
                 "{\"scripts\": {\"build\": \"node -e \\\"console.log({})\\\"\", \"test\": \"vitest\"}}"),
                 "validate npm-validate npm [install]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
         expect(dir(root, "npm-root-scripts", "package.json",
-                "{\"config\":{\"scripts\":{\"lint\":\"eslint .\"}},"
-                        + "\"scripts\":{\"build\":\"tsc\",\"test\":\"vitest\"},"
+                "{\"config\":{\"scripts\":{\"lint\":\"eslint .\",\"test\":\"ignored\"}},"
+                        + "\"scripts\":{\"lint\":\"node -e \\\"console.log({})\\\"\","
+                        + "\"build\":\"tsc\",\"test\":\"vitest\"},"
                         + "\"later\":{\"scripts\":{\"test\":\"ignored\"}}}"),
                 "validate npm-validate npm [install]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
         expect(dir(root, "npm-nested-scripts-only", "package.json",
