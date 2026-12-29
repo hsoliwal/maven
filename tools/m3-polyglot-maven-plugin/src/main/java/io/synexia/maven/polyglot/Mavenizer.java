@@ -28,9 +28,11 @@ public final class Mavenizer {
     static final Set<String> SKIP = Set.of(".git", ".hg", ".svn", ".m3", ".gradle", ".idea", ".vscode",
             "node_modules", "target", "build", "dist", "out", "bin", "obj", "vendor", "venv", ".venv", "__pycache__");
     static final List<String> PHASES = PolyglotPhases.mavenizer(false);
+    private static final String JSON_STRING = "\"(?:[^\"\\\\]++|\\\\.)*+\"";
+    private static final Pattern JSON_STRUCTURE = Pattern.compile(JSON_STRING + "|[{}\\[\\]]", Pattern.DOTALL);
     // A scripts object contains JSON string keys and values. Braces inside quoted strings are not boundaries.
     private static final Pattern SCRIPTS = Pattern.compile(
-            "\"scripts\"\\s*:\\s*\\{((?:[^{}\"\\\\]++|\"(?:[^\"\\\\]++|\\\\.)*+\")*+)\\}", Pattern.DOTALL);
+            "\"scripts\"\\s*:\\s*\\{((?:[^{}\"\\\\]++|" + JSON_STRING + ")*+)\\}", Pattern.DOTALL);
     static final String CMAKE_BUILD = "build/cmake";
     static final String CMAKE_CONFIG = "Debug";
     /** CTest's own JUnit XML, converted by the surefire report runner's junit format. */
@@ -280,12 +282,33 @@ public final class Mavenizer {
         String tool = has(dir, "pnpm-lock.yaml") ? "pnpm" : has(dir, "yarn.lock") ? "yarn"
                 : has(dir, "bun.lock") || has(dir, "bun.lockb") ? "bun" : "npm";
         add(steps, "validate", tool, "npm".equals(tool) && has(dir, "package-lock.json") ? "ci" : "install");
-        Matcher scripts = SCRIPTS.matcher(read(dir, "package.json"));
-        String block = scripts.find() ? scripts.group(1) : "";
+        String block = rootScriptsBlock(read(dir, "package.json"));
         if (block.matches("(?s).*\"build\"\\s*:.*")) add(steps, "compile", tool, "run", "build");
         // The script value is a JSON string: escaped quotes (\") belong to it.
         Matcher test = Pattern.compile("\"test\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(block);
         if (test.find() && !test.group(1).contains("no test specified")) add(steps, "test", tool, "test");
+    }
+
+    /** Select the package's own scripts without counting structural marks inside JSON strings. */
+    private static String rootScriptsBlock(String descriptor) {
+        Matcher tokens = JSON_STRUCTURE.matcher(descriptor);
+        Matcher scripts = SCRIPTS.matcher(descriptor);
+        int depth = 0;
+        while (tokens.find()) {
+            int start = tokens.start();
+            switch (descriptor.charAt(start)) {
+                case '{', '[' -> depth++;
+                case '}', ']' -> depth--;
+                case '"' -> {
+                    if (depth == 1 && descriptor.startsWith("\"scripts\"", start)
+                            && scripts.region(start, descriptor.length()).lookingAt()) {
+                        return scripts.group(1);
+                    }
+                }
+                default -> throw new IllegalStateException("Unexpected JSON structure token");
+            }
+        }
+        return "";
     }
 
     /**

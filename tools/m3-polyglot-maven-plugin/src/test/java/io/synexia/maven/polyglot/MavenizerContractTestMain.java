@@ -181,6 +181,14 @@ public final class MavenizerContractTestMain {
         expect(dir(root, "npm-script-string-delimiters", "package.json",
                 "{\"scripts\": {\"build\": \"node -e \\\"console.log({})\\\"\", \"test\": \"vitest\"}}"),
                 "validate npm-validate npm [install]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
+        expect(dir(root, "npm-root-scripts", "package.json",
+                "{\"config\":{\"scripts\":{\"lint\":\"eslint .\"}},"
+                        + "\"scripts\":{\"build\":\"tsc\",\"test\":\"vitest\"},"
+                        + "\"later\":{\"scripts\":{\"test\":\"ignored\"}}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
+        expect(dir(root, "npm-nested-scripts-only", "package.json",
+                "{\"config\":[{\"scripts\":{\"build\":\"ignored\",\"test\":\"ignored\"}}]}"),
+                "validate npm-validate npm [install]");
         expect(dir(root, "npm-placeholder", "package.json",
                 "{\"scripts\": {\"test\": \"echo \\\"Error: no test specified\\\" && exit 1\"}}"),
                 "validate npm-validate npm [install]");
