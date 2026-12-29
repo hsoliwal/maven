@@ -286,7 +286,7 @@ public final class Mavenizer {
         if (block.matches("(?s).*\"build\"\\s*:.*")) add(steps, "compile", tool, "run", "build");
         // The script value is a JSON string: escaped quotes (\") belong to it.
         Matcher test = Pattern.compile("\"test\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(block);
-        if (test.find() && !test.group(1).contains("no test specified")) add(steps, "test", tool, "test");
+        if (test.find() && !test.group(1).equals("echo \\\"Error: no test specified\\\" && exit 1")) add(steps, "test", tool, "test");
     }
 
     /** Select the package's own scripts without counting structural marks inside JSON strings. */
