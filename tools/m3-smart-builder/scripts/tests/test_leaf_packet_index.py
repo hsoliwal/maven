@@ -126,6 +126,58 @@ class LeafPacketIndexCustody(unittest.TestCase):
         self.assertEqual(before, self.index_sha256())
         self.assertFalse((folder / "packet.tsv").exists())
 
+    def test_changed_tracked_and_untracked_same_basename_refused(self):
+        (self.repo / "Tracked.java").write_text("class Tracked { int value; }\n", encoding="utf-8")
+        (self.repo / "other").mkdir()
+        (self.repo / "other/Tracked.java").write_text("package other; class Tracked {}\n", encoding="utf-8")
+        before = self.index_sha256()
+        result, _, folder = self.run_packet("Tracked.java")
+        print("TRACE basename-boundary", "tracked=Tracked.java", "untracked=other/Tracked.java",
+              "exit", result.returncode, "index_same", before == self.index_sha256(),
+              "packet_exists", (folder / "packet.tsv").exists(), flush=True)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        diagnostic = result.stdout + result.stderr
+        self.assertIn("refused: ambiguous changed Java basename", diagnostic)
+        self.assertIn("Tracked.java", diagnostic)
+        self.assertIn("other/Tracked.java", diagnostic)
+        self.assertEqual(before, self.index_sha256())
+        self.assertFalse(folder.exists(), "Refusal must precede output creation")
+
+    def test_source_and_test_same_basename_refusal_preserves_existing_packets(self):
+        for directory in ("src/example", "test/example"):
+            (self.repo / directory).mkdir(parents=True)
+            (self.repo / directory / "Shared.java").write_text("class Shared {}\n", encoding="utf-8")
+        folder = self.root / "existing-packet"
+        folder.mkdir()
+        prior = {"packet.tsv": b"retained packet\n", "atom-map.tsv": b"retained map\n"}
+        for name, payload in prior.items():
+            (folder / name).write_bytes(payload)
+        before = self.index_sha256()
+        result = subprocess.run([sys.executable, str(SCRIPT), str(self.repo), "HEAD", str(folder),
+                   "--invariant", "M3-LEAF-INDEX-1", "--delta", "synthetic identity collision",
+                   "--pattern", "Shared.java=EXISTING:LEAF"], capture_output=True, text=True)
+        print("TRACE basename-boundary", "source=src/example/Shared.java", "test=test/example/Shared.java",
+              "exit", result.returncode, "index_same", before == self.index_sha256(),
+              "outputs_same", all((folder / name).read_bytes() == value for name, value in prior.items()),
+              flush=True)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        diagnostic = result.stderr + result.stdout
+        self.assertIn("refused: ambiguous changed Java basename", diagnostic)
+        self.assertIn("src/example/Shared.java", diagnostic)
+        self.assertIn("test/example/Shared.java", diagnostic)
+        self.assertEqual(before, self.index_sha256())
+        self.assertEqual(prior, {path.name: path.read_bytes() for path in folder.iterdir()})
+
+    def test_only_changed_basename_is_admitted_even_if_unchanged_file_shares_name(self):
+        (self.repo / "other").mkdir()
+        (self.repo / "other/Tracked.java").write_text("package other; class Tracked {}\n", encoding="utf-8")
+        before = self.index_sha256()
+        result, packet, folder = self.run_packet("Tracked.java")
+        self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+        self.assertEqual("other/Tracked.java", packet.get("targets.files"))
+        self.assertEqual(before, self.index_sha256())
+        self.assertEqual("Tracked.java\tEXISTING\tLEAF\n", (folder / "atom-map.tsv").read_text(encoding="utf-8"))
+
     def test_unicode_path_is_detected_without_mutation(self):
         (self.repo / "Résumé.java").write_text("class Résumé {}\n", encoding="utf-8")
         before = self.index_sha256()

@@ -94,6 +94,16 @@ tests = [p for p in changed if p.startswith("test/")] + existing
 if not sources:
     print("refused: no added or modified Java source against " + base)
     sys.exit(1)
+# The pattern CLI and atom-map schema identify files by basename.
+# Refuse a non-injective changed-path projection before materializing evidence.
+paths_by_name = {}
+for path in changed:
+    paths_by_name.setdefault(os.path.basename(path), []).append(path)
+ambiguous = [name + ": " + ", ".join(paths)
+             for name, paths in paths_by_name.items() if len(paths) > 1]
+if ambiguous:
+    print("refused: ambiguous changed Java basename: " + "; ".join(ambiguous), file=sys.stderr)
+    sys.exit(1)
 named = {p.split("=")[0] for p in patterns}
 missing = sorted({os.path.basename(p) for p in changed if not p.startswith("test/") or p in changed} - named)
 if missing:

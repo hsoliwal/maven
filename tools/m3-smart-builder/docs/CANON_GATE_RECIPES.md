@@ -34,6 +34,9 @@ an existing name twice is carried, not new; and the checks never touch the index
 
 It takes its places from the environment: `LEAF_KIT` (the atomize tools), `LEAF_CANON` (the canon gate classes, the
 pattern catalogue and `atoms.py`), `LEAF_JAVA_BIN` (a JDK 21 `bin/` folder), `LEAF_JUNIT` (the JUnit console jar).
+Pattern names identify files by basename. If two distinct changed Java paths have the same basename,
+packet materialization refuses the ambiguous attribution before writing or replacing either output.
+
 The authoritative copy is in com.synexia (`synexia-openrewrite-recipes/recipe-crates/convergence-kit/tools`);
 `scripts/gates/GATES.sha256` lists the SHA-256 of the copy here. Update both places together.
 
