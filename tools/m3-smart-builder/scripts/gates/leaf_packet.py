@@ -28,8 +28,115 @@ import re
 from shlex import quote
 import subprocess
 import sys
+import tempfile
 
 args = sys.argv[1:]
+
+
+def refuse(message):
+    print("refused: " + message, file=sys.stderr)
+    sys.exit(1)
+
+
+def git_run(repo, command, *, capture=False, check=True):
+    # Optional index stat refresh is a Git write, even during a read command.
+    environment = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_LITERAL_PATHSPECS="1")
+    return subprocess.run(["git", "-C", repo, *command], capture_output=capture,
+                          check=check, env=environment)
+
+
+def base_commit(repo, base):
+    """Resolve once to an immutable commit; never interpolate a user ref into Bash."""
+    result = git_run(repo, ["rev-parse", "--verify", "--end-of-options", base + "^{commit}"],
+                     capture=True, check=False)
+    if result.returncode:
+        refuse("base is not a commit")
+    value = result.stdout.decode("ascii").strip()
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", value):
+        refuse("invalid resolved base commit")
+    return value
+
+
+def git_paths(repo, command):
+    raw = git_run(repo, command, capture=True).stdout
+    fields = raw.split(b"\0")
+    if fields[-1:] == [b""]:
+        fields.pop()
+    return fields
+
+
+def source_path(raw):
+    try:
+        name = raw.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        refuse("non-UTF-8 Git path")
+    if any(char in name for char in ("\t", "\r", "\n")):
+        refuse("non-tabular Git path")
+    return name
+
+
+def discover_java(repo, commit):
+    """Reuse the owner discovery at proposal AND gate execution."""
+    tracked = git_paths(repo, ["diff", "--name-status", "-z", "--no-renames", commit, "--"])
+    if len(tracked) % 2:
+        refuse("malformed Git name-status response")
+    added_or_modified = [source_path(path) for status, path in zip(tracked[::2], tracked[1::2])
+                         if status in (b"A", b"M") and path.endswith(b".java")]
+    untracked = [source_path(path) for path in git_paths(
+        repo, ["ls-files", "--others", "--exclude-standard", "-z", "--"])
+        if path.endswith(b".java")]
+    return sorted(set(added_or_modified + untracked), key=lambda path: path.encode("utf-8")), untracked
+
+
+def verify_diff(commit, expected):
+    """WHAT: Check the generated leaf diff without staging or refreshing any index.
+    HOW: Pin the base, re-discover Java targets, check tracked staged/worktree
+         changes and use Git no-index whitespace checking for untracked Java.
+    WHY: An otherwise read-only proposal must remain read-only when its gate runs.
+    IN: Resolved commit and exact ordered Java targets recorded by the proposal.
+    OUT: Zero on clean, unchanged scope; nonzero on drift, Git or whitespace error.
+    EFFECTS: One disposable empty file outside the repository; no Git index writes.
+    COST: Two tracked diffs plus one no-index diff per untracked Java source.
+    """
+    if not expected or commit != base_commit(".", commit):
+        refuse("diff stage requires a resolved commit and nonempty Java targets")
+    changed, untracked = discover_java(".", commit)
+    if changed != expected:
+        refuse("Java targets changed since packet generation; regenerate the packet")
+    # Keep the original conservative tracked-tree check and include staged-only
+    # changes relative to the proposal's base, not just unstaged changes.
+    for prefix in ([], ["--cached"]):
+        result = git_run(".", ["diff", *prefix, "--check", "--no-ext-diff", "--no-textconv", commit, "--"],
+                         check=False)
+        if result.returncode:
+            return result.returncode
+    # Git no-index returns 1 for a clean difference and 3 for a difference
+    # with whitespace errors. Empty files return 0. All other codes refuse.
+    with tempfile.TemporaryDirectory(prefix="m3-leaf-diff-") as directory:
+        empty = os.path.join(directory, "empty")
+        with open(empty, "wb"):
+            pass
+        for path in untracked:
+            result = git_run(".", ["diff", "--no-index", "--check", "--no-ext-diff", "--no-textconv",
+                                   "--", empty, path], capture=True, check=False)
+            # Exit 1 alone is ambiguous: a missing file also returns 1, with stderr.
+            if result.stdout:
+                sys.stdout.buffer.write(result.stdout)
+            if result.stderr:
+                sys.stderr.buffer.write(result.stderr)
+            if result.returncode not in (0, 1) or result.stdout or result.stderr:
+                return result.returncode if result.returncode not in (0, 1) else 1
+    final_changed, final_untracked = discover_java(".", commit)
+    if final_changed != expected or set(final_untracked) != set(untracked):
+        refuse("Java targets changed during diff gate; regenerate the packet")
+    print("verified leaf diff against " + commit + ": " + str(len(changed)) + " Java targets")
+    return 0
+
+
+if args[:1] == ["--verify-diff"]:
+    if len(args) < 3:
+        refuse("diff stage requires base commit and Java targets")
+    sys.exit(verify_diff(args[1], args[2:]))
 
 
 def options(name):
@@ -59,37 +166,9 @@ JUNIT = os.environ.get("LEAF_JUNIT", M2 + "/org/junit/platform/junit-platform-co
                        "junit-platform-console-standalone-1.11.4.jar")
 RUN = "$CANON_RUN_DIR"
 LEET = "com.synexia.rewrite.mop.leetcodify.M3LeetCodifyRecipe"
-# Discovery is an immutable inspection: never use `git add -N` to make
-# untracked source visible. Even intent-to-add rewrites the caller's index.
-def git_paths(command):
-    raw = subprocess.run(["git", "-C", repo, *command], capture_output=True, check=True).stdout
-    fields = raw.split(b"\0")
-    if fields[-1:] == [b""]:
-        fields.pop()
-    return fields
-
-
-def source_path(raw):
-    try:
-        name = raw.decode("utf-8", errors="strict")
-    except UnicodeDecodeError:
-        print("refused: non-UTF-8 Git path", file=sys.stderr)
-        sys.exit(1)
-    if any(char in name for char in ("\t", "\r", "\n")):
-        print("refused: non-tabular Git path", file=sys.stderr)
-        sys.exit(1)
-    return name
-
-
-tracked = git_paths(["diff", "--name-status", "-z", "--no-renames", base, "--"])
-if len(tracked) % 2:
-    print("refused: malformed Git name-status response", file=sys.stderr)
-    sys.exit(1)
-added_or_modified = [source_path(path) for status, path in zip(tracked[::2], tracked[1::2])
-                     if status in (b"A", b"M") and path.endswith(b".java")]
-untracked = [source_path(path) for path in git_paths(["ls-files", "--others", "--exclude-standard", "-z", "--"])
-             if path.endswith(b".java")]
-changed = sorted(set(added_or_modified + untracked), key=lambda path: path.encode("utf-8"))
+# Discovery and the emitted executable gate use the same read-only owner.
+commit = base_commit(repo, base)
+changed, untracked = discover_java(repo, commit)
 
 
 def is_test_source(path):
@@ -151,7 +230,8 @@ cp = os.pathsep.join(classes)
 names = quote("(" + "|".join(re.escape(os.path.basename(p)[:-5]) for p in changed) + ")")
 src = " ".join(map(quote, sources))
 stages = {
-    "diff": "git add -A -N && git diff --check",
+    "diff": "python -I " + quote(os.path.abspath(__file__)) + " --verify-diff "
+            + quote(commit) + " " + " ".join(map(quote, changed)),
     "atom_pattern": " && ".join([
         'bash %s/atomize.sh com.synexia.rewrite.M3AtomizeInventory "$CANON_ROOT" "%s/atomize"' % (K, RUN)
         + ' ; python -I %s/atoms.py "$CANON_ROOT" HEAD "%s/ATOM_PATTERN.tsv" "%s/atomize" %s/atom-map.tsv' % (quote(CANON), RUN, RUN, quote(out)),
@@ -161,7 +241,7 @@ stages = {
         if baseline else '! grep -E %s "%s/static/ATOMIZE_PLAN.tsv"' % (names, RUN),
         'for f in %s; do mkdir -p "%s/sites/head/$(dirname "$f")" "%s/sites/base/$(dirname "$f")" && cp "$f" "%s/sites/head/$f"'
         ' && { git show "%s:$f" > "%s/sites/base/$f" 2>/dev/null || rm -f "%s/sites/base/$f"; }; done' % (
-            src, RUN, RUN, RUN, base, RUN, RUN),
+            src, RUN, RUN, RUN, commit, RUN, RUN),
         'bash %s/atomize.sh %s "%s/sites/head" "%s/leetcodify"' % (K, LEET, RUN, RUN),
         '{ [ -z "$(find "%s/sites/base" -name "*.java" | head -1)" ] || bash %s/atomize.sh %s "%s/sites/base" "%s/leetcodify-base"; }' % (
             RUN, K, LEET, RUN, RUN),
