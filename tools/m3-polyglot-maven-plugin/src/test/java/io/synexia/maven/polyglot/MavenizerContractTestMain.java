@@ -181,17 +181,25 @@ public final class MavenizerContractTestMain {
         expect(dir(root, "npm-script-string-delimiters", "package.json",
                 "{\"scripts\": {\"build\": \"node -e \\\"console.log({})\\\"\", \"test\": \"vitest\"}}"),
                 "validate npm-validate npm [install]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
-        expect(dir(root, "npm-nested-scripts-before-root", "package.json",
-                "{\"config\": {\"scripts\": {\"test\": \"phantom\"}}, "
-                        + "\"scripts\": {\"lint\": \"node -e \\\"console.log({})\\\"\", "
-                        + "\"build\": \"tsc\", \"test\": \"vitest\"}}"),
+        expect(dir(root, "npm-root-scripts", "package.json",
+                "{\"config\":{\"scripts\":{\"lint\":\"eslint .\",\"test\":\"ignored\"}},"
+                        + "\"scripts\":{\"lint\":\"node -e \\\"console.log({})\\\"\","
+                        + "\"build\":\"tsc\",\"test\":\"vitest\"},"
+                        + "\"later\":{\"scripts\":{\"test\":\"ignored\"}}}"),
                 "validate npm-validate npm [install]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
         expect(dir(root, "npm-nested-scripts-only", "package.json",
-                "{\"config\": [{\"scripts\": {\"build\": \"phantom\", \"test\": \"phantom\"}}]}"),
+                "{\"config\":[{\"scripts\":{\"build\":\"ignored\",\"test\":\"ignored\"}}]}"),
                 "validate npm-validate npm [install]");
         expect(dir(root, "npm-placeholder", "package.json",
                 "{\"scripts\": {\"test\": \"echo \\\"Error: no test specified\\\" && exit 1\"}}"),
                 "validate npm-validate npm [install]");
+        // A successful test script mentioning the placeholder words is not npm's generated failure.
+        expect(dir(root, "npm-nonplaceholder-phrase", "package.json",
+                "{\"scripts\":{\"test\":\"node --test && echo no test specified\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
+        expect(dir(root, "npm-placeholder-exit-zero", "package.json",
+                "{\"scripts\":{\"test\":\"echo \\\"Error: no test specified\\\" && exit 0\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
         expect(dir(root, "pnpm", "package.json", "{}", "pnpm-lock.yaml", ""), "validate pnpm-validate pnpm [install]");
     }
 
