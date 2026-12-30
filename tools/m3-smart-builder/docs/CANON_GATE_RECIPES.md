@@ -24,12 +24,21 @@ an existing name twice is carried, not new; and the checks never touch the index
 
 `leaf_packet.py` writes a packet whose stages are:
 
-1. `diff`: `git diff --check`.
+1. `diff`: by default (`--diff-mode legacy`), the legacy all-file unstaged diagnostic contract
+   (`git add -A -N && git diff --check`) executes on a private index; the caller's selected,
+   default and split-index bytes are not modified. `--diff-mode pinned` opts into a distinct,
+   pinned-base contract: check staged-only and combined tracked changes, check untracked Java
+   sources, and refuse Java target membership drift. It ignores unrelated untracked non-Java
+   files. These policies are deliberately NOT equivalent: legacy does not check staged-only
+   whitespace, while pinned does not check unrelated untracked text. Use pinned for a Java
+   leaf where scope and staged contents are authoritative; use legacy for unchanged gate-client
+   diagnostics. The chosen policy is materialized in `verify.diff`; no runtime guess is made.
 2. `atom_pattern`: atomize the tree, write `ATOM_PATTERN.tsv` with an admitted pattern per changed file, refuse a
    changed class that is over the method or class limit (or, for existing classes, one that got worse), refuse a
    changed file that has more leetcodify sites than its base version.
 3. `lint`: `javac -Xlint:all -Werror -Xdoclint` on the changed sources; the gate then runs the built-in checks.
-4. `compile`, `test`: the changed sources and tests; `--existing-test <path>` adds a test the leaf does not change.
+4. `compile`, `test`: changed sources and tests, including Maven `src/test/java` roots;
+   `--existing-test <path>` adds a test the leaf does not change. JUnit fails if no tests were found.
 5. `runtime`: the proof program, when one is given.
 
 It takes its places from the environment: `LEAF_KIT` (the atomize tools), `LEAF_CANON` (the canon gate classes, the

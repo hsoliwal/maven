@@ -32,7 +32,8 @@ class DiffStageCustody(discovery.LeafPacketIndexCustody):
         patterns = ["Tracked.java"]
         # Java name list is synthetic and intentionally scoped.
         patterns += [p.name for p in self.repo.glob("*.java") if p.name != "Tracked.java"]
-        p, packet, _ = self.run_packet(*patterns)
+        # The #452 donor suite exercises the default legacy contract.
+        p, packet, _ = self.run_packet(*patterns, diff_mode=None)
         self.assertEqual(0, p.returncode, p.stdout + p.stderr)
         cmd = packet["verify.diff"]
         # Set up alternate/split/absent index *after* packet generation.
