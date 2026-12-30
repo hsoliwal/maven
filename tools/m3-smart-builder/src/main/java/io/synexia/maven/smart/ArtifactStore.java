@@ -26,6 +26,8 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.HexFormat;
@@ -74,7 +76,6 @@ public final class ArtifactStore {
         if (offline) throw new IOException("offline artifact missing: " + entry.id());
         Path part = Files.createTempFile(cache, ".m3-download-", ".part");
         try {
-            MessageDigest digest = Hashes.digest();
             long total = 0L;
             try (InputStream source = transfer.open(entry);
                  var output = Files.newOutputStream(part)) {
@@ -84,21 +85,49 @@ public final class ArtifactStore {
                     if (n == 0) continue;
                     if (total > entry.maxBytes() - n) throw new IOException("artifact exceeded byte bound");
                     total += n;
-                    digest.update(buffer, 0, n);
                     output.write(buffer, 0, n);
                 }
             }
-            if (!entry.sha256().equals(HexFormat.of().formatHex(digest.digest())))
-                throw new IOException("artifact checksum mismatch");
+            // Seal the actual staged bytes after both streams close, not merely the transfer stream.
+            // This retains one digest pass for a cold acquisition and detects a replaced or altered part.
+            check(part, entry);
             try { Files.createLink(target, part); }
             catch (FileAlreadyExistsException concurrent) { check(target, entry); }
             return target;
         } finally { Files.deleteIfExists(part); }
     }
+    /**
+     * WHAT: Verify the bytes of a staged or cached artifact.
+     * HOW: Open a bounded ordinary file without following links, hash its bytes,
+     *      then recheck its observed identity, size and modification time.
+     * WHY: Only materialized bytes, not transfer-stream claims, authorize cache reuse.
+     * IN: A cache-owned path and its approved manifest entry.
+     * OUT: Return only for matching bytes; otherwise fail closed.
+     * EFFECTS: Read only. This is a cooperative cache check, not an adversarial filesystem transaction.
+     * COST: One byte pass, bounded by the manifest maximum; fixed 64 KiB buffer.
+     */
     private static void check(Path file, ArtifactManifest.Entry entry) throws IOException {
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-                || Files.size(file) > entry.maxBytes()
-                || !Hashes.sha256(file).equals(entry.sha256()))
+        BasicFileAttributes before = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!before.isRegularFile() || before.size() > entry.maxBytes())
+            throw new IOException("corrupt cached artifact: " + entry.id());
+        MessageDigest digest = Hashes.digest();
+        long total = 0L;
+        try (InputStream input = Files.newInputStream(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] buffer = new byte[65536];
+            int n;
+            while ((n = input.read(buffer)) != -1) {
+                if (n == 0) continue;
+                if (total > entry.maxBytes() - n)
+                    throw new IOException("artifact exceeded byte bound");
+                total += n;
+                digest.update(buffer, 0, n);
+            }
+        }
+        BasicFileAttributes after = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!after.isRegularFile() || total != before.size() || after.size() != before.size()
+                || !before.lastModifiedTime().equals(after.lastModifiedTime())
+                || !java.util.Objects.equals(before.fileKey(), after.fileKey())
+                || !entry.sha256().equals(HexFormat.of().formatHex(digest.digest())))
             throw new IOException("corrupt cached artifact: " + entry.id());
     }
 }
