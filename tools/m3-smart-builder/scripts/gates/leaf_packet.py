@@ -116,7 +116,20 @@ names = "|".join(os.path.basename(p)[:-5] for p in changed)
 src = " ".join(sources)
 quoted = lambda parts: '"' + ";".join(p for p in parts if p) + '"'
 stages = {
-    "diff": "git add -A -N && git diff --check",
+    # Apply-stage diff diagnostics may inspect new files without staging them
+    # in the caller's index. Preserve its staged/unstaged view via a private
+    # index copy; do not install hooks or persist split-index/FSMonitor state.
+    "diff": (
+        '(m3_idx_dir=$(mktemp -d "${TMPDIR:-/tmp}/m3-leaf-diff.XXXXXXXX") || exit $?; '
+        'trap \'rm -rf -- "$m3_idx_dir"\' EXIT; '
+        'm3_idx=$(git rev-parse --path-format=absolute --git-path index) || exit $?; '
+        'if [ -e "$m3_idx" ]; then cp -- "$m3_idx" "$m3_idx_dir/index" || exit $?; fi; '
+        'export GIT_INDEX_FILE="$m3_idx_dir/index"; '
+        'git -c core.splitIndex=false -c core.fsmonitor=false -c core.untrackedCache=false '
+        '-c core.hooksPath="$m3_idx_dir" add -A -N && '
+        'git -c core.splitIndex=false -c core.fsmonitor=false -c core.untrackedCache=false '
+        '-c core.hooksPath="$m3_idx_dir" diff --check)'
+    ),
     "atom_pattern": " && ".join([
         'bash %s/atomize.sh com.synexia.rewrite.M3AtomizeInventory "$CANON_ROOT" "%s/atomize"' % (K, RUN)
         + ' ; python -I %s/atoms.py "$CANON_ROOT" HEAD "%s/ATOM_PATTERN.tsv" "%s/atomize" %s/atom-map.tsv' % (CANON, RUN, RUN, out),
