@@ -82,9 +82,10 @@ class M3LifecycleTest {
         assertTrue(original.lookup("m3").isEmpty());
         assertTrue(enabled.lookup("m3").isPresent());
         assertEquals(original.stream().count() + 1, enabled.stream().count());
-        original.stream().forEach(lifecycle -> assertEquals(
-                original.computePhases(lifecycle),
-                enabled.computePhases(enabled.lookup(lifecycle.id()).orElseThrow())));
+        original.stream()
+                .forEach(lifecycle -> assertEquals(
+                        original.computePhases(lifecycle),
+                        enabled.computePhases(enabled.lookup(lifecycle.id()).orElseThrow())));
     }
 
     @Test
