@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0 OR EPL-2.0
 # Copyright (c) 2026 Synexia, Hitesh Soliwal (hsoliwal@gmail.com) and others
 """leaf_packet.py <repo> <base-ref> <out-dir> --invariant <ID> --delta "<text>" --pattern <File.java>=<PATTERN>:<Role>...
-                  [--diff-mode legacy|pinned] [--classes <dir-or-jar>]... [--proof <Proof.java> --proof-main <class> [--proof-cp <jar>]...]
+                  [--diff-mode legacy|pinned|pinned-all] [--leaf-mode product|test-capable] [--atom-mode tree|changed] [--classes <dir-or-jar>]... [--proof <Proof.java> --proof-main <class> [--proof-cp <jar>]...]
 
-LEAF_PACKET v1.5 (converged diff policies); v1.4 (2026-11-16; v1.4 the stamp and extension point checks are the gate's built-in checks and the leetcodify rule is a ratchet against the base version of each changed file; v1.3 --plan-baseline: existing classes may not get worse; v1.1 runs existing tests of the changed classes with --existing-test; v1.2 takes its
+LEAF_PACKET v1.7 (v1.5/v1.6 canonical and Maven sibling union); v1.4 (2026-11-16; v1.4 the stamp and extension point checks are the gate's built-in checks and the leetcodify rule is a ratchet against the base version of each changed file; v1.3 --plan-baseline: existing classes may not get worse; v1.1 runs existing tests of the changed classes with --existing-test; v1.2 takes its
 places from the environment). The recipe for "write the gate task packet of a leaf": it derives the canon gate packet
 from the Java files a working tree changes against <base-ref>, so no packet is written by hand. CPU only.
-  diff        legacy (default): exact private-index all-file unstaged diagnostics; pinned: base/staged/Java scope
+  diff        legacy (default): exact private-index all-file unstaged diagnostics; pinned: base/staged/Java scope; pinned-all: base/staged/all untracked
   targets     the changed Java files (tests under test/ or any Maven src/test/java/ root)
-  atom_pattern  atomize the tree, write ATOM_PATTERN.tsv with the given pattern per file, refuse a changed class in the
+  leaf-mode   product (requires a source, executes all non-JUnit tests), or test-capable (allows test-only leaves; compile helpers, execute main programs)
+  atom-mode   tree (whole repository), or changed (only changed paths, copied into a fresh run directory)
+              installed defaults are explicit constants below; override either mode at packet generation
+  atom_pattern  atomize the selected scope, write ATOM_PATTERN.tsv with the given pattern per file, refuse a changed class in the
               atomization plan (method or class over the limits), run leetcodify on the changed files and on
               their base versions and refuse a file with more sites than its base version (site_ratchet.py)
   lint        javac -Xlint:all -Werror -Xdoclint on the changed sources; the packet lists the gate's built-in
@@ -32,6 +35,10 @@ import sys
 import tempfile
 
 args = sys.argv[1:]
+
+# Installation policy only: both receivers expose both modes with a shared implementation.
+DEFAULT_LEAF_MODE = "product"
+DEFAULT_ATOM_MODE = "tree"
 
 
 def refuse(message):
@@ -76,32 +83,33 @@ def source_path(raw):
     return name
 
 
-def discover_java(repo, commit):
+def discover_java(repo, commit, all_untracked=False):
     """Reuse the owner discovery at proposal AND gate execution."""
     tracked = git_paths(repo, ["diff", "--name-status", "-z", "--no-renames", commit, "--"])
     if len(tracked) % 2:
         refuse("malformed Git name-status response")
     added_or_modified = [source_path(path) for status, path in zip(tracked[::2], tracked[1::2])
                          if status in (b"A", b"M") and path.endswith(b".java")]
-    untracked = [source_path(path) for path in git_paths(
-        repo, ["ls-files", "--others", "--exclude-standard", "-z", "--"])
-        if path.endswith(b".java")]
-    return sorted(set(added_or_modified + untracked), key=lambda path: path.encode("utf-8")), untracked
+    raw_untracked = git_paths(repo, ["ls-files", "--others", "--exclude-standard", "-z", "--"])
+    untracked_java = [source_path(path) for path in raw_untracked if path.endswith(b".java")]
+    # The Java roster is independent of the optional diagnostic scope.
+    untracked = [os.fsdecode(path) for path in raw_untracked] if all_untracked else untracked_java
+    return sorted(set(added_or_modified + untracked_java), key=lambda path: path.encode("utf-8")), untracked
 
 
-def verify_diff(commit, expected):
+def verify_diff(commit, expected, all_untracked=False):
     """WHAT: Check the generated leaf diff without staging or refreshing any index.
     HOW: Pin the base, re-discover Java targets, check tracked staged/worktree
-         changes and use Git no-index whitespace checking for untracked Java.
+         changes and use Git no-index whitespace checking for the selected untracked scope.
     WHY: An otherwise read-only proposal must remain read-only when its gate runs.
-    IN: Resolved commit and exact ordered Java targets recorded by the proposal.
+    IN: Resolved commit, exact ordered Java targets and explicit untracked scope.
     OUT: Zero on clean, unchanged scope; nonzero on drift, Git or whitespace error.
     EFFECTS: One disposable empty file outside the repository; no Git index writes.
-    COST: Two tracked diffs plus one no-index diff per untracked Java source.
+    COST: Two tracked diffs plus one no-index diff per selected untracked file.
     """
     if not expected or commit != base_commit(".", commit):
         refuse("diff stage requires a resolved commit and nonempty Java targets")
-    changed, untracked = discover_java(".", commit)
+    changed, untracked = discover_java(".", commit, all_untracked)
     if changed != expected:
         refuse("Java targets changed since packet generation; regenerate the packet")
     # Keep the original conservative tracked-tree check and include staged-only
@@ -118,6 +126,8 @@ def verify_diff(commit, expected):
         with open(empty, "wb"):
             pass
         for path in untracked:
+            if os.path.isdir(path) and not os.path.islink(path):
+                refuse("untracked directory cannot be checked as one file")
             result = git_run(".", ["diff", "--no-index", "--check", "--no-ext-diff", "--no-textconv",
                                    "--", empty, path], capture=True, check=False)
             # Exit 1 alone is ambiguous: a missing file also returns 1, with stderr.
@@ -127,17 +137,18 @@ def verify_diff(commit, expected):
                 sys.stderr.buffer.write(result.stderr)
             if result.returncode not in (0, 1) or result.stdout or result.stderr:
                 return result.returncode if result.returncode not in (0, 1) else 1
-    final_changed, final_untracked = discover_java(".", commit)
+    final_changed, final_untracked = discover_java(".", commit, all_untracked)
     if final_changed != expected or set(final_untracked) != set(untracked):
-        refuse("Java targets changed during diff gate; regenerate the packet")
+        refuse("Java targets changed during diff gate; regenerate the packet" if final_changed != expected or not all_untracked
+               else "untracked diagnostic scope changed during diff gate; regenerate the packet")
     print("verified leaf diff against " + commit + ": " + str(len(changed)) + " Java targets")
     return 0
 
 
-if args[:1] == ["--verify-diff"]:
+if args[:1] in (["--verify-diff"], ["--verify-diff-all"]):
     if len(args) < 3:
         refuse("diff stage requires base commit and Java targets")
-    sys.exit(verify_diff(args[1], args[2:]))
+    sys.exit(verify_diff(args[1], args[2:], args[0] == "--verify-diff-all"))
 
 
 def options(name):
@@ -157,9 +168,17 @@ proof, proof_main, proof_cp = options("--proof"), options("--proof-main"), optio
 existing = [e.replace(os.sep, "/") for e in options("--existing-test")]
 baseline = options("--plan-baseline")
 diff_modes = options("--diff-mode")
-if len(diff_modes) > 1 or diff_modes and diff_modes[0] not in ("legacy", "pinned"):
-    refuse("--diff-mode must be legacy or pinned, at most once")
+if len(diff_modes) > 1 or diff_modes and diff_modes[0] not in ("legacy", "pinned", "pinned-all"):
+    refuse("--diff-mode must be legacy, pinned or pinned-all, at most once")
 diff_mode = diff_modes[0] if diff_modes else "legacy"
+leaf_modes = options("--leaf-mode")
+if len(leaf_modes) > 1 or leaf_modes and leaf_modes[0] not in ("product", "test-capable"):
+    refuse("--leaf-mode must be product or test-capable, at most once")
+leaf_mode = leaf_modes[0] if leaf_modes else DEFAULT_LEAF_MODE
+atom_modes = options("--atom-mode")
+if len(atom_modes) > 1 or atom_modes and atom_modes[0] not in ("tree", "changed"):
+    refuse("--atom-mode must be tree or changed, at most once")
+atom_mode = atom_modes[0] if atom_modes else DEFAULT_ATOM_MODE
 if len(args) != 3 or not invariant or not delta or not patterns:
     print(__doc__)
     sys.exit(2)
@@ -175,7 +194,7 @@ RUN = "$CANON_RUN_DIR"
 LEET = "com.synexia.rewrite.mop.leetcodify.M3LeetCodifyRecipe"
 # Discovery and the emitted executable gate use the same read-only owner.
 commit = base_commit(repo, base)
-changed, untracked = discover_java(repo, commit)
+changed, untracked = discover_java(repo, commit, True)
 
 
 def is_test_source(path):
@@ -198,8 +217,11 @@ sources, tests = [], []
 for path in changed:
     (tests if is_test_source(path) else sources).append(path)
 tests = list(dict.fromkeys(tests + existing))
-if not sources:
+if not sources and leaf_mode == "product":
     print("refused: no added or modified Java source against " + base)
+    sys.exit(1)
+if not changed:
+    print("refused: no added or modified Java file against " + base)
     sys.exit(1)
 # The pattern CLI and atom-map schema identify files by basename.
 # Refuse a non-injective changed-path projection before materializing evidence.
@@ -226,6 +248,12 @@ def test_class(path):
 
 def is_junit(path):
     return "@Test" in open(os.path.join(repo, path), encoding="utf-8").read()
+
+
+def is_program(path):
+    """A test file without @Test that has a main method; a helper class of other tests has neither and is not run."""
+    text = open(os.path.join(repo, path), encoding="utf-8").read()
+    return "@Test" not in text and re.search(r"static\s+void\s+main\s*\(", text) is not None
 
 
 def quoted(parts):
@@ -269,26 +297,37 @@ cp = os.pathsep.join(classes)
 names = quote("(" + "|".join(re.escape(os.path.basename(p)[:-5]) for p in changed) + ")")
 src = " ".join(map(quote, sources))
 stages = {
-    "diff": (legacy_diff_command() if diff_mode == "legacy" else
-             "python -I " + quote(os.path.abspath(__file__)) + " --verify-diff "
-             + quote(commit) + " " + " ".join(map(quote, changed))),
-    "atom_pattern": " && ".join([
-        'bash %s/atomize.sh com.synexia.rewrite.M3AtomizeInventory "$CANON_ROOT" "%s/atomize"' % (K, RUN)
-        + ' ; python -I %s/atoms.py "$CANON_ROOT" HEAD "%s/ATOM_PATTERN.tsv" "%s/atomize" %s/atom-map.tsv' % (quote(CANON), RUN, RUN, quote(out)),
+    "diff": legacy_diff_command() if diff_mode == "legacy" else (
+            "python -I " + quote(os.path.abspath(__file__))
+            + (" --verify-diff-all " if diff_mode == "pinned-all" else " --verify-diff ")
+            + quote(commit) + " " + " ".join(map(quote, changed))),
+    "atom_pattern": " && ".join(
+        ([] if atom_mode == "tree" else [
+            'mkdir "%s/changed"' % RUN,
+            'for f in %s; do mkdir -p "%s/changed/$(dirname -- "$f")" && cp -- "$f" "%s/changed/$f" || exit $?; done'
+            % (" ".join(map(quote, changed)), RUN, RUN)])
+        + [
+        'bash %s/atomize.sh com.synexia.rewrite.M3AtomizeInventory %s "%s/atomize"' %
+            (K, '"$CANON_ROOT"' if atom_mode == "tree" else '"%s/changed"' % RUN, RUN),
+        'python -I %s/atoms.py "$CANON_ROOT" HEAD "%s/ATOM_PATTERN.tsv" "%s/atomize" %s/atom-map.tsv' %
+            (quote(CANON), RUN, RUN, quote(out)),
         'python -I %s/atom_static.py "%s/atomize" "%s/static"' % (K, RUN, RUN),
         ('python -I %s/plan_ratchet.py %s "%s/static/ATOMIZE_PLAN.tsv" %s' % (
-            K, quote(baseline[0]), RUN, " ".join(quote(os.path.basename(p)[:-5]) for p in sources)))
+            K, quote(baseline[0]), RUN, " ".join(quote(os.path.basename(p)[:-5]) for p in (sources or changed))))
         if baseline else '! grep -E %s "%s/static/ATOMIZE_PLAN.tsv"' % (names, RUN),
+        ] + ([] if not sources else [
         'for f in %s; do mkdir -p "%s/sites/head/$(dirname "$f")" "%s/sites/base/$(dirname "$f")" && cp "$f" "%s/sites/head/$f"'
         ' && { git show "%s:$f" > "%s/sites/base/$f" 2>/dev/null || rm -f "%s/sites/base/$f"; }; done' % (
             src, RUN, RUN, RUN, commit, RUN, RUN),
         'bash %s/atomize.sh %s "%s/sites/head" "%s/leetcodify"' % (K, LEET, RUN, RUN),
         '{ [ -z "$(find "%s/sites/base" -name "*.java" | head -1)" ] || bash %s/atomize.sh %s "%s/sites/base" "%s/leetcodify-base"; }' % (
             RUN, K, LEET, RUN, RUN),
-        'python -I %s/site_ratchet.py "%s/leetcodify-base" "%s/leetcodify"' % (K, RUN, RUN)]),
-    "lint": J + 'javac" -encoding UTF-8 -Xlint:all -Werror -Xdoclint:all,-missing -proc:none -cp ' + quoted([cp])
-            + ' -d "%s/lint" %s' % (RUN, src),
-    "compile": J + 'javac" -encoding UTF-8 -nowarn -proc:none -cp ' + quoted([cp]) + ' -d "%s/classes" %s' % (RUN, src)
+        'python -I %s/site_ratchet.py "%s/leetcodify-base" "%s/leetcodify"' % (K, RUN, RUN)])),
+    "lint": J + 'javac" -encoding UTF-8 -Xlint:all -Werror -Xdoclint:all,-missing -proc:none -cp '
+            + quoted([cp] if sources else [cp, JUNIT]) + ' -d "%s/lint" %s' %
+            (RUN, src if sources else " ".join(map(quote, tests))),
+    "compile": ('mkdir -p "%s/classes"' % RUN if not sources else
+                J + 'javac" -encoding UTF-8 -nowarn -proc:none -cp ' + quoted([cp]) + ' -d "%s/classes" %s' % (RUN, src))
                + ("" if not tests else " && " + J + 'javac" -encoding UTF-8 -nowarn -proc:none -cp '
                   + quoted([RUN + "/classes", cp, JUNIT]) + " -sourcepath " + quoted(sorted({os.path.dirname(t) for t in tests}))
                   + ' -d "%s/testclasses" %s' % (RUN, " ".join(map(quote, tests)))),
@@ -298,7 +337,7 @@ stages = {
           + " ".join("--select-class " + quote(test_class(t)) for t in tests if is_junit(t))
           + " --fail-if-no-tests --details=summary --disable-banner"] if any(is_junit(t) for t in tests) else [])
         + ["MSYS_NO_PATHCONV=1 " + J + 'java" -cp ' + quoted([RUN + "/classes", RUN + "/testclasses", cp]) + " "
-           + quote(test_class(t)) for t in tests if not is_junit(t)]) or "true",
+           + quote(test_class(t)) for t in tests if (not is_junit(t) if leaf_mode == "product" else is_program(t))]) or "true",
     "runtime": "true" if not proof else J + 'javac" -encoding UTF-8 -nowarn -proc:none -cp '
                + quoted([RUN + "/classes", cp] + proof_cp) + ' -d "%s/proof" %s' % (RUN, quote(proof[0]))
                + " && MSYS_NO_PATHCONV=1 " + J + 'java" -cp ' + quoted([RUN + "/classes", RUN + "/proof", cp] + proof_cp)
