@@ -73,6 +73,11 @@ def git_paths(repo, command):
     return fields
 
 
+# The CanonGate JDK 21 String.strip grammar; not Python str.isspace.
+# Verified over every Unicode scalar with JavaStripProbe.java.
+JAVA_STRIP_WHITESPACE = "\u0009\u000a\u000b\u000c\u000d\u001c\u001d\u001e\u001f\u0020\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2008\u2009\u200a\u2028\u2029\u205f\u3000"
+
+
 def source_path(raw):
     try:
         name = raw.decode("utf-8", errors="strict")
@@ -80,6 +85,15 @@ def source_path(raw):
         refuse("non-UTF-8 Git path")
     if any(char in name for char in ("\t", "\r", "\n")):
         refuse("non-tabular Git path")
+    # Packet.paths delegates to Packet.list, which splits targets.files on
+    # commas. A comma in any path component cannot round-trip as one target.
+    # Refuse before emitting (or replacing) packet evidence, also at pinned replay.
+    if "," in name:
+        refuse("comma in Java target path: " + name)
+    # The field and each CSV token are stripped by Packet.java.
+    # Changed Java targets end with .java, so only the leading edge can be lost.
+    if name and name[0] in JAVA_STRIP_WHITESPACE:
+        refuse("leading CanonGate whitespace in Java target path: " + repr(name))
     return name
 
 
