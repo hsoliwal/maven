@@ -44,10 +44,13 @@ class LeafPacketIndexCustody(unittest.TestCase):
     def index_sha256(self):
         return hashlib.sha256((self.repo / ".git" / "index").read_bytes()).hexdigest()
 
-    def run_packet(self, *patterns):
+    def run_packet(self, *patterns, diff_mode="pinned"):
         folder = self.root / ("out" + str(len(list(self.root.glob("out*")))))
         cmd = [sys.executable, str(SCRIPT), str(self.repo), "HEAD", str(folder),
                "--invariant", "M3-LEAF-INDEX-1", "--delta", "synthetic read-only scan"]
+        # The #450 donor suite selects its original pinned contract.
+        if diff_mode is not None:
+            cmd += ["--diff-mode", diff_mode]
         for name in patterns:
             cmd += ["--pattern", name + "=EXISTING:LEAF"]
         p = subprocess.run(cmd, capture_output=True, text=True)
@@ -116,7 +119,7 @@ class LeafPacketIndexCustody(unittest.TestCase):
         prior = hashlib.sha256((folder / "packet.tsv").read_bytes()).hexdigest()
         result2 = subprocess.run([sys.executable, str(SCRIPT), str(self.repo), "HEAD", str(folder),
                 "--invariant", "M3-LEAF-INDEX-1", "--delta", "synthetic read-only scan",
-                "--pattern", "New.java=EXISTING:LEAF"], capture_output=True, text=True)
+                "--diff-mode", "pinned", "--pattern", "New.java=EXISTING:LEAF"], capture_output=True, text=True)
         self.assertEqual(0, result2.returncode, result2.stderr)
         self.assertEqual(prior, hashlib.sha256((folder / "packet.tsv").read_bytes()).hexdigest())
         self.assertEqual(before, self.index_sha256())
@@ -129,6 +132,94 @@ class LeafPacketIndexCustody(unittest.TestCase):
         self.assertIn("refused: non-tabular Git path", result.stderr + result.stdout)
         self.assertEqual(before, self.index_sha256())
         self.assertFalse((folder / "packet.tsv").exists())
+
+    def test_changed_tracked_and_untracked_same_basename_refused(self):
+        (self.repo / "Tracked.java").write_text("class Tracked { int value; }\n", encoding="utf-8")
+        (self.repo / "other").mkdir()
+        (self.repo / "other/Tracked.java").write_text("package other; class Tracked {}\n", encoding="utf-8")
+        before = self.index_sha256()
+        result, _, folder = self.run_packet("Tracked.java")
+        print("TRACE basename-boundary", "tracked=Tracked.java", "untracked=other/Tracked.java",
+              "exit", result.returncode, "index_same", before == self.index_sha256(),
+              "packet_exists", (folder / "packet.tsv").exists(), flush=True)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        diagnostic = result.stdout + result.stderr
+        self.assertIn("refused: ambiguous changed Java basename", diagnostic)
+        self.assertIn("Tracked.java", diagnostic)
+        self.assertIn("other/Tracked.java", diagnostic)
+        self.assertEqual(before, self.index_sha256())
+        self.assertFalse(folder.exists(), "Refusal must precede output creation")
+
+    def test_source_and_test_same_basename_refusal_preserves_existing_packets(self):
+        for directory in ("src/example", "test/example"):
+            (self.repo / directory).mkdir(parents=True)
+            (self.repo / directory / "Shared.java").write_text("class Shared {}\n", encoding="utf-8")
+        folder = self.root / "existing-packet"
+        folder.mkdir()
+        prior = {"packet.tsv": b"retained packet\n", "atom-map.tsv": b"retained map\n"}
+        for name, payload in prior.items():
+            (folder / name).write_bytes(payload)
+        before = self.index_sha256()
+        result = subprocess.run([sys.executable, str(SCRIPT), str(self.repo), "HEAD", str(folder),
+                   "--invariant", "M3-LEAF-INDEX-1", "--delta", "synthetic identity collision",
+                   "--pattern", "Shared.java=EXISTING:LEAF"], capture_output=True, text=True)
+        print("TRACE basename-boundary", "source=src/example/Shared.java", "test=test/example/Shared.java",
+              "exit", result.returncode, "index_same", before == self.index_sha256(),
+              "outputs_same", all((folder / name).read_bytes() == value for name, value in prior.items()),
+              flush=True)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        diagnostic = result.stderr + result.stdout
+        self.assertIn("refused: ambiguous changed Java basename", diagnostic)
+        self.assertIn("src/example/Shared.java", diagnostic)
+        self.assertIn("test/example/Shared.java", diagnostic)
+        self.assertEqual(before, self.index_sha256())
+        self.assertEqual(prior, {path.name: path.read_bytes() for path in folder.iterdir()})
+
+    def test_only_changed_basename_is_admitted_even_if_unchanged_file_shares_name(self):
+        (self.repo / "other").mkdir()
+        (self.repo / "other/Tracked.java").write_text("package other; class Tracked {}\n", encoding="utf-8")
+        before = self.index_sha256()
+        result, packet, folder = self.run_packet("Tracked.java")
+        self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+        self.assertEqual("other/Tracked.java", packet.get("targets.files"))
+        self.assertEqual(before, self.index_sha256())
+        self.assertEqual("Tracked.java\tEXISTING\tLEAF\n", (folder / "atom-map.tsv").read_text(encoding="utf-8"))
+
+    def test_diff_mode_defaults_to_exact_legacy_and_explicit_modes_diverge(self):
+        self.java("New.java", "class New {}")
+        (self.repo / "unrelated.txt").write_text("unrelated whitespace  \n", encoding="utf-8")
+        before = self.index_sha256()
+        for mode in (None, "legacy", "pinned"):
+            result, packet, _ = self.run_packet("New.java", diff_mode=mode)
+            self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+            gate = self.verify_diff(packet)
+            print("TRACE diff-policy", mode or "default", "exit", gate.returncode,
+                  "index_same", before == self.index_sha256(), flush=True)
+            if mode is None:
+                default = packet["verify.diff"]
+            if mode == "legacy":
+                self.assertEqual(default, packet["verify.diff"])
+            if mode == "pinned":
+                self.assertEqual(0, gate.returncode, gate.stderr + gate.stdout)
+                self.assertIn("verified leaf diff", gate.stdout)
+            else:
+                self.assertEqual(2, gate.returncode, gate.stderr + gate.stdout)
+                self.assertIn("trailing whitespace", gate.stdout + gate.stderr)
+            self.assertEqual(before, self.index_sha256())
+
+    def test_invalid_or_duplicate_diff_mode_refused_before_materialization(self):
+        self.java("New.java", "class New {}")
+        before = self.index_sha256()
+        for mode in (["--diff-mode", "unknown"], ["--diff-mode", "legacy", "--diff-mode", "pinned"],
+                     ["--diff-mode"]):
+            folder = self.root / "invalid-mode"
+            result = subprocess.run([sys.executable, str(SCRIPT), str(self.repo), "HEAD", str(folder),
+                       "--invariant", "M3-LEAF-INDEX-1", "--delta", "synthetic",
+                       "--pattern", "New.java=EXISTING:LEAF", *mode], capture_output=True, text=True)
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("--diff-mode", result.stderr + result.stdout)
+            self.assertFalse(folder.exists())
+            self.assertEqual(before, self.index_sha256())
 
     def java(self, path, body):
         """Write a synthetic source inside the isolated test repository."""

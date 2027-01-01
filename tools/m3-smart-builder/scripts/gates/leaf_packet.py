@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0 OR EPL-2.0
 # Copyright (c) 2026 Synexia, Hitesh Soliwal (hsoliwal@gmail.com) and others
 """leaf_packet.py <repo> <base-ref> <out-dir> --invariant <ID> --delta "<text>" --pattern <File.java>=<PATTERN>:<Role>...
-                  [--classes <dir-or-jar>]... [--proof <Proof.java> --proof-main <class> [--proof-cp <jar>]...]
+                  [--diff-mode legacy|pinned] [--classes <dir-or-jar>]... [--proof <Proof.java> --proof-main <class> [--proof-cp <jar>]...]
 
-LEAF_PACKET v1.4 (2026-11-16; v1.4 the stamp and extension point checks are the gate's built-in checks and the leetcodify rule is a ratchet against the base version of each changed file; v1.3 --plan-baseline: existing classes may not get worse; v1.1 runs existing tests of the changed classes with --existing-test; v1.2 takes its
+LEAF_PACKET v1.5 (converged diff policies); v1.4 (2026-11-16; v1.4 the stamp and extension point checks are the gate's built-in checks and the leetcodify rule is a ratchet against the base version of each changed file; v1.3 --plan-baseline: existing classes may not get worse; v1.1 runs existing tests of the changed classes with --existing-test; v1.2 takes its
 places from the environment). The recipe for "write the gate task packet of a leaf": it derives the canon gate packet
 from the Java files a working tree changes against <base-ref>, so no packet is written by hand. CPU only.
+  diff        legacy (default): exact private-index all-file unstaged diagnostics; pinned: base/staged/Java scope
   targets     the changed Java files (tests under test/ or any Maven src/test/java/ root)
   atom_pattern  atomize the tree, write ATOM_PATTERN.tsv with the given pattern per file, refuse a changed class in the
               atomization plan (method or class over the limits), run leetcodify on the changed files and on
@@ -143,6 +144,8 @@ def options(name):
     values = []
     while name in args:
         at = args.index(name)
+        if at + 1 >= len(args):
+            refuse("missing value for " + name)
         values.append(args[at + 1])
         del args[at:at + 2]
     return values
@@ -153,6 +156,10 @@ patterns, classes = options("--pattern"), options("--classes")
 proof, proof_main, proof_cp = options("--proof"), options("--proof-main"), options("--proof-cp")
 existing = [e.replace(os.sep, "/") for e in options("--existing-test")]
 baseline = options("--plan-baseline")
+diff_modes = options("--diff-mode")
+if len(diff_modes) > 1 or diff_modes and diff_modes[0] not in ("legacy", "pinned"):
+    refuse("--diff-mode must be legacy or pinned, at most once")
+diff_mode = diff_modes[0] if diff_modes else "legacy"
 if len(args) != 3 or not invariant or not delta or not patterns:
     print(__doc__)
     sys.exit(2)
@@ -194,6 +201,16 @@ tests = list(dict.fromkeys(tests + existing))
 if not sources:
     print("refused: no added or modified Java source against " + base)
     sys.exit(1)
+# The pattern CLI and atom-map schema identify files by basename.
+# Refuse a non-injective changed-path projection before materializing evidence.
+paths_by_name = {}
+for path in changed:
+    paths_by_name.setdefault(os.path.basename(path), []).append(path)
+ambiguous = [name + ": " + ", ".join(paths)
+             for name, paths in paths_by_name.items() if len(paths) > 1]
+if ambiguous:
+    print("refused: ambiguous changed Java basename: " + "; ".join(ambiguous), file=sys.stderr)
+    sys.exit(1)
 named = {p.split("=")[0] for p in patterns}
 missing = sorted({os.path.basename(p) for p in changed} - named)
 if missing:
@@ -226,12 +243,35 @@ def quoted(parts):
     return quote(os.pathsep).join(items) or '""'
 
 
+def legacy_diff_command():
+    """WHAT: Preserve the pre-existing all-file unstaged diff diagnostics.
+    HOW: Use the existing private-index Git command from the custody donor.
+    WHY: Existing gate clients must keep their diagnostic and exit contract.
+    IN: Current Git worktree and caller-selected index.
+    OUT: One Bash command; exact legacy Git diagnostics, exit and exclusions.
+    EFFECTS: Temporary private index only; never stage into the caller's index.
+    COST: One copy of the selected index and a Git add/diff scan.
+    """
+    return (
+        '(m3_idx_dir=$(mktemp -d "${TMPDIR:-/tmp}/m3-leaf-diff.XXXXXXXX") || exit $?; '
+        'trap \'rm -rf -- "$m3_idx_dir"\' EXIT; '
+        'm3_idx=$(git rev-parse --path-format=absolute --git-path index) || exit $?; '
+        'if [ -e "$m3_idx" ]; then cp -- "$m3_idx" "$m3_idx_dir/index" || exit $?; fi; '
+        'export GIT_INDEX_FILE="$m3_idx_dir/index"; '
+        'git -c core.splitIndex=false -c core.fsmonitor=false -c core.untrackedCache=false '
+        '-c core.hooksPath="$m3_idx_dir" add -A -N && '
+        'git -c core.splitIndex=false -c core.fsmonitor=false -c core.untrackedCache=false '
+        '-c core.hooksPath="$m3_idx_dir" diff --check)'
+    )
+
+
 cp = os.pathsep.join(classes)
 names = quote("(" + "|".join(re.escape(os.path.basename(p)[:-5]) for p in changed) + ")")
 src = " ".join(map(quote, sources))
 stages = {
-    "diff": "python -I " + quote(os.path.abspath(__file__)) + " --verify-diff "
-            + quote(commit) + " " + " ".join(map(quote, changed)),
+    "diff": (legacy_diff_command() if diff_mode == "legacy" else
+             "python -I " + quote(os.path.abspath(__file__)) + " --verify-diff "
+             + quote(commit) + " " + " ".join(map(quote, changed))),
     "atom_pattern": " && ".join([
         'bash %s/atomize.sh com.synexia.rewrite.M3AtomizeInventory "$CANON_ROOT" "%s/atomize"' % (K, RUN)
         + ' ; python -I %s/atoms.py "$CANON_ROOT" HEAD "%s/ATOM_PATTERN.tsv" "%s/atomize" %s/atom-map.tsv' % (quote(CANON), RUN, RUN, quote(out)),
