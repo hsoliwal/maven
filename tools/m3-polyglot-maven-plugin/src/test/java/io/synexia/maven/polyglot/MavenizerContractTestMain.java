@@ -214,6 +214,19 @@ public final class MavenizerContractTestMain {
         expect(dir(root, "npm-unicode-mixed-keys", "package.json",
                 "{\"s" + jsonEscape + "u0063ripts\":{\"t" + jsonEscape + "u0065st\":\"node --test\"}}"),
                 "validate npm-validate npm [install]", "test npm-test npm [test]");
+        // JSON Unicode escape hex digits are case-insensitive, unlike literal JSON key names.
+        expect(dir(root, "npm-uppercase-hex-build", "package.json",
+                "{\"scripts\":{\"bui" + jsonEscape + "u006Cd\":\"tsc\"}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]");
+        // Only actual JSON string script values define executable npm build tasks.
+        expect(dir(root, "npm-build-null", "package.json", "{\"scripts\":{\"build\":null}}"),
+                "validate npm-validate npm [install]");
+        expect(dir(root, "npm-build-false", "package.json", "{\"scripts\":{\"build\":false}}"),
+                "validate npm-validate npm [install]");
+        expect(dir(root, "npm-build-number", "package.json", "{\"scripts\":{\"build\":42}}"),
+                "validate npm-validate npm [install]");
+        expect(dir(root, "npm-build-array", "package.json", "{\"scripts\":{\"build\":[]}}"),
+                "validate npm-validate npm [install]");
         expect(dir(root, "pnpm", "package.json", "{}", "pnpm-lock.yaml", ""), "validate pnpm-validate pnpm [install]");
     }
 
