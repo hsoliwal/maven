@@ -37,7 +37,7 @@ public final class Mavenizer {
             char c = key.charAt(i);
             String hex = Integer.toHexString(c);
             pattern.append("(?:").append(c).append('|').append("\\\\").append('u');
-            pattern.append("0".repeat(4 - hex.length())).append(hex).append(')');
+            pattern.append("0".repeat(4 - hex.length())).append("(?i:").append(hex).append("))");
         }
         return pattern.append('"').toString();
     }
@@ -294,7 +294,8 @@ public final class Mavenizer {
                 : has(dir, "bun.lock") || has(dir, "bun.lockb") ? "bun" : "npm";
         add(steps, "validate", tool, "npm".equals(tool) && has(dir, "package-lock.json") ? "ci" : "install");
         String block = rootScriptsBlock(read(dir, "package.json"));
-        if (block.matches("(?s).*" + jsonKeyPattern("build") + "\\s*:.*")) add(steps, "compile", tool, "run", "build");
+        Matcher build = Pattern.compile(jsonKeyPattern("build") + "\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(block);
+        if (build.find()) add(steps, "compile", tool, "run", "build");
         // The script value is a JSON string: escaped quotes (\") belong to it.
         Matcher test = Pattern.compile(jsonKeyPattern("test") + "\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(block);
         if (test.find() && !test.group(1).equals("echo \\\"Error: no test specified\\\" && exit 1")) add(steps, "test", tool, "test");
