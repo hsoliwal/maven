@@ -43,6 +43,8 @@ public final class SmartBuilderTest {
         root = Files.createTempDirectory(root, "m3-smart-fixture-");
         testManifest(); testPomFacts(); testPlanner(); testDownloadedCache(); testOffline(); testCorruption(); testRejectedDownloads(); testJson();
         testCacheSafety();
+        testTamperedStagedArtifact(); testOversizedStagedArtifact(); testLinkedStagedArtifact();
+        testConcurrentVerifiedArtifact();
         testBuildLogFacts(); testSourceInventory(); testDiagnosis(); testSafeBuildOutput();
         if (System.getProperty("m3.smart.fixtureJar") != null) testMcpFixture();
         System.out.println("M3 SMART CORE TESTS PASS: " + passed);
@@ -155,6 +157,97 @@ public final class SmartBuilderTest {
         }
         passed++;
     }
+    private static Path onlyStagedArtifact(Path cache) throws IOException {
+        try (var files = Files.list(cache)) {
+            var stages = files.filter(file -> file.getFileName().toString().startsWith(".m3-download-")
+                    && file.getFileName().toString().endsWith(".part")).toList();
+            if (stages.size() != 1) throw new IOException("expected exactly one staging artifact");
+            return stages.get(0);
+        }
+    }
+
+    private static void requireEmptyCache(Path cache) throws IOException {
+        try (var files = Files.list(cache)) {
+            require(files.findAny().isEmpty(), "refused staging must leave no published or partial file");
+        }
+    }
+
+    private static void testTamperedStagedArtifact() throws Exception {
+        Path cache = Files.createDirectory(root.resolve("cache-tampered-stage"));
+        var item = manifest().selected("webgpu-smoke").get(0);
+        ArtifactStore store = new ArtifactStore(cache, entry -> new ByteArrayInputStream(FIXTURE) {
+            @Override public void close() throws IOException {
+                super.close();
+                byte[] altered = FIXTURE.clone();
+                altered[0] ^= 1;
+                Files.write(onlyStagedArtifact(cache), altered);
+            }
+        });
+        expectIOException("staged bytes differ from the approved transfer", () -> store.verifyOrAcquire(item, false));
+        requireEmptyCache(cache);
+        passed++;
+    }
+
+    private static void testOversizedStagedArtifact() throws Exception {
+        Path cache = Files.createDirectory(root.resolve("cache-oversized-stage"));
+        var item = manifest().selected("webgpu-smoke").get(0);
+        var bounded = new ArtifactManifest.Entry(item.id(), item.profile(), item.kind(), item.uri(), item.sha256(), FIXTURE.length);
+        ArtifactStore store = new ArtifactStore(cache, entry -> new ByteArrayInputStream(FIXTURE) {
+            @Override public void close() throws IOException {
+                super.close();
+                Files.write(onlyStagedArtifact(cache), new byte[] {0}, StandardOpenOption.APPEND);
+            }
+        });
+        expectIOException("materialized stage exceeds approved byte bound", () -> store.verifyOrAcquire(bounded, false));
+        requireEmptyCache(cache);
+        passed++;
+    }
+
+    private static void testLinkedStagedArtifact() throws Exception {
+        Path cache = Files.createDirectory(root.resolve("cache-linked-stage"));
+        Path approved = Files.write(root.resolve("approved-native-fixture.bin"), FIXTURE);
+        Path probe = cache.resolve("probe-link");
+        try {
+            Files.createSymbolicLink(probe, approved);
+        } catch (UnsupportedOperationException | java.nio.file.FileSystemException unsupported) {
+            // Native Windows may not permit creating symbolic links.
+            System.out.println("SKIP linked staged artifact: no symlink creation");
+            return;
+        }
+        Files.delete(probe);
+        var item = manifest().selected("webgpu-smoke").get(0);
+        ArtifactStore store = new ArtifactStore(cache, entry -> new ByteArrayInputStream(FIXTURE) {
+            @Override public void close() throws IOException {
+                super.close();
+                Path staged = onlyStagedArtifact(cache);
+                Files.delete(staged);
+                Files.createSymbolicLink(staged, approved);
+            }
+        });
+        expectIOException("linked materialized stage is never published", () -> store.verifyOrAcquire(item, false));
+        requireEmptyCache(cache);
+        require(Hashes.sha256(approved).equals(item.sha256()), "approved fixture unchanged");
+        passed++;
+    }
+
+    private static void testConcurrentVerifiedArtifact() throws Exception {
+        Path cache = Files.createDirectory(root.resolve("cache-concurrent-winner"));
+        var item = manifest().selected("webgpu-smoke").get(0);
+        Path winner = cache.resolve(item.cacheName());
+        ArtifactStore store = new ArtifactStore(cache, entry -> new ByteArrayInputStream(FIXTURE) {
+            @Override public void close() throws IOException {
+                super.close();
+                Files.write(winner, FIXTURE, StandardOpenOption.CREATE_NEW);
+            }
+        });
+        require(store.verifyOrAcquire(item, false).equals(winner), "concurrent approved winner reused");
+        require(Hashes.sha256(winner).equals(item.sha256()), "approved winner bytes unchanged");
+        try (var entries = Files.list(cache)) {
+            require(entries.count() == 1, "losing staging artifact cleaned");
+        }
+        passed++;
+    }
+
     private static void testBuildLogFacts() throws Exception {
         Path file = root.resolve("m3-maven.log");
         String secret = "credential=DO_NOT_ECHO_THIS_TOKEN";

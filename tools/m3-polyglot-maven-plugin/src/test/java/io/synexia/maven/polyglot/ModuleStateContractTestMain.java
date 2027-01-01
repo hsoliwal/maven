@@ -519,9 +519,14 @@ public final class ModuleStateContractTestMain {
     }
 
     private static void awaitFile(Path file) throws Exception {
-        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        // TaskRunner fingerprints its engine and declared paths before it invokes the tool. On a
+        // mounted workspace that startup scan can exceed a short fixture wait even though the
+        // child is healthy, so wait for the ready marker with a generous bounded deadline.
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (!Files.isRegularFile(file)) {
-            if (System.nanoTime() >= until) throw new AssertionError("fixture never created " + file);
+            if (System.nanoTime() >= until) {
+                throw new AssertionError("fixture never created " + file + " within 30 seconds");
+            }
             Thread.sleep(10);
         }
     }

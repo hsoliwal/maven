@@ -12,12 +12,23 @@ Storage backends do not decide which work is eligible for reuse.
 
 ## Existing owners
 
-The `ModuleStateDb` facade keeps the original `file`, native `m3db`, `sqlite`, `h2` and
-`ext-*` choices. Native storage still dynamically calls `com.synexia.mindex.db.MIndexDB`.
-The default `embedded` backend uses the exact eight-source `jdk.m3.indexdb.M3IndexDB`
-implementation inside a module ZIP. These are separate implementations and storage formats;
-`m3db` never silently selects `embedded`. `native` is an explicit alias for `m3db`, while
-`legacy` is the documented embedded compatibility alias.
+[IndexStores](../src/main/java/io/synexia/maven/polyglot/IndexStores.java) looks for
+`jdk.m3.db.M3DB` first, then `jdk.m3.indexdb.M3IndexDB`. Each can come from a named
+module or an exported package in `java.base`. If neither platform owner is available,
+the selected backend determines what happens next.
+
+| Backend | With no platform owner |
+| --- | --- |
+| `embedded` (default), its alias `legacy`, or `file` | Use the bundled M3IndexDB library for the archive. |
+| `m3db` or its alias `native` | Require an installed `com.synexia.mindex.db.MIndexDB` runtime for the directory. Opening fails if it is missing. |
+
+The `legacy` alias selects the embedded backend. It does not force the older platform
+class. JDBC and `ext-*` providers follow their own selection rules.
+
+`InputStamps` includes the engine identity in the task fingerprint. Changing the
+platform owner can therefore cause a cache miss even when the format stays the same.
+`M3DbModuleStore` uses receipt schema 2. The optional output cache uses a separate
+`M3-POLYGLOT-CACHE-ENTRY-V1` header.
 
 Each adapter stores the same root-bound, versioned, SHA-256-sealed receipt image. The current
 schema also binds the backend/session generation used to revoke interrupted or superseded

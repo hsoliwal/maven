@@ -1,0 +1,9 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# 2026-12-29 Public Maven fork — read-only leaf-packet generation
+
+- Reused canonical owner: `hsoliwal/maven:tools/m3-smart-builder/scripts/gates/leaf_packet.py` on `master` commit `1f6ddf1f207efec0a1fe7d5dcfa9deb7244aff07`; original Git blob `194bcae6b6c38115adb1d3e7b4b6f83bfddc38dc` exactly reconstructed; no second planner/tool.
+- Checked current open PRs, latest file commits and existing source. No overlapping open PR for this source-index fix found in the inspected 2026-12-29 set. Existing separate Maven lifecycle, LMDB and Mavenizer PRs left unchanged.
+- Actual defect: `git add -A -N` in proposal scanning alters `.git/index`, including unrelated untracked files, even on refusal. Positive/negative fixtures prove 7 failed custody tests in the preimage (other failure: Unicode path missed). The original `diff` gate's future `git add -A -N` is an independently tracked apply-mode residual, not repaired here.
+- Documentation written before source patch. Replaced only proposal-time name discovery: binary `git diff --name-status -z --no-renames <base>` for tracked and `git ls-files --others --exclude-standard -z` for untracked. Decode strictly, refuse TSV control characters, sorted deterministic paths. No staging, no source mutation.
+- Executed `diff` review, Python tabnanny PASS, Python py_compile PASS, eight direct subprocess regression tests PASS, isolated runtime/replay test PASS twice and exact-index fixed-point checks PASS. Raw stderr and source diff retained. No Maven reactor, Java compile, PowerShell or Windows tests, SDK release, licensed donor substitution, native debugger or actual CPULLM invocation executed.
+- Public GitHub source patch and Drive deposits require separate gated commit/readback. Do not claim publication on the strength of this local record; the remote receipt is additive after actual writes.

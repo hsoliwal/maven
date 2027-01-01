@@ -1,0 +1,13 @@
+test_control_character_path_refused_without_index_change (test_leaf_packet_index.LeafPacketIndexCustody.test_control_character_path_refused_without_index_change) ... ok
+test_ignored_and_nested_untracked_respect_git_exclusions (test_leaf_packet_index.LeafPacketIndexCustody.test_ignored_and_nested_untracked_respect_git_exclusions) ... ok
+test_no_java_refusal_preserves_index (test_leaf_packet_index.LeafPacketIndexCustody.test_no_java_refusal_preserves_index) ... ok
+test_preexisting_intent_to_add_kept (test_leaf_packet_index.LeafPacketIndexCustody.test_preexisting_intent_to_add_kept) ... ok
+test_preexisting_staged_index_is_not_rewritten (test_leaf_packet_index.LeafPacketIndexCustody.test_preexisting_staged_index_is_not_rewritten) ... ok
+test_repeated_packets_are_byte_identical_for_same_out_dir (test_leaf_packet_index.LeafPacketIndexCustody.test_repeated_packets_are_byte_identical_for_same_out_dir) ... ok
+test_unicode_path_is_detected_without_mutation (test_leaf_packet_index.LeafPacketIndexCustody.test_unicode_path_is_detected_without_mutation) ... ok
+test_untracked_source_and_unrelated_file_preserve_index (test_leaf_packet_index.LeafPacketIndexCustody.test_untracked_source_and_unrelated_file_preserve_index) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 18.968s
+
+OK
