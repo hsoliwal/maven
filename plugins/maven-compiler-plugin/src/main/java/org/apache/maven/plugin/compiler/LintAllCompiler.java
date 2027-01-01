@@ -22,6 +22,7 @@ import java.io.File;
 import java.util.List;
 
 import org.apache.maven.execution.MavenSession;
+import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.logging.Log;
 import org.codehaus.plexus.compiler.Compiler;
 import org.codehaus.plexus.compiler.CompilerConfiguration;
@@ -62,13 +63,19 @@ final class LintAllCompiler implements Compiler {
      * otherwise a {@code LintAllCompiler} around it. Starting lint-all truncates the module's lint-all files at the
      * first compiler execution of the project in this session.
      */
-    static Compiler wrap(AbstractCompilerMojo mojo, MavenSession session, File buildDirectory, Compiler compiler) {
+    static Compiler wrap(
+            AbstractCompilerMojo mojo,
+            MavenSession session,
+            MojoExecution execution,
+            File buildDirectory,
+            Compiler compiler) {
         boolean parameter = mojo instanceof Option && ((Option) mojo).isLintAll();
         LintAllMode mode =
                 LintAllMode.resolve(parameter, session, mojo.getProject(), buildDirectory, mojo.isTestCompile());
         if (mode == null || compiler == null) {
             return compiler;
         }
+        mode.bind(session, execution);
         mode.begin(mojo.getProject(), mojo.getLog());
         return new LintAllCompiler(compiler, mode, mojo.getLog());
     }
@@ -92,6 +99,7 @@ final class LintAllCompiler implements Compiler {
                     ? new LintAllJavacCompiler(mode)
                     : null;
             mode.captured("failed");
+            mode.captureExplicitSources(configuration, delegate.getClass() == JavacCompiler.class);
             CompilerResult result = (tee != null ? tee : delegate).performCompile(configuration);
             if (tee != null && tee.captured()) {
                 mode.captured("javax.tools");
