@@ -8,10 +8,14 @@ Only synthetic Git repositories inside temporary directories are touched.
 import hashlib
 import os
 from pathlib import Path
+import runpy
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(os.environ.get("M3_LEAF_PACKET_SCRIPT", Path(__file__).resolve().parents[1] / "gates" / "leaf_packet.py"))
 
@@ -125,6 +129,242 @@ class LeafPacketIndexCustody(unittest.TestCase):
         self.assertIn("refused: non-tabular Git path", result.stderr + result.stdout)
         self.assertEqual(before, self.index_sha256())
         self.assertFalse((folder / "packet.tsv").exists())
+
+    def java(self, path, body):
+        """Write a synthetic source inside the isolated test repository."""
+        file = self.repo / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(body + "\n", encoding="utf-8")
+
+    def test_maven_roots_and_legacy_tests_are_selected_once(self):
+        self.java("module/src/main/java/src/test/java/Thing.java", "class Thing {}")
+        self.java("module/src/test/java/demo/Probe.java", "package demo;\nclass Probe {}")
+        self.java("src/test/java/Root.java", "class Root {}")
+        self.java("test/Legacy.java", "class Legacy {}")
+        before = self.index_sha256()
+        result, packet, _ = self.run_packet("Thing.java", "Probe.java", "Root.java", "Legacy.java")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("1 sources, 3 tests", result.stdout)
+        self.assertIn("Thing.java", packet["verify.lint"])
+        for name in ("demo.Probe", "Root", "Legacy"):
+            self.assertNotIn(name.split(".")[-1] + ".java", packet["verify.lint"])
+            self.assertEqual(1, packet["verify.test"].count(" " + name))
+        self.assertEqual(before, self.index_sha256())
+
+    def test_maven_test_is_not_a_product_leaf(self):
+        self.java("module/src/test/java/Only.java", "class Only {}")
+        result, _, folder = self.run_packet("Only.java")
+        self.assertEqual(1, result.returncode)
+        self.assertIn("no added or modified Java source", result.stdout)
+        self.assertFalse((folder / "packet.tsv").exists())
+
+    @unittest.skipUnless(shutil.which("bash"), "Bash is required to examine the Java arguments")
+    def test_semicolon_classpath_reaches_bash_as_one_word(self):
+        self.java("src/main/java/Subject.java", "class Subject {}")
+        folder = self.root / "packet"
+        args = [str(SCRIPT), str(self.repo), "HEAD", str(folder), "--invariant", "M3-LEAF-INDEX-1",
+                "--delta", "synthetic", "--pattern", "Subject.java=EXISTING:LEAF"]
+        with patch.object(sys, "argv", args), patch("builtins.print"):
+            writer = runpy.run_path(str(SCRIPT))
+        # Simulate Windows Python only while assembling the classpath. Use real Bash to count words.
+        with patch.object(os, "pathsep", ";"):
+            word = writer["quoted"](["$CANON_RUN_DIR/classes", "$CANON_RUN_DIR/testclasses",
+                                     "C:/test kit/a.jar", "C:/test kit/b.jar"])
+        command = "set -- " + word + "; printf '%s\\n' \"$#\" \"$1\""
+        result = subprocess.run(["bash", "-ec", command], cwd=self.repo, capture_output=True,
+                                env=dict(os.environ, CANON_RUN_DIR="work folder"), text=True, timeout=15)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(["1", "work folder/classes;work folder/testclasses;C:/test kit/a.jar;C:/test kit/b.jar"],
+                         result.stdout.splitlines())
+
+    def test_junit_selection_and_java_classpath(self):
+        self.java("src/main/java/Subject.java", "class Subject {}")
+        self.java("src/test/java/pkg/Check.java", "package pkg;\nclass Check { @Test void verify() {} }")
+        result, packet, _ = self.run_packet("Subject.java", "Check.java")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("--select-class pkg.Check", packet["verify.test"])
+        self.assertTrue(any("/classes" + os.pathsep in word for word in shlex.split(packet["verify.test"])))
+        self.assertTrue(any("/classes" + os.pathsep in word for word in shlex.split(packet["verify.compile"])))
+        self.assertIn("--fail-if-no-tests", packet["verify.test"])
+
+    @unittest.skipUnless(shutil.which("javac") and shutil.which("java") and shutil.which("bash"),
+                         "requires a JDK and Bash for packet execution")
+    def test_generated_commands_run_a_failing_test_in_a_spaced_module(self):
+        source = "east wing/src/main/java/demo/Door.java"
+        test = "east wing/src/test/java/demo/Check.java"
+        self.java(source, "package demo;\npublic class Door { public static int floor() {return 1;} }")
+        self.java(test, "package demo;\npublic class Check { public static void main(String[] args) {"
+                  'if (Door.floor() == 1) throw new AssertionError("disputed-floor"); } }')
+        before = self.index_sha256()
+        run = self.root / "gate run"
+        run.mkdir()
+        jdk = Path(shutil.which("javac")).resolve().parent.as_posix() + "/"
+        with patch.dict(os.environ, {"LEAF_JAVA_BIN": jdk}):
+            result, packet, _ = self.run_packet("Door.java", "Check.java")
+        self.assertEqual(0, result.returncode, result.stderr)
+        env = dict(os.environ, CANON_RUN_DIR=run.as_posix())
+        for stage in ("diff", "lint", "compile", "test"):
+            proc = subprocess.run(["bash", "-ec", packet["verify." + stage]], cwd=self.repo,
+                                  env=env, capture_output=True, text=True, timeout=60)
+            if stage != "test":
+                self.assertEqual(0, proc.returncode, proc.stderr)
+            else:
+                self.assertNotEqual(0, proc.returncode, "a failing test must reach the caller")
+                self.assertIn("disputed-floor", proc.stderr)
+        self.assertEqual(before, self.index_sha256())
+
+    def verify_diff(self, packet):
+        return subprocess.run(["bash", "-ec", packet["verify.diff"]], cwd=self.repo,
+                              capture_output=True, text=True, timeout=30)
+
+    @unittest.skipUnless(shutil.which("bash"), "Bash required for generated gate")
+    def test_diff_stage_clean_untracked_leaf_does_not_touch_index_or_unrelated(self):
+        self.java("New.java", "class New {}")
+        (self.repo / "unrelated.txt").write_text("unrelated whitespace  \n", encoding="utf-8")
+        before = self.index_sha256()
+        result, packet, _ = self.run_packet("New.java")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(before, self.index_sha256())
+        gate = self.verify_diff(packet)
+        self.assertEqual(0, gate.returncode, gate.stderr + gate.stdout)
+        self.assertEqual(before, self.index_sha256(), "executed gate cannot stage any file")
+        self.assertIn("verified leaf diff", gate.stdout)
+
+    @unittest.skipUnless(shutil.which("bash"), "Bash required for generated gate")
+    def test_diff_stage_untracked_whitespace_failure_keeps_index_exact(self):
+        self.java("New.java", "class New {}  ")
+        before = self.index_sha256()
+        result, packet, _ = self.run_packet("New.java")
+        self.assertEqual(0, result.returncode, result.stderr)
+        gate = self.verify_diff(packet)
+        self.assertNotEqual(0, gate.returncode, "untracked Java whitespace must be caught")
+        self.assertIn("trailing whitespace", gate.stdout + gate.stderr)
+        self.assertEqual(before, self.index_sha256(), "failed diff cannot stage a file")
+
+    @unittest.skipUnless(shutil.which("bash"), "Bash required for generated gate")
+    def test_diff_stage_staged_only_whitespace_is_checked(self):
+        self.java("Tracked.java", "class Tracked { int value; }  ")
+        git(self.repo, "add", "Tracked.java")
+        before = self.index_sha256()
+        result, packet, _ = self.run_packet("Tracked.java")
+        self.assertEqual(0, result.returncode, result.stderr)
+        gate = self.verify_diff(packet)
+        self.assertNotEqual(0, gate.returncode, "staged-only dirty bytes cannot pass")
+        self.assertIn("trailing whitespace", gate.stdout + gate.stderr)
+        self.assertEqual(before, self.index_sha256())
+
+    @unittest.skipUnless(shutil.which("bash"), "Bash required for generated gate")
+    def test_diff_stage_staged_dirty_bytes_even_when_worktree_is_fixed(self):
+        self.java("Tracked.java", "class Tracked { int value; }  ")
+        git(self.repo, "add", "Tracked.java")
+        self.java("Tracked.java", "class Tracked { int value; }")
+        before = self.index_sha256()
+        result, packet, _ = self.run_packet("Tracked.java")
+        self.assertEqual(0, result.returncode, result.stderr)
+        gate = self.verify_diff(packet)
+        self.assertNotEqual(0, gate.returncode, "staged and working bytes must both be checked")
+        self.assertIn("trailing whitespace", gate.stdout + gate.stderr)
+        self.assertEqual(before, self.index_sha256())
+
+    @unittest.skipUnless(shutil.which("bash"), "Bash required for generated gate")
+    def test_diff_stage_clean_preserves_preexisting_intent_to_add(self):
+        self.java("Intent.java", "class Intent {}")
+        git(self.repo, "add", "-N", "Intent.java")
+        self.java("New.java", "class New {}")
+        before = self.index_sha256()
+        result, packet, _ = self.run_packet("Intent.java", "New.java")
+        self.assertEqual(0, result.returncode, result.stderr)
+        gate = self.verify_diff(packet)
+        self.assertEqual(0, gate.returncode, gate.stderr + gate.stdout)
+        self.assertEqual(before, self.index_sha256())
+
+    @unittest.skipUnless(shutil.which("bash"), "Bash required for generated gate")
+    def test_diff_stage_requires_regeneration_when_target_membership_drifts(self):
+        self.java("New.java", "class New {}")
+        result, packet, _ = self.run_packet("New.java")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.java("Later.java", "class Later {}")
+        before = self.index_sha256()
+        gate = self.verify_diff(packet)
+        self.assertNotEqual(0, gate.returncode, "late Java source cannot evade packet scope")
+        self.assertIn("Java targets changed", gate.stderr + gate.stdout)
+        self.assertEqual(before, self.index_sha256())
+
+    @unittest.skipUnless(shutil.which("bash"), "Bash required for generated gate")
+    def test_diff_stage_keeps_resolved_base_after_head_moves(self):
+        base = git(self.repo, "rev-parse", "HEAD").decode("ascii").strip()
+        self.java("Tracked.java", "class Tracked { int value; }")
+        result, packet, _ = self.run_packet("Tracked.java")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn(base, packet["verify.diff"])
+        self.assertIn(base + ":$f", packet["verify.atom_pattern"])
+        git(self.repo, "add", "Tracked.java")
+        git(self.repo, "commit", "-qm", "head moved")
+        before = self.index_sha256()
+        gate = self.verify_diff(packet)
+        self.assertEqual(0, gate.returncode, gate.stderr + gate.stdout)
+        self.assertIn(base, gate.stdout)
+        self.assertEqual(before, self.index_sha256())
+
+    @unittest.skipUnless(shutil.which("bash"), "Bash required for generated gate")
+    def test_diff_stage_quoted_literal_path_is_one_target(self):
+        self.java("east wing/Quote's $Note.java", "class Note {}")
+        before = self.index_sha256()
+        result, packet, _ = self.run_packet("Quote's $Note.java")
+        self.assertEqual(0, result.returncode, result.stderr)
+        gate = self.verify_diff(packet)
+        self.assertEqual(0, gate.returncode, gate.stderr + gate.stdout)
+        self.assertEqual(before, self.index_sha256())
+
+    def git_race(self, packet, action):
+        real_git = shutil.which("git")
+        helper_dir = self.root / "git-race-bin"
+        helper_dir.mkdir()
+        wrapper = helper_dir / "git"
+        wrapper.write_text("#!/bin/sh\n"
+                           "for arg in \"$@\"; do\n"
+                           "  if [ \"$arg\" = --no-index ]; then\n"
+                           "    " + action + "\n"
+                           "    break\n  fi\ndone\n"
+                           "exec " + shlex.quote(real_git) + " \"$@\"\n",
+                           encoding="utf-8")
+        wrapper.chmod(0o755)
+        with patch.dict(os.environ, {"PATH": str(helper_dir) + os.pathsep + os.environ["PATH"]}):
+            return self.verify_diff(packet)
+
+    @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX Git race wrapper")
+    def test_diff_stage_noindex_missing_file_race_is_not_a_clean_difference(self):
+        self.java("New.java", "class New {}")
+        result, packet, _ = self.run_packet("New.java")
+        self.assertEqual(0, result.returncode, result.stderr)
+        before = self.index_sha256()
+        gate = self.git_race(packet, "rm -f -- " + shlex.quote(str(self.repo / "New.java")))
+        self.assertNotEqual(0, gate.returncode, "failed no-index lookup is not clean diff")
+        self.assertIn("Could not access", gate.stdout + gate.stderr)
+        self.assertEqual(before, self.index_sha256())
+
+    @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX Git race wrapper")
+    def test_diff_stage_late_java_during_check_requires_regeneration(self):
+        self.java("New.java", "class New {}")
+        result, packet, _ = self.run_packet("New.java")
+        self.assertEqual(0, result.returncode, result.stderr)
+        before = self.index_sha256()
+        gate = self.git_race(packet, "echo 'class Later {}' > " + shlex.quote(str(self.repo / "Later.java")))
+        self.assertNotEqual(0, gate.returncode, "new Java during diff check must not pass")
+        self.assertIn("Java targets changed during", gate.stdout + gate.stderr)
+        self.assertEqual(before, self.index_sha256())
+
+    def test_invalid_base_refuses_without_packet_or_index_change(self):
+        self.java("New.java", "class New {}")
+        before = self.index_sha256()
+        folder = self.root / "invalid"
+        result = subprocess.run([sys.executable, str(SCRIPT), str(self.repo), "--not-a-commit",
+                     str(folder), "--invariant", "M3-LEAF-INDEX-1", "--delta", "synthetic",
+                     "--pattern", "New.java=EXISTING:LEAF"], capture_output=True, text=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("base is not a commit", result.stderr + result.stdout)
+        self.assertFalse((folder / "packet.tsv").exists())
+        self.assertEqual(before, self.index_sha256())
 
     def test_unicode_path_is_detected_without_mutation(self):
         (self.repo / "Résumé.java").write_text("class Résumé {}\n", encoding="utf-8")
