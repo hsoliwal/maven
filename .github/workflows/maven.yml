@@ -373,12 +373,7 @@ jobs:
       - name: Verify original Palantir formatting under Java 25
         if: matrix.java == '25'
         shell: bash
-        run: |
-          set -euo pipefail
-          export MAVEN_ARGS="${MAVEN_ARGS:-} -Dversion.palantirJavaFormat=2.71.0"
-          bash .github/scripts/require-maven-jdk25-palantir-args.sh
-          # Clean's JDK 25 profile supplies the formatter version to the inherited Spotless configuration.
-          mvn --batch-mode --no-transfer-progress -f plugins/maven-clean-plugin/pom.xml com.diffplug.spotless:spotless-maven-plugin:check
+        run: bash .github/scripts/check-maven-jdk25-palantir.sh
 
       - name: Check original Spotless formatting for Java 27 using Java 21
         if: matrix.java == '27'
@@ -586,12 +581,7 @@ jobs:
       - name: Verify original Palantir formatting under Java 25
         if: matrix.java == '25'
         shell: bash
-        run: |
-          set -euo pipefail
-          export MAVEN_ARGS="${MAVEN_ARGS:-} -Dversion.palantirJavaFormat=2.71.0"
-          bash .github/scripts/require-maven-jdk25-palantir-args.sh
-          # Clean's JDK 25 profile supplies the formatter version to the inherited Spotless configuration.
-          mvn --batch-mode --no-transfer-progress -f plugins/maven-clean-plugin/pom.xml com.diffplug.spotless:spotless-maven-plugin:check
+        run: bash .github/scripts/check-maven-jdk25-palantir.sh
 
       - name: Check original Spotless formatting for Java 27 using Java 21
         if: matrix.java == '27'
