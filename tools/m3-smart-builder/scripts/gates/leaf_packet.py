@@ -73,6 +73,11 @@ def source_path(raw):
         refuse("non-UTF-8 Git path")
     if any(char in name for char in ("\t", "\r", "\n")):
         refuse("non-tabular Git path")
+    # Packet.paths delegates to Packet.list, which splits targets.files on
+    # commas. A comma in any path component cannot round-trip as one target.
+    # Refuse before emitting (or replacing) packet evidence, also at pinned replay.
+    if "," in name:
+        refuse("comma in Java target path: " + name)
     return name
 
 
