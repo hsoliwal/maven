@@ -30,9 +30,20 @@ public final class Mavenizer {
     static final List<String> PHASES = PolyglotPhases.mavenizer(false);
     private static final String JSON_STRING = "\"(?:[^\"\\\\]++|\\\\.)*+\"";
     private static final Pattern JSON_STRUCTURE = Pattern.compile(JSON_STRING + "|[{}\\[\\]]", Pattern.DOTALL);
+    /** Recognize the three known Node JSON keys with literal or Unicode-escaped ASCII letters. */
+    private static String jsonKeyPattern(String key) {
+        StringBuilder pattern = new StringBuilder("\"");
+        for (int i = 0; i < key.length(); i++) {
+            char c = key.charAt(i);
+            String hex = Integer.toHexString(c);
+            pattern.append("(?:").append(c).append('|').append("\\\\").append('u');
+            pattern.append("0".repeat(4 - hex.length())).append(hex).append(')');
+        }
+        return pattern.append('"').toString();
+    }
     // A scripts object contains JSON string keys and values. Braces inside quoted strings are not boundaries.
     private static final Pattern SCRIPTS = Pattern.compile(
-            "\"scripts\"\\s*:\\s*\\{((?:[^{}\"\\\\]++|" + JSON_STRING + ")*+)\\}", Pattern.DOTALL);
+            jsonKeyPattern("scripts") + "\\s*:\\s*\\{((?:[^{}\"\\\\]++|" + JSON_STRING + ")*+)\\}", Pattern.DOTALL);
     static final String CMAKE_BUILD = "build/cmake";
     static final String CMAKE_CONFIG = "Debug";
     /** CTest's own JUnit XML, converted by the surefire report runner's junit format. */
@@ -283,9 +294,9 @@ public final class Mavenizer {
                 : has(dir, "bun.lock") || has(dir, "bun.lockb") ? "bun" : "npm";
         add(steps, "validate", tool, "npm".equals(tool) && has(dir, "package-lock.json") ? "ci" : "install");
         String block = rootScriptsBlock(read(dir, "package.json"));
-        if (block.matches("(?s).*\"build\"\\s*:.*")) add(steps, "compile", tool, "run", "build");
+        if (block.matches("(?s).*" + jsonKeyPattern("build") + "\\s*:.*")) add(steps, "compile", tool, "run", "build");
         // The script value is a JSON string: escaped quotes (\") belong to it.
-        Matcher test = Pattern.compile("\"test\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(block);
+        Matcher test = Pattern.compile(jsonKeyPattern("test") + "\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(block);
         if (test.find() && !test.group(1).equals("echo \\\"Error: no test specified\\\" && exit 1")) add(steps, "test", tool, "test");
     }
 
@@ -300,8 +311,7 @@ public final class Mavenizer {
                 case '{', '[' -> depth++;
                 case '}', ']' -> depth--;
                 case '"' -> {
-                    if (depth == 1 && descriptor.startsWith("\"scripts\"", start)
-                            && scripts.region(start, descriptor.length()).lookingAt()) {
+                    if (depth == 1 && scripts.region(start, descriptor.length()).lookingAt()) {
                         return scripts.group(1);
                     }
                 }
