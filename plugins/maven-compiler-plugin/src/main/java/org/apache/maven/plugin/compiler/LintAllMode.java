@@ -36,10 +36,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+import org.apache.maven.execution.MavenExecutionRequest;
 import org.apache.maven.execution.MavenSession;
+import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.logging.Log;
 import org.apache.maven.project.MavenProject;
 import org.codehaus.plexus.compiler.CompilerConfiguration;
@@ -87,6 +90,8 @@ final class LintAllMode implements DiagnosticListener<JavaFileObject> {
     static final String SHOULD_STOP_FORKED = "-XDshould-stop.ifError=FLOW";
 
     private static final String STARTED = LintAllMode.class.getName() + ".started";
+    // The Maven CLI supplies this request-local bridge using only JDK types.
+    private static final String INVOCATION_RECEIPTS = "org.apache.maven.lint-all.invocation-receipts";
 
     final LintAllFilter filter;
     final int maxDiagnostics;
@@ -103,6 +108,8 @@ final class LintAllMode implements DiagnosticListener<JavaFileObject> {
     private int seen;
     private int errors;
     private String capture = "not-compiled";
+    private BiConsumer<String, String> invocationReceipt;
+    private LintAllSourceEvidence sourceEvidence;
 
     LintAllMode(
             Function<String, String> properties,
@@ -187,6 +194,27 @@ final class LintAllMode implements DiagnosticListener<JavaFileObject> {
 
     private static String get(Properties properties, String key) {
         return properties != null ? properties.getProperty(key) : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    void bind(MavenSession session, MojoExecution execution) {
+        MavenExecutionRequest request = session == null ? null : session.getRequest();
+        if (request == null || execution == null) {
+            return;
+        }
+        Object executions = request.getData().get(INVOCATION_RECEIPTS);
+        if (executions instanceof Map<?, ?>) {
+            Object receiver = ((Map<?, ?>) executions).get(execution);
+            if (receiver instanceof BiConsumer<?, ?>) {
+                invocationReceipt = (BiConsumer<String, String>) receiver;
+            }
+        }
+    }
+
+    void captureExplicitSources(CompilerConfiguration configuration, boolean supported) {
+        if (invocationReceipt != null) {
+            sourceEvidence = new LintAllSourceEvidence(reactorRoot, configuration::getSourceFiles, supported);
+        }
     }
 
     /** Truncates the output files at the first lint-all compiler execution of the project in this session. */
@@ -406,6 +434,29 @@ final class LintAllMode implements DiagnosticListener<JavaFileObject> {
         for (String row : rows) {
             sb.append(row).append('\n');
         }
+        String summary = clean(module)
+                + '\t'
+                + scope
+                + '\t'
+                + sources
+                + '\t'
+                + matchedSources
+                + '\t'
+                + seen
+                + '\t'
+                + rows.size()
+                + '\t'
+                + capture
+                + '\n';
+        if (invocationReceipt != null) {
+            try {
+                String inputs = sourceEvidence == null ? "" : sourceEvidence.finish();
+                invocationReceipt.accept(
+                        capture, inputs + SUMMARY_HEADER + "\n" + summary + DIAGNOSTICS_HEADER + "\n" + sb);
+            } catch (RuntimeException e) {
+                log.warn("lint-all: could not report current compiler execution");
+            }
+        }
         try {
             Files.createDirectories(directory);
             if (!Files.exists(directory.resolve(DIAGNOSTICS_FILE))) {
@@ -415,23 +466,7 @@ final class LintAllMode implements DiagnosticListener<JavaFileObject> {
                 write(SUMMARY_FILE, SUMMARY_HEADER + "\n", false);
             }
             write(DIAGNOSTICS_FILE, sb.toString(), true);
-            write(
-                    SUMMARY_FILE,
-                    clean(module)
-                            + '\t'
-                            + scope
-                            + '\t'
-                            + sources
-                            + '\t'
-                            + matchedSources
-                            + '\t'
-                            + seen
-                            + '\t'
-                            + rows.size()
-                            + '\t'
-                            + capture
-                            + '\n',
-                    true);
+            write(SUMMARY_FILE, summary, true);
         } catch (IOException e) {
             log.warn("lint-all: could not write " + directory + ": " + e.getMessage());
         }

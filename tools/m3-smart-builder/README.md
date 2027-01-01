@@ -17,7 +17,7 @@ limitations under the License.
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # M3 Smart Maven Builder — opt-in Java 21 Maven plugin
 
-Status: experimental. This project lives **outside the upstream Maven reactor** and does not change Maven's default lifecycle, POM APIs, dependency resolution or repository credentials.
+Status: experimental. This plugin is a standalone-buildable module of the Synexia Maven fork's root reactor (`tools/m3-smart-builder`), not an upstream Apache Maven component. Reactor membership does not activate its optional goals in a consuming project. The plugin does not change Maven's default lifecycle, POM APIs, dependency resolution or repository credentials.
 
 ## Contract
 

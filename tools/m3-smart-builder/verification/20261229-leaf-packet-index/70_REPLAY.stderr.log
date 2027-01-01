@@ -1,0 +1,6 @@
+test_repeated_packets_are_byte_identical_for_same_out_dir (test_leaf_packet_index.LeafPacketIndexCustody.test_repeated_packets_are_byte_identical_for_same_out_dir) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 3.188s
+
+OK

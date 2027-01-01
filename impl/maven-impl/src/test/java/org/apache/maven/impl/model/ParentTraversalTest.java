@@ -220,6 +220,43 @@ class ParentTraversalTest {
     }
 
     @Test
+    void testLocalConsumerParentResolvesRelativePathMixin(@TempDir Path directory) throws Exception {
+        Path mixins = Files.createDirectory(directory.resolve("mixins"));
+        Files.writeString(mixins.resolve("mixin.xml"), """
+                <project xmlns="http://maven.apache.org/POM/4.2.0">
+                  <modelVersion>4.2.0</modelVersion>
+                  <groupId>test</groupId>
+                  <artifactId>local-mixin</artifactId>
+                  <version>1</version>
+                  <packaging>pom</packaging>
+                  <properties><mixin-origin>local</mixin-origin></properties>
+                </project>
+                """);
+        Path pom = directory.resolve("pom.xml");
+        Files.writeString(pom, """
+                <project xmlns="http://maven.apache.org/POM/4.2.0">
+                  <modelVersion>4.2.0</modelVersion>
+                  <groupId>test</groupId>
+                  <artifactId>consumer-parent</artifactId>
+                  <version>1</version>
+                  <packaging>pom</packaging>
+                  <mixins>
+                    <mixin><relativePath>mixins/mixin.xml</relativePath></mixin>
+                  </mixins>
+                </project>
+                """);
+
+        var state = builder.new ModelBuilderSessionState(ModelBuilderRequest.builder()
+                .session(session)
+                .source(Sources.buildSource(pom))
+                .requestType(ModelBuilderRequest.RequestType.CONSUMER_PARENT)
+                .build());
+        Model model = state.readAsParentModel(context(List.of(), List.of()), new LinkedHashSet<>());
+
+        assertEquals("local", model.getProperties().get("mixin-origin"));
+    }
+
+    @Test
     void testMultipleMixinsKeepDeclarationOrder(@TempDir Path directory) throws Exception {
         hierarchy(directory, 1, false);
         for (int i = 1; i <= 2; i++) {

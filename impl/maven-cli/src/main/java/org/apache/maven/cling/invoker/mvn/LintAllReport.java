@@ -98,6 +98,7 @@ public final class LintAllReport {
             Set.of("module", "scope", "kind", "code", "file", "line", "column", "message", "detail");
     private static final Set<String> KINDS = Set.of("ERROR", "WARNING", "MANDATORY_WARNING", "NOTE", "OTHER");
 
+    private final LintAllInvocationReceipts invocationReceipts = new LintAllInvocationReceipts();
     private volatile MavenSession session;
 
     /**
@@ -151,6 +152,9 @@ public final class LintAllReport {
             }
         }
         report.console(directory).forEach(info);
+        if (current != null && buildDirectory != null) {
+            invocationReceipts.publish(buildDirectory.resolve(DIRECTORY), filters, info, warn);
+        }
         return directory == null || report.hasProblems();
     }
 
@@ -207,7 +211,7 @@ public final class LintAllReport {
     }
 
     /** Resolve relative build directories against the owning Maven project, never the process directory. */
-    private static Path buildDirectory(MavenProject project) {
+    static Path buildDirectory(MavenProject project) {
         if (project == null || project.getBuild() == null || project.getBuild().getDirectory() == null) {
             return null;
         }
@@ -1103,12 +1107,14 @@ public final class LintAllReport {
         @Override
         public void sessionStarted(ExecutionEvent event) {
             keep(event);
+            invocationReceipts.attach(event.getSession());
             delegate.sessionStarted(event);
         }
 
         @Override
         public void sessionEnded(ExecutionEvent event) {
             keep(event);
+            invocationReceipts.detach(event.getSession());
             delegate.sessionEnded(event);
         }
 
@@ -1139,16 +1145,19 @@ public final class LintAllReport {
 
         @Override
         public void mojoStarted(ExecutionEvent event) {
+            invocationReceipts.started(event);
             delegate.mojoStarted(event);
         }
 
         @Override
         public void mojoSucceeded(ExecutionEvent event) {
+            invocationReceipts.ended(event);
             delegate.mojoSucceeded(event);
         }
 
         @Override
         public void mojoFailed(ExecutionEvent event) {
+            invocationReceipts.ended(event);
             delegate.mojoFailed(event);
         }
 

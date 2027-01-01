@@ -773,7 +773,8 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
         getLog().debug("Using compiler '" + compilerId + "'.");
 
         try {
-            compiler = LintAllCompiler.wrap(this, session, buildDirectory, compilerManager.getCompiler(compilerId));
+            compiler = LintAllCompiler.wrap(
+                    this, session, mojoExecution, buildDirectory, compilerManager.getCompiler(compilerId));
         } catch (NoSuchCompilerException e) {
             throw new MojoExecutionException("No such compiler '" + e.getCompilerId() + "'.", e);
         }

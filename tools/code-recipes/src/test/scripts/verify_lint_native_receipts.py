@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 REWRITE = 'org.apache.maven.recipes.LintAllReportConservationRecipeTest'
 CONSERVATION = 'org.apache.maven.cling.invoker.mvn.LintAllReportConservationTest'
 INVOKER = 'org.apache.maven.cling.invoker.mvn.LintAllInvokerTest'
+INVOCATION_RECEIPTS = 'org.apache.maven.cling.invoker.mvn.LintAllInvocationReceiptsTest'
 REQUIRED_DIRECT_ASSERTIONS = 125
 MARKER_SUFFIX = ' report conservation and path cases; no full Maven invocation or producer freshness proof'
 MARKER = f'PASS: {REQUIRED_DIRECT_ASSERTIONS}' + MARKER_SUFFIX
@@ -30,6 +31,9 @@ EXPECTED = {
         'reportOrdersRootsFirstAndFlagsCascades', 'explicitFailNeverKeepsTheZeroExitCode',
         'explicitFailFastWinsOverLintAll', 'filtersAreEchoedSoAFilteredReportIsNotMistakenForAFullOne',
         'withoutLintAllNothingChanges')),
+    INVOCATION_RECEIPTS: ('impl/maven-cli', (
+        'isolatesConcurrentInvocationsAndRejectsChangedOrEndedReceipts',
+        'publishesNoObservedRowsWithoutCurrentCompilerEvents')),
 }
 REPORT_DIRS = ('surefire-reports', 'test-results-surefire')
 MAX_CONSERVATION_OUTPUT_BYTES = 2 * 1024 * 1024
@@ -273,17 +277,29 @@ class ReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'pre-existing direct assertion receipt'):
             prepare(self.root, receipt)
 
-    def test_all_nine_named_cases_and_alternate_directory(self):
+    def test_all_named_cases_and_alternate_directory(self):
         self.all_fixtures()
         result = self.check()
-        self.assertEqual(9, result['required_junit_cases'])
-        self.assertEqual(3, len(result['suites']))
+        self.assertEqual(11, result['required_junit_cases'])
+        self.assertEqual(4, len(result['suites']))
         self.assertTrue(all(len(s['sha256']) == 64 for s in result['suites']))
 
     def test_missing_report(self):
         self.all_fixtures()
         report_paths(self.root, REWRITE)[0].unlink()
         self.check('FAIL')
+
+    def test_missing_invocation_receipt_suite(self):
+        self.all_fixtures()
+        receipt = self.direct_receipt()
+        report_paths(self.root, INVOCATION_RECEIPTS)[0].unlink()
+        result = self.check('FAIL', assertion_receipt=receipt)
+        suites = {suite['class']: suite for suite in result['suites']}
+        self.assertEqual(
+            {REWRITE: 'PASS', CONSERVATION: 'PASS', INVOKER: 'PASS', INVOCATION_RECEIPTS: 'FAIL'},
+            {name: suite['status'] for name, suite in suites.items()},
+        )
+        self.assertIn('expected one named XML report, found 0', suites[INVOCATION_RECEIPTS]['problems'])
 
     def test_preexisting_reports(self):
         self.fixture(REWRITE)

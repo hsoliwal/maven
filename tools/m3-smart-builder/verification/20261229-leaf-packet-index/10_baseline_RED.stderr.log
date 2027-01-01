@@ -1,0 +1,91 @@
+test_control_character_path_refused_without_index_change (test_leaf_packet_index.LeafPacketIndexCustody.test_control_character_path_refused_without_index_change) ... FAIL
+test_ignored_and_nested_untracked_respect_git_exclusions (test_leaf_packet_index.LeafPacketIndexCustody.test_ignored_and_nested_untracked_respect_git_exclusions) ... FAIL
+test_no_java_refusal_preserves_index (test_leaf_packet_index.LeafPacketIndexCustody.test_no_java_refusal_preserves_index) ... FAIL
+test_preexisting_intent_to_add_kept (test_leaf_packet_index.LeafPacketIndexCustody.test_preexisting_intent_to_add_kept) ... ok
+test_preexisting_staged_index_is_not_rewritten (test_leaf_packet_index.LeafPacketIndexCustody.test_preexisting_staged_index_is_not_rewritten) ... FAIL
+test_repeated_packets_are_byte_identical_for_same_out_dir (test_leaf_packet_index.LeafPacketIndexCustody.test_repeated_packets_are_byte_identical_for_same_out_dir) ... FAIL
+test_unicode_path_is_detected_without_mutation (test_leaf_packet_index.LeafPacketIndexCustody.test_unicode_path_is_detected_without_mutation) ... FAIL
+test_untracked_source_and_unrelated_file_preserve_index (test_leaf_packet_index.LeafPacketIndexCustody.test_untracked_source_and_unrelated_file_preserve_index) ... FAIL
+
+======================================================================
+FAIL: test_control_character_path_refused_without_index_change (test_leaf_packet_index.LeafPacketIndexCustody.test_control_character_path_refused_without_index_change)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/public_fork_convergence_20261229/test_leaf_packet_index.py", line 125, in test_control_character_path_refused_without_index_change
+    self.assertIn("refused: non-tabular Git path", result.stderr + result.stdout)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'refused: non-tabular Git path' not found in 'refused: no added or modified Java source against HEAD\n'
+
+======================================================================
+FAIL: test_ignored_and_nested_untracked_respect_git_exclusions (test_leaf_packet_index.LeafPacketIndexCustody.test_ignored_and_nested_untracked_respect_git_exclusions)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/public_fork_convergence_20261229/test_leaf_packet_index.py", line 86, in test_ignored_and_nested_untracked_respect_git_exclusions
+    self.assertEqual(before, self.index_sha256())
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'ab9b7e09c09eca552dcd6de9399a393cc360a906b0118bc7c9a9fa9c4fd00447' != 'ca3303a4eef24cf2b462b3bce94e1d3a10ff944d1b1a03d901f69a1f02c00534'
+- ab9b7e09c09eca552dcd6de9399a393cc360a906b0118bc7c9a9fa9c4fd00447
++ ca3303a4eef24cf2b462b3bce94e1d3a10ff944d1b1a03d901f69a1f02c00534
+
+
+======================================================================
+FAIL: test_no_java_refusal_preserves_index (test_leaf_packet_index.LeafPacketIndexCustody.test_no_java_refusal_preserves_index)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/public_fork_convergence_20261229/test_leaf_packet_index.py", line 74, in test_no_java_refusal_preserves_index
+    self.assertEqual(before, self.index_sha256(), "Refused proposal must not stage arbitrary files")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: '7e118f4413c340e0903358af48c3446634e62fae331e4fecce584d80c7e18962' != '3fa9eee1efc43ad1c146adba48dfbfd2106ffc82cd2b7b592fdf0d9994fa0afa'
+- 7e118f4413c340e0903358af48c3446634e62fae331e4fecce584d80c7e18962
++ 3fa9eee1efc43ad1c146adba48dfbfd2106ffc82cd2b7b592fdf0d9994fa0afa
+ : Refused proposal must not stage arbitrary files
+
+======================================================================
+FAIL: test_preexisting_staged_index_is_not_rewritten (test_leaf_packet_index.LeafPacketIndexCustody.test_preexisting_staged_index_is_not_rewritten)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/public_fork_convergence_20261229/test_leaf_packet_index.py", line 95, in test_preexisting_staged_index_is_not_rewritten
+    self.assertEqual(before, self.index_sha256())
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: '062ccb31db6b21fd75b05d6ca03fa629dad08a7aa4e47f7e0bcd34cae733683e' != '11520398aa7418b9ec0c19c97599d206c4519801662674fa7ae6054621190c08'
+- 062ccb31db6b21fd75b05d6ca03fa629dad08a7aa4e47f7e0bcd34cae733683e
++ 11520398aa7418b9ec0c19c97599d206c4519801662674fa7ae6054621190c08
+
+
+======================================================================
+FAIL: test_repeated_packets_are_byte_identical_for_same_out_dir (test_leaf_packet_index.LeafPacketIndexCustody.test_repeated_packets_are_byte_identical_for_same_out_dir)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/public_fork_convergence_20261229/test_leaf_packet_index.py", line 118, in test_repeated_packets_are_byte_identical_for_same_out_dir
+    self.assertEqual(before, self.index_sha256())
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: '0633f6da08d22e1a79c310344d2468dcbe5fb97c975e38f238db053b62ae65d8' != 'a401049fb941a540af6f0db3cfc7c278a70664cbb560ca6f364563ad7f053e4c'
+- 0633f6da08d22e1a79c310344d2468dcbe5fb97c975e38f238db053b62ae65d8
++ a401049fb941a540af6f0db3cfc7c278a70664cbb560ca6f364563ad7f053e4c
+
+
+======================================================================
+FAIL: test_unicode_path_is_detected_without_mutation (test_leaf_packet_index.LeafPacketIndexCustody.test_unicode_path_is_detected_without_mutation)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/public_fork_convergence_20261229/test_leaf_packet_index.py", line 133, in test_unicode_path_is_detected_without_mutation
+    self.assertEqual(0, result.returncode, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_untracked_source_and_unrelated_file_preserve_index (test_leaf_packet_index.LeafPacketIndexCustody.test_untracked_source_and_unrelated_file_preserve_index)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/public_fork_convergence_20261229/test_leaf_packet_index.py", line 64, in test_untracked_source_and_unrelated_file_preserve_index
+    self.assertEqual(before, self.index_sha256(), "Proposal cannot mutate any Git index entry")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'ae3a823f0606c6b44b099ff96efc1386946ed3fd3f18916436ecc6fc5d0ff8c5' != '9fb15b89c196eaf5fe76f1e8a66ac5b45a7dc9767a1ef81d3b83a200eec01429'
+- ae3a823f0606c6b44b099ff96efc1386946ed3fd3f18916436ecc6fc5d0ff8c5
++ 9fb15b89c196eaf5fe76f1e8a66ac5b45a7dc9767a1ef81d3b83a200eec01429
+ : Proposal cannot mutate any Git index entry
+
+----------------------------------------------------------------------
+Ran 8 tests in 18.753s
+
+FAILED (failures=7)

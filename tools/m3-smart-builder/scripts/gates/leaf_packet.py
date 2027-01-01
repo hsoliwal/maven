@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0 OR EPL-2.0
 # Copyright (c) 2026 Synexia, Hitesh Soliwal (hsoliwal@gmail.com) and others
 """leaf_packet.py <repo> <base-ref> <out-dir> --invariant <ID> --delta "<text>" --pattern <File.java>=<PATTERN>:<Role>...
-                  [--classes <dir-or-jar>]... [--proof <Proof.java> --proof-main <class> [--proof-cp <jar>]...]
+                  [--diff-mode legacy|pinned] [--classes <dir-or-jar>]... [--proof <Proof.java> --proof-main <class> [--proof-cp <jar>]...]
 
-LEAF_PACKET v1.4 (2026-11-16; v1.4 the stamp and extension point checks are the gate's built-in checks and the leetcodify rule is a ratchet against the base version of each changed file; v1.3 --plan-baseline: existing classes may not get worse; v1.1 runs existing tests of the changed classes with --existing-test; v1.2 takes its
+LEAF_PACKET v1.5 (converged diff policies); v1.4 (2026-11-16; v1.4 the stamp and extension point checks are the gate's built-in checks and the leetcodify rule is a ratchet against the base version of each changed file; v1.3 --plan-baseline: existing classes may not get worse; v1.1 runs existing tests of the changed classes with --existing-test; v1.2 takes its
 places from the environment). The recipe for "write the gate task packet of a leaf": it derives the canon gate packet
 from the Java files a working tree changes against <base-ref>, so no packet is written by hand. CPU only.
-  targets     the changed Java files (sources under src/, tests under test/)
+  diff        legacy (default): exact private-index all-file unstaged diagnostics; pinned: base/staged/Java scope
+  targets     the changed Java files (tests under test/ or any Maven src/test/java/ root)
   atom_pattern  atomize the tree, write ATOM_PATTERN.tsv with the given pattern per file, refuse a changed class in the
               atomization plan (method or class over the limits), run leetcodify on the changed files and on
               their base versions and refuse a file with more sites than its base version (site_ratchet.py)
@@ -25,16 +26,131 @@ LEAF_KIT (the kit's tools folder), LEAF_CANON (canon gate classes, pattern catal
 (a JDK 21 bin folder, with the trailing slash), LEAF_JUNIT (the JUnit console jar). Exit status: 0 written, 1 refused, 2 usage."""
 import os
 import re
+from shlex import quote
 import subprocess
 import sys
+import tempfile
 
 args = sys.argv[1:]
+
+
+def refuse(message):
+    print("refused: " + message, file=sys.stderr)
+    sys.exit(1)
+
+
+def git_run(repo, command, *, capture=False, check=True):
+    # Optional index stat refresh is a Git write, even during a read command.
+    environment = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_LITERAL_PATHSPECS="1")
+    return subprocess.run(["git", "-C", repo, *command], capture_output=capture,
+                          check=check, env=environment)
+
+
+def base_commit(repo, base):
+    """Resolve once to an immutable commit; never interpolate a user ref into Bash."""
+    result = git_run(repo, ["rev-parse", "--verify", "--end-of-options", base + "^{commit}"],
+                     capture=True, check=False)
+    if result.returncode:
+        refuse("base is not a commit")
+    value = result.stdout.decode("ascii").strip()
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", value):
+        refuse("invalid resolved base commit")
+    return value
+
+
+def git_paths(repo, command):
+    raw = git_run(repo, command, capture=True).stdout
+    fields = raw.split(b"\0")
+    if fields[-1:] == [b""]:
+        fields.pop()
+    return fields
+
+
+def source_path(raw):
+    try:
+        name = raw.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        refuse("non-UTF-8 Git path")
+    if any(char in name for char in ("\t", "\r", "\n")):
+        refuse("non-tabular Git path")
+    # Packet.paths delegates to Packet.list, which splits targets.files on
+    # commas. A comma in any path component cannot round-trip as one target.
+    # Refuse before emitting (or replacing) packet evidence, also at pinned replay.
+    if "," in name:
+        refuse("comma in Java target path: " + name)
+    return name
+
+
+def discover_java(repo, commit):
+    """Reuse the owner discovery at proposal AND gate execution."""
+    tracked = git_paths(repo, ["diff", "--name-status", "-z", "--no-renames", commit, "--"])
+    if len(tracked) % 2:
+        refuse("malformed Git name-status response")
+    added_or_modified = [source_path(path) for status, path in zip(tracked[::2], tracked[1::2])
+                         if status in (b"A", b"M") and path.endswith(b".java")]
+    untracked = [source_path(path) for path in git_paths(
+        repo, ["ls-files", "--others", "--exclude-standard", "-z", "--"])
+        if path.endswith(b".java")]
+    return sorted(set(added_or_modified + untracked), key=lambda path: path.encode("utf-8")), untracked
+
+
+def verify_diff(commit, expected):
+    """WHAT: Check the generated leaf diff without staging or refreshing any index.
+    HOW: Pin the base, re-discover Java targets, check tracked staged/worktree
+         changes and use Git no-index whitespace checking for untracked Java.
+    WHY: An otherwise read-only proposal must remain read-only when its gate runs.
+    IN: Resolved commit and exact ordered Java targets recorded by the proposal.
+    OUT: Zero on clean, unchanged scope; nonzero on drift, Git or whitespace error.
+    EFFECTS: One disposable empty file outside the repository; no Git index writes.
+    COST: Two tracked diffs plus one no-index diff per untracked Java source.
+    """
+    if not expected or commit != base_commit(".", commit):
+        refuse("diff stage requires a resolved commit and nonempty Java targets")
+    changed, untracked = discover_java(".", commit)
+    if changed != expected:
+        refuse("Java targets changed since packet generation; regenerate the packet")
+    # Keep the original conservative tracked-tree check and include staged-only
+    # changes relative to the proposal's base, not just unstaged changes.
+    for prefix in ([], ["--cached"]):
+        result = git_run(".", ["diff", *prefix, "--check", "--no-ext-diff", "--no-textconv", commit, "--"],
+                         check=False)
+        if result.returncode:
+            return result.returncode
+    # Git no-index returns 1 for a clean difference and 3 for a difference
+    # with whitespace errors. Empty files return 0. All other codes refuse.
+    with tempfile.TemporaryDirectory(prefix="m3-leaf-diff-") as directory:
+        empty = os.path.join(directory, "empty")
+        with open(empty, "wb"):
+            pass
+        for path in untracked:
+            result = git_run(".", ["diff", "--no-index", "--check", "--no-ext-diff", "--no-textconv",
+                                   "--", empty, path], capture=True, check=False)
+            # Exit 1 alone is ambiguous: a missing file also returns 1, with stderr.
+            if result.stdout:
+                sys.stdout.buffer.write(result.stdout)
+            if result.stderr:
+                sys.stderr.buffer.write(result.stderr)
+            if result.returncode not in (0, 1) or result.stdout or result.stderr:
+                return result.returncode if result.returncode not in (0, 1) else 1
+    final_changed, final_untracked = discover_java(".", commit)
+    if final_changed != expected or set(final_untracked) != set(untracked):
+        refuse("Java targets changed during diff gate; regenerate the packet")
+    print("verified leaf diff against " + commit + ": " + str(len(changed)) + " Java targets")
+    return 0
+
+
+if args[:1] == ["--verify-diff"]:
+    if len(args) < 3:
+        refuse("diff stage requires base commit and Java targets")
+    sys.exit(verify_diff(args[1], args[2:]))
 
 
 def options(name):
     values = []
     while name in args:
         at = args.index(name)
+        if at + 1 >= len(args):
+            refuse("missing value for " + name)
         values.append(args[at + 1])
         del args[at:at + 2]
     return values
@@ -45,12 +161,16 @@ patterns, classes = options("--pattern"), options("--classes")
 proof, proof_main, proof_cp = options("--proof"), options("--proof-main"), options("--proof-cp")
 existing = [e.replace(os.sep, "/") for e in options("--existing-test")]
 baseline = options("--plan-baseline")
+diff_modes = options("--diff-mode")
+if len(diff_modes) > 1 or diff_modes and diff_modes[0] not in ("legacy", "pinned"):
+    refuse("--diff-mode must be legacy or pinned, at most once")
+diff_mode = diff_modes[0] if diff_modes else "legacy"
 if len(args) != 3 or not invariant or not delta or not patterns:
     print(__doc__)
     sys.exit(2)
 repo, base, out = (a.replace(os.sep, "/") for a in args)
 NL, TAB = chr(10), chr(9)
-K = os.environ.get("LEAF_KIT", "C:/m3-scratch-sup/lanes/atomize")
+K = quote(os.environ.get("LEAF_KIT", "C:/m3-scratch-sup/lanes/atomize"))
 CANON = os.environ.get("LEAF_CANON", "C:/m3-scratch-sup/burn/canon")
 J = '"' + os.environ.get("LEAF_JAVA_BIN", "/c/Program Files/Java/jdk-21/bin/")
 M2 = os.path.expanduser("~").replace(os.sep, "/") + "/.m2/repository"
@@ -58,17 +178,46 @@ JUNIT = os.environ.get("LEAF_JUNIT", M2 + "/org/junit/platform/junit-platform-co
                        "junit-platform-console-standalone-1.11.4.jar")
 RUN = "$CANON_RUN_DIR"
 LEET = "com.synexia.rewrite.mop.leetcodify.M3LeetCodifyRecipe"
-subprocess.run(["git", "-C", repo, "add", "-A", "-N"], check=True)
-changed = [l.split(TAB)[-1] for l in subprocess.run(["git", "-C", repo, "diff", "--name-status", "--no-renames", base],
-                                                     capture_output=True, text=True, check=True).stdout.splitlines()
-           if l.split(TAB)[0] in ("A", "M") and l.endswith(".java")]
-sources = [p for p in changed if not p.startswith("test/")]
-tests = [p for p in changed if p.startswith("test/")] + existing
+# Discovery and the emitted executable gate use the same read-only owner.
+commit = base_commit(repo, base)
+changed, untracked = discover_java(repo, commit)
+
+
+def is_test_source(path):
+    """WHAT: Identify the test partition of a changed Java leaf.
+    HOW: Respect the legacy tree or the first complete Maven source root.
+    WHY: Package segments inside src/main/java cannot change the source role.
+    IN: A repository-relative Git path with slash separators.
+    OUT: True for a test source. Other files keep the product default.
+    EFFECTS: None.
+    COST: One path scan.
+    EXAMPLES: test/X.java and lib/src/test/java/X.java are tests.
+    """
+    if path.startswith("test/"):
+        return True
+    root = re.search(r"(?:^|/)src/(main|test)/java/", path)
+    return root is not None and root.group(1) == "test"
+
+
+sources, tests = [], []
+for path in changed:
+    (tests if is_test_source(path) else sources).append(path)
+tests = list(dict.fromkeys(tests + existing))
 if not sources:
     print("refused: no added or modified Java source against " + base)
     sys.exit(1)
+# The pattern CLI and atom-map schema identify files by basename.
+# Refuse a non-injective changed-path projection before materializing evidence.
+paths_by_name = {}
+for path in changed:
+    paths_by_name.setdefault(os.path.basename(path), []).append(path)
+ambiguous = [name + ": " + ", ".join(paths)
+             for name, paths in paths_by_name.items() if len(paths) > 1]
+if ambiguous:
+    print("refused: ambiguous changed Java basename: " + "; ".join(ambiguous), file=sys.stderr)
+    sys.exit(1)
 named = {p.split("=")[0] for p in patterns}
-missing = sorted({os.path.basename(p) for p in changed if not p.startswith("test/") or p in changed} - named)
+missing = sorted({os.path.basename(p) for p in changed} - named)
 if missing:
     print("refused: no --pattern for " + ", ".join(missing))
     sys.exit(1)
@@ -84,22 +233,60 @@ def is_junit(path):
     return "@Test" in open(os.path.join(repo, path), encoding="utf-8").read()
 
 
-cp = ";".join(classes)
-names = "|".join(os.path.basename(p)[:-5] for p in changed)
-src = " ".join(sources)
-quoted = lambda parts: '"' + ";".join(p for p in parts if p) + '"'
+def quoted(parts):
+    """WHAT: Compose one Java path-list argument for Bash.
+    HOW: Quote each literal and expand the gate run directory at execution.
+    WHY: Java reads the host path separator, even when Bash launches it.
+    IN: Classpath or sourcepath elements with optional gate output directories.
+    OUT: One shell word, including an explicit empty classpath if necessary.
+    EFFECTS: None.
+    COST: Linear in the supplied text.
+    EXAMPLES: A classes directory and a JAR in a directory with spaces.
+    """
+    items = ['"' + part + '"' if part in (RUN + "/classes", RUN + "/testclasses", RUN + "/proof")
+             else quote(part) for part in parts if part]
+    return quote(os.pathsep).join(items) or '""'
+
+
+def legacy_diff_command():
+    """WHAT: Preserve the pre-existing all-file unstaged diff diagnostics.
+    HOW: Use the existing private-index Git command from the custody donor.
+    WHY: Existing gate clients must keep their diagnostic and exit contract.
+    IN: Current Git worktree and caller-selected index.
+    OUT: One Bash command; exact legacy Git diagnostics, exit and exclusions.
+    EFFECTS: Temporary private index only; never stage into the caller's index.
+    COST: One copy of the selected index and a Git add/diff scan.
+    """
+    return (
+        '(m3_idx_dir=$(mktemp -d "${TMPDIR:-/tmp}/m3-leaf-diff.XXXXXXXX") || exit $?; '
+        'trap \'rm -rf -- "$m3_idx_dir"\' EXIT; '
+        'm3_idx=$(git rev-parse --path-format=absolute --git-path index) || exit $?; '
+        'if [ -e "$m3_idx" ]; then cp -- "$m3_idx" "$m3_idx_dir/index" || exit $?; fi; '
+        'export GIT_INDEX_FILE="$m3_idx_dir/index"; '
+        'git -c core.splitIndex=false -c core.fsmonitor=false -c core.untrackedCache=false '
+        '-c core.hooksPath="$m3_idx_dir" add -A -N && '
+        'git -c core.splitIndex=false -c core.fsmonitor=false -c core.untrackedCache=false '
+        '-c core.hooksPath="$m3_idx_dir" diff --check)'
+    )
+
+
+cp = os.pathsep.join(classes)
+names = quote("(" + "|".join(re.escape(os.path.basename(p)[:-5]) for p in changed) + ")")
+src = " ".join(map(quote, sources))
 stages = {
-    "diff": "git add -A -N && git diff --check",
+    "diff": (legacy_diff_command() if diff_mode == "legacy" else
+             "python -I " + quote(os.path.abspath(__file__)) + " --verify-diff "
+             + quote(commit) + " " + " ".join(map(quote, changed))),
     "atom_pattern": " && ".join([
         'bash %s/atomize.sh com.synexia.rewrite.M3AtomizeInventory "$CANON_ROOT" "%s/atomize"' % (K, RUN)
-        + ' ; python -I %s/atoms.py "$CANON_ROOT" HEAD "%s/ATOM_PATTERN.tsv" "%s/atomize" %s/atom-map.tsv' % (CANON, RUN, RUN, out),
+        + ' ; python -I %s/atoms.py "$CANON_ROOT" HEAD "%s/ATOM_PATTERN.tsv" "%s/atomize" %s/atom-map.tsv' % (quote(CANON), RUN, RUN, quote(out)),
         'python -I %s/atom_static.py "%s/atomize" "%s/static"' % (K, RUN, RUN),
         ('python -I %s/plan_ratchet.py %s "%s/static/ATOMIZE_PLAN.tsv" %s' % (
-            K, baseline[0], RUN, " ".join(os.path.basename(p)[:-5] for p in sources)))
-        if baseline else '! grep -E "(%s)" "%s/static/ATOMIZE_PLAN.tsv"' % (names, RUN),
-        'for f in %s; do mkdir -p "%s/sites/head/$(dirname $f)" "%s/sites/base/$(dirname $f)" && cp "$f" "%s/sites/head/$f"'
+            K, quote(baseline[0]), RUN, " ".join(quote(os.path.basename(p)[:-5]) for p in sources)))
+        if baseline else '! grep -E %s "%s/static/ATOMIZE_PLAN.tsv"' % (names, RUN),
+        'for f in %s; do mkdir -p "%s/sites/head/$(dirname "$f")" "%s/sites/base/$(dirname "$f")" && cp "$f" "%s/sites/head/$f"'
         ' && { git show "%s:$f" > "%s/sites/base/$f" 2>/dev/null || rm -f "%s/sites/base/$f"; }; done' % (
-            src, RUN, RUN, RUN, base, RUN, RUN),
+            src, RUN, RUN, RUN, commit, RUN, RUN),
         'bash %s/atomize.sh %s "%s/sites/head" "%s/leetcodify"' % (K, LEET, RUN, RUN),
         '{ [ -z "$(find "%s/sites/base" -name "*.java" | head -1)" ] || bash %s/atomize.sh %s "%s/sites/base" "%s/leetcodify-base"; }' % (
             RUN, K, LEET, RUN, RUN),
@@ -109,18 +296,18 @@ stages = {
     "compile": J + 'javac" -encoding UTF-8 -nowarn -proc:none -cp ' + quoted([cp]) + ' -d "%s/classes" %s' % (RUN, src)
                + ("" if not tests else " && " + J + 'javac" -encoding UTF-8 -nowarn -proc:none -cp '
                   + quoted([RUN + "/classes", cp, JUNIT]) + " -sourcepath " + quoted(sorted({os.path.dirname(t) for t in tests}))
-                  + ' -d "%s/testclasses" %s' % (RUN, " ".join(tests))),
+                  + ' -d "%s/testclasses" %s' % (RUN, " ".join(map(quote, tests)))),
     "test": " && ".join(
-        (["MSYS_NO_PATHCONV=1 " + J + 'java" -jar ' + JUNIT + " execute --class-path "
+        (["MSYS_NO_PATHCONV=1 " + J + 'java" -jar ' + quote(JUNIT) + " execute --class-path "
           + quoted([RUN + "/classes", RUN + "/testclasses", cp]) + " "
-          + " ".join("--select-class " + test_class(t) for t in tests if is_junit(t))
-          + " --details=summary --disable-banner"] if any(is_junit(t) for t in tests) else [])
+          + " ".join("--select-class " + quote(test_class(t)) for t in tests if is_junit(t))
+          + " --fail-if-no-tests --details=summary --disable-banner"] if any(is_junit(t) for t in tests) else [])
         + ["MSYS_NO_PATHCONV=1 " + J + 'java" -cp ' + quoted([RUN + "/classes", RUN + "/testclasses", cp]) + " "
-           + test_class(t) for t in tests if not is_junit(t)]) or "true",
+           + quote(test_class(t)) for t in tests if not is_junit(t)]) or "true",
     "runtime": "true" if not proof else J + 'javac" -encoding UTF-8 -nowarn -proc:none -cp '
-               + quoted([RUN + "/classes", cp] + proof_cp) + ' -d "%s/proof" %s' % (RUN, proof[0])
+               + quoted([RUN + "/classes", cp] + proof_cp) + ' -d "%s/proof" %s' % (RUN, quote(proof[0]))
                + " && MSYS_NO_PATHCONV=1 " + J + 'java" -cp ' + quoted([RUN + "/classes", RUN + "/proof", cp] + proof_cp)
-               + " " + proof_main[0],
+               + " " + quote(proof_main[0]),
 }
 rows = [("task_packet", "active"), ("source_doc", CANON + "/M3Scale-v3.0.txt"), ("invariant_id", invariant[0]),
         ("run.mode", "apply"), ("run.profile", "full"), ("run.workers", "1"), ("run.shard_count", "1"),
@@ -141,5 +328,6 @@ with open(out + "/atom-map.tsv", "w", encoding="utf-8", newline=NL) as w:
         name, rest = pattern.split("=")
         w.write(name + TAB + rest.replace(":", TAB) + NL)
 print("packet: %d sources, %d tests -> %s/packet.tsv" % (len(sources), len(tests), out))
-print('run: MSYS_NO_PATHCONV=1 "/c/Program Files/Java/jdk-21/bin/java" -cp %s/out/c '
-      'io.synexia.maven.smart.canon.CanonGate run %s/packet.tsv %s/run %s' % (CANON, out, out, repo))
+print('run: MSYS_NO_PATHCONV=1 %sjava" -cp %s/out/c '
+      'io.synexia.maven.smart.canon.CanonGate run %s/packet.tsv %s/run %s'
+      % (J, quote(CANON), quote(out), quote(out), quote(repo)))
