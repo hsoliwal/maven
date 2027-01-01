@@ -58,10 +58,37 @@ JUNIT = os.environ.get("LEAF_JUNIT", M2 + "/org/junit/platform/junit-platform-co
                        "junit-platform-console-standalone-1.11.4.jar")
 RUN = "$CANON_RUN_DIR"
 LEET = "com.synexia.rewrite.mop.leetcodify.M3LeetCodifyRecipe"
-subprocess.run(["git", "-C", repo, "add", "-A", "-N"], check=True)
-changed = [l.split(TAB)[-1] for l in subprocess.run(["git", "-C", repo, "diff", "--name-status", "--no-renames", base],
-                                                     capture_output=True, text=True, check=True).stdout.splitlines()
-           if l.split(TAB)[0] in ("A", "M") and l.endswith(".java")]
+# Discovery is an immutable inspection: never use `git add -N` to make
+# untracked source visible. Even intent-to-add rewrites the caller's index.
+def git_paths(command):
+    raw = subprocess.run(["git", "-C", repo, *command], capture_output=True, check=True).stdout
+    fields = raw.split(b"\0")
+    if fields[-1:] == [b""]:
+        fields.pop()
+    return fields
+
+
+def source_path(raw):
+    try:
+        name = raw.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        print("refused: non-UTF-8 Git path", file=sys.stderr)
+        sys.exit(1)
+    if any(char in name for char in ("\t", "\r", "\n")):
+        print("refused: non-tabular Git path", file=sys.stderr)
+        sys.exit(1)
+    return name
+
+
+tracked = git_paths(["diff", "--name-status", "-z", "--no-renames", base, "--"])
+if len(tracked) % 2:
+    print("refused: malformed Git name-status response", file=sys.stderr)
+    sys.exit(1)
+added_or_modified = [source_path(path) for status, path in zip(tracked[::2], tracked[1::2])
+                     if status in (b"A", b"M") and path.endswith(b".java")]
+untracked = [source_path(path) for path in git_paths(["ls-files", "--others", "--exclude-standard", "-z", "--"])
+             if path.endswith(b".java")]
+changed = sorted(set(added_or_modified + untracked), key=lambda path: path.encode("utf-8"))
 sources = [p for p in changed if not p.startswith("test/")]
 tests = [p for p in changed if p.startswith("test/")] + existing
 if not sources:

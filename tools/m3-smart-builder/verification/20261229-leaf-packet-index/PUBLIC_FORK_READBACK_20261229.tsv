@@ -1,0 +1,4 @@
+repository	default_branch	exact_observed_head	current_review_roster	observed_status	admission_boundary
+hsoliwal/maven	master	1f6ddf1f207efec0a1fe7d5dcfa9deb7244aff07	#443 upstream-sync; #444 lifecycle; #445 design phases; #446 Mavenizer; #448 LMDB	DRAFT_CANDIDATES_UNMERGED	Do not conflate source master with stacked heads; verify ancestry and Java/Maven/LMDB gates before join
+hsoliwal/lucene	main	1a6df9cca0fd3a26b724c3bc2b83bc8082bd1035	#38 upstream-sync; #39 CharArrayMap; #40 formatter	DRAFT_CANDIDATES_UNMERGED	Reproduce and source-seal consumer/API and Gradle formatter boundaries; hold JDK25/Gradle acceptance until run
+hsoliwal/M3jdk21	master	78a13a7195c86e42bd5267791557f19dca4dfd80	#3717 LFU; #3718 LongSegmentTree; #3719 char-copy; #3720 M3IndexDB; #3721 serial-join	DRAFT_CANDIDATES_UNMERGED	Serial join depends on verified parents and runtime/JNI/jtreg/installed image; no merger or release from PR titles
