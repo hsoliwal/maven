@@ -200,6 +200,20 @@ public final class MavenizerContractTestMain {
         expect(dir(root, "npm-placeholder-exit-zero", "package.json",
                 "{\"scripts\":{\"test\":\"echo \\\"Error: no test specified\\\" && exit 0\"}}"),
                 "validate npm-validate npm [install]", "test npm-test npm [test]");
+        // JSON Unicode escapes in known keys must not suppress existing native build phases.
+        String jsonEscape = "\\";
+        expect(dir(root, "npm-unicode-test-key", "package.json",
+                "{\"scripts\":{\"" + jsonEscape + "u0074est\":\"node --test\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
+        expect(dir(root, "npm-unicode-build-key", "package.json",
+                "{\"scripts\":{\"" + jsonEscape + "u0062uild\":\"tsc\"}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]");
+        expect(dir(root, "npm-unicode-scripts-key", "package.json",
+                "{\"" + jsonEscape + "u0073cripts\":{\"test\":\"node --test\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
+        expect(dir(root, "npm-unicode-mixed-keys", "package.json",
+                "{\"s" + jsonEscape + "u0063ripts\":{\"t" + jsonEscape + "u0065st\":\"node --test\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
         expect(dir(root, "pnpm", "package.json", "{}", "pnpm-lock.yaml", ""), "validate pnpm-validate pnpm [install]");
     }
 
