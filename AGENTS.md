@@ -7,6 +7,19 @@
 
 Everything else in this file is detail. **Consolidation is priority #1:** Before new feature work, reconcile and verify existing work in the affected scope against its canonical owner; prioritize fixes that unblock this. Preserve the compatible additive superset, record what is verified or on hold, and keep all existing acceptance gates. The work itself is one loop:
 Everything else in this file is detail. **LDD (SYNEXIA-LDD-PROGRESSIVE-SCAFFOLDING-1):** Start from a chat prompt or TODO as a candidate, not an approved contract. Seal the public contract and scope, scaffold top-down (repository → project → module → package → file → class → method; inventory imports and caller/callee edges), and log each down/up review handoff and bounded observed behavior. Atomize and patternize only when behavior, effects and public interfaces are preserved. Fold code and docs upward after independent diff, lint, compile, tests and runtime checks; missing evidence stays NOT_RUN. Keep raw logs and exact source pins; MOP/M3 and CPULLM summaries are navigation only. No stub, summary, unchecked dependency or model output can approve promotion. This applies to repository, nested project and agent guidance without overriding stricter rules. The work itself is one loop:
+<!-- MOP-M3-ROLES-AS-NEEDED-20261227 -->
+**MOP/M3 design roles, as needed.** For every code change, identify what contract
+callers depend on, what shared invariant or lifecycle needs enforcement, and
+what concrete behavior must run. Reuse an interface, an abstract base or a
+language-native equivalent only when it has that job. Record the roles reused,
+added or not needed. Do not generate empty layers, force inheritance onto
+helpers or data, or break existing contracts. Verify the selected roles and
+behavior with the existing recipe and gates. This also applies when reviewing
+existing code: inventory first without writing, keep justified shapes, and use
+a source-pinned recipe only for an evidenced gap.
+<!-- /MOP-M3-ROLES-AS-NEEDED-20261227 -->
+
+Everything else in this file is detail. The work itself is one loop:
 
 1. **Pick one unit:** a file, package, module, project or recipe, at a pinned revision. One LLM
    pass works on one unit and never edits a file outside it.
@@ -162,6 +175,9 @@ This invariant governs implementation and documentation; it does not supersede s
 
 **FAQ-Driven Development (M3-FAQDD).** Carry each work question as a stable, source-bound FAQ requirement with its answer or explicit unknown, observable acceptance and counterexamples, owning scope, dependencies, current test and evidence references. Reconcile the FAQ and documentation with execution facts from the same LDD traversal. Independent acceptance evidence is required at every affected boundary.
 
+
+<!-- SYNEXIA-LDD-DEBUG-CONSOLIDATION-20261225 -->
+**Consolidation-first debug and repair (2026-12-25; SYNEXIA-LDD-1).** Applies to every project and module, including bugs, docs, requirements, proposals, tests and process changes. Before new work, reconcile the local source, history, tests, recipes and catalogues; reuse/configure/bridge the qualified owner first. Fork or build only for a documented gap with compatibility and license checks. Scaffold only missing behavior; a reached stub stays unimplemented and blocks the affected callers and ancestor scopes, not unrelated passing scopes. Use the project's existing tracing/test facilities to capture a bounded, redacted, source-pinned observation at the first failing boundary. A log localizes the problem; an independent red/green test verifies the fix. Preserve local gates and contracts, replan if source or relevant dependency edges drift, and remove debug-only instrumentation before admission. Prefer an existing small Maven goal where applicable. Use deterministic M3/MOP CPU extraction/summarization first; use bounded CpuLLM only for typed residue. Deposit only permitted evidence; a policy update does not establish execution or release qualification.
 <!-- END SYNEXIA-LDD-INVARIANT-1 -->
 
 
