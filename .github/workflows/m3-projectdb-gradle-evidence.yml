@@ -5,12 +5,14 @@ on:
     paths:
       - 'tools/project-db/**'
       - 'tools/m3-polyglot-maven-plugin/**'
+      - '.github/workflows/maven.yml'
       - '.github/workflows/m3-projectdb-gradle-evidence.yml'
   push:
     branches: [master]
     paths:
       - 'tools/project-db/**'
       - 'tools/m3-polyglot-maven-plugin/**'
+      - '.github/workflows/maven.yml'
       - '.github/workflows/m3-projectdb-gradle-evidence.yml'
   workflow_dispatch:
 permissions:

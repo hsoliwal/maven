@@ -2422,7 +2422,9 @@ public class DefaultModelBuilder implements ModelBuilder {
                         parentId =
                                 enter(parent.getGroupId() + ":" + parent.getArtifactId() + ":" + parent.getVersion());
                     }
-                    ModelSource source = !externalOnly && isBuildRequest() ? findLocalParent(child, parent) : null;
+                    ModelSource source = !externalOnly && (isBuildRequest() || isLocalConsumerParentRequest())
+                            ? findLocalParent(child, parent)
+                            : null;
                     if (source != null) {
                         localLocation = enter(source.getLocation());
                         derived = derive(
@@ -3087,6 +3089,14 @@ public class DefaultModelBuilder implements ModelBuilder {
                     || request.getRequestType() == ModelBuilderRequest.RequestType.BUILD_EFFECTIVE
                     || request.getRequestType() == ModelBuilderRequest.RequestType.BUILD_CONSUMER
                     || request.getRequestType() == ModelBuilderRequest.RequestType.LOAD_PROJECT;
+        }
+
+        private boolean isLocalConsumerParentRequest() {
+            ModelSource source = request.getSource();
+            return request.getRequestType() == ModelBuilderRequest.RequestType.CONSUMER_PARENT
+                    && source != null
+                    && source.getPath() != null
+                    && source.getModelId() == null;
         }
 
         /**
