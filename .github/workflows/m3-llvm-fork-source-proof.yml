@@ -251,8 +251,10 @@ jobs:
             591f3d1edf0a9ee718d17a0ee70dd013b3c01908
           test -f "$evidence/source-receipt.tsv"
           grep -Fxq $'source_built_clang_llc_maven_native\tPASS' "$evidence/source-receipt.tsv"
-          java -version 2>&1 | tee "$evidence/java17-version.log" | grep -Eq 'version "17([.]|")'
-          mvn --version | tee "$evidence/maven17-version.log" | grep -Eq 'Java version: 17([.]|,|$)'
+          java -version 2>&1 | tee "$evidence/java17-version.log"
+          grep -Eq 'version "17([.]|")' < "$evidence/java17-version.log"
+          mvn --version | tee "$evidence/maven17-version.log"
+          grep -Eq 'Java version: 17([.]|,|$)' < "$evidence/maven17-version.log"
           for tool in clang clang++ llc opt llvm-as llvm-link ld.lld wasm-ld lld-link; do
             test -x "$build/bin/$tool"
           done

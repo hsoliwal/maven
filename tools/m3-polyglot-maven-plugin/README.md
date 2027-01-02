@@ -236,8 +236,12 @@ That profile adds test-scope RocksDB JNI 11.8.1, MapDB 3.1.0, LmdbJava
 derbytools driver). It requires the actual engines and persistence/restart/
 revocation/backend-switch contracts to pass. The LMDB adapter targets the actual **LmdbJava 0.9.3** API:
 `Env.Builder.open(File, EnvFlags...)`, `Env.openDbi(String, DbiFlags...)`,
-and `Dbi.put(Txn, key, value, PutFlags...)`. These methods differ from the
-unreleased LmdbJava 1.0 builder API, so a different runtime fails compatibility
+and `Dbi.put(Txn, key, value, PutFlags...)`. The adapter selects the public
+`ByteArrayProxy.PROXY_BA` through `Env.create(BufferProxy)`, rather than the
+default direct-buffer proxy that reflects into JDK-internal buffers on Java 21.
+The same named database, key, image bytes and synchronous transaction flags are
+retained. These methods differ from the unreleased LmdbJava 1.0 builder API,
+so a different runtime fails compatibility
 preflight instead of silently opening an unexpected layout. MapDB and LMDB
 also **open existing collections without create flags on reads**; only an
 explicit write may create the store. All four donor adapters preflight their
@@ -542,6 +546,15 @@ plugin itself keeps its own bindings.
 mvn -Dm3.polyglot.lifecycle=true -Dm3.polyglot.incremental=true verify
 ```
 
+Add `-Dm3.polyglot.extendedLifecycle=true` alongside `-Dm3.polyglot.lifecycle=true`
+to also bind declared `initialize`, `generate-sources`, `generate-resources` and
+`process-classes` tasks. The extra switch alone leaves the extension inactive.
+The extended order is `validate`, `initialize`, `generate-sources`,
+`generate-resources`, `compile`, `process-classes`, `test`, `package`, `verify`.
+Maven still controls how far the build proceeds. Neither mode adds implicit
+`clean`, `install` or `deploy` bindings. Task prerequisites still run through
+the normal task runner and may repeat across phases without incremental reuse.
+
 ### Mavenizer: migrate a folder built by other tools
 
 `m3-polyglot:mavenize` needs no Maven project. It scans the folder (and sub-folders, four levels deep; build
@@ -626,6 +639,15 @@ fork's separate core extension. Pure aggregators have no native executions,
 and existing hand-written POMs remain untouched. Install/pin the plugin
 before activating the profile. Choose either the profile or the fork's
 explicit extension property for a particular build, not both.
+
+For a new POM in a detected native project, add
+`-Dm3.polyglot.mavenize.extendedLifecycle=true` to the `mavenize` goal to
+generate the same extended phase selection, including `verify`. If a module
+already has an `m3-build.tsv`, this mode reads its declared targets. Otherwise
+it binds the phase targets of the detected steps. This option neither creates
+extra commands nor overwrites existing POMs or manifests. Use
+`-Dm3.polyglot.dryRun=true` to preview the file decisions, then activate
+the generated profile separately with `-Pm3-polyglot`.
 
 `src/it/test_mavenize.sh` proves it on a repository of a Node app, a Go module, a Python package, a Make project
 and a Rust crate, built and tested by their own tools through one `mvn verify`.
@@ -1494,3 +1516,28 @@ H2 and SQLite gate described in the [portable database contract](docs/M3_PORTABL
 and runs those default suites in separate JVMs with their complete test classpath.
 Real CodeQL extraction, real OpenRewrite application, full Maven reactor execution and m2e/PDE
 behavior have separate runtime acceptance gates.
+
+## Bind declared M3 design targets
+
+When generating a new POM, use `-Dm3.polyglot.mavenize.designLifecycle=true` to include
+the [19 design phases](../../docs/m3-lifecycle.md#designing-a-change-before-running-execution-checks)
+alongside the existing native phase allowlist. For example, an existing `m3-build.tsv`
+may declare `m3-requirements`, `m3-donors` and `m3-faq`. Mavenizer selects only declared
+targets, including a manifest-only directory. It preserves existing POMs and manifests.
+An unrecognized task adds no binding. A malformed manifest fails generation for its
+project. Use the dry run first.
+
+To run the generated bindings on this fork, enable the design registry in the Maven
+JVM and select the profile. With the Smart Builder extension, use the second command
+for a project without generated bindings. Review the manifest and its dependency
+closure first. A native task may execute arbitrary commands.
+
+```sh
+export MAVEN_OPTS="${MAVEN_OPTS:-} -Dmaven.m3.design.enabled=true"
+mvn -P m3-polyglot m3-faq
+mvn -Dm3.polyglot.lifecycle=true -Dm3.polyglot.designLifecycle=true m3-faq
+```
+
+The extension requires both its own lifecycle switch and the design opt-in. The
+extended native phase switch stays independent. Neither native switch automatically
+opts a project into design targets.

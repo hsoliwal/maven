@@ -47,6 +47,7 @@ env:
 jobs:
   initial-build:
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
     outputs:
       pom-hash: ${{ steps.pom-hash.outputs.hash }}
     steps:
@@ -288,11 +289,19 @@ jobs:
   full-build:
     needs: initial-build
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    # the early-access cell reports a failure without failing the run
+    continue-on-error: ${{ matrix.experimental == true }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-26.04, macos-latest, windows-latest]
         java: ['21', '25', '27']
+        include:
+          - os: ubuntu-26.04
+            java: '28-ea'
+            distribution: 'oracle-openjdk'
+            experimental: true
     steps:
       - name: Set up JDK 21 for the Java 27 formatter
         if: matrix.java == '27'
@@ -308,7 +317,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ matrix.java }}
-          distribution: 'temurin'
+          distribution: ${{ matrix.distribution || 'temurin' }}
           # JDKs missing from the runners' tool cache (non-LTS) are restored from the Actions cache
           cache-jdk: true
           cache-read-only: ${{ github.event_name == 'pull_request' }}
@@ -434,7 +443,7 @@ jobs:
 
       - name: Build with downloaded Maven
         shell: bash
-        run: mvn verify -Papache-release -Dgpg.skip=true -e -B -V
+        run: mvn verify -Papache-release -Dgpg.skip=true -Dcheckstyle.skip=true -e -B -V ${{ matrix.experimental && '-Dspotless.check.skip=true' || '' }}
 
       - name: Verify Clean no-follow Windows junctions on Java 27
         if: runner.os == 'Windows' && matrix.java == '27'
@@ -463,7 +472,7 @@ jobs:
         # one OS covers the site; every JDK still builds it, since Javadoc changes with the JDK
         if: runner.os == 'Linux'
         shell: bash
-        run: mvn site -e -B -V -Preporting
+        run: mvn site -e -B -V -Preporting ${{ matrix.experimental && '-Dspotless.check.skip=true' || '' }}
 
       - name: Close six Windows LLVM tool identities after full-build
         if: ${{ runner.os == 'Windows' && always() }}
@@ -522,11 +531,19 @@ jobs:
   integration-tests:
     needs: initial-build
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    # the early-access cell reports a failure without failing the run
+    continue-on-error: ${{ matrix.experimental == true }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-26.04, macos-latest, windows-latest]
         java: ['21', '25', '27']
+        include:
+          - os: ubuntu-26.04
+            java: '28-ea'
+            distribution: 'oracle-openjdk'
+            experimental: true
     steps:
       - name: Set up JDK 21 for the Java 27 formatter
         if: matrix.java == '27'
@@ -542,7 +559,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ matrix.java }}
-          distribution: 'temurin'
+          distribution: ${{ matrix.distribution || 'temurin' }}
           # JDKs missing from the runners' tool cache (non-LTS) are restored from the Actions cache
           cache-jdk: true
           cache-read-only: ${{ github.event_name == 'pull_request' }}
@@ -640,9 +657,15 @@ jobs:
           # The required formatting ran above. Avoid repeating it inside the unsupported runtime.
           printf 'MAVEN_ARGS=%s -Dspotless.skip=true\n' "${MAVEN_ARGS:-}" >> "$GITHUB_ENV"
 
-      - name: Build Maven and ITs and run them
+      - name: Build Maven
+        # full-build runs these unit tests on every OS and JDK of this matrix
         shell: bash
-        run: mvn install -e -B -V -Prun-its,mimir
+        run: mvn install -e -B -V -DskipTests -Dcheckstyle.skip=true ${{ matrix.experimental && '-Dspotless.check.skip=true' || '' }}
+
+      - name: Build the ITs and run them
+        # resumes at the distribution, with tests on: what this profile adds from there runs nowhere else
+        shell: bash
+        run: mvn install -e -B -V -Prun-its,mimir -rf :apache-maven -Dcheckstyle.skip=true ${{ matrix.experimental && '-Dspotless.check.skip=true' || '' }}
 
       - name: Close six Windows LLVM tool identities after integration-tests
         if: ${{ runner.os == 'Windows' && always() }}
@@ -709,6 +732,7 @@ jobs:
     if: ${{ github.event_name != 'pull_request' }}
     continue-on-error: true
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:

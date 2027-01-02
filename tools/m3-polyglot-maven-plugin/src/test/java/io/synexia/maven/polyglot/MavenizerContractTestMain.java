@@ -28,6 +28,11 @@ public final class MavenizerContractTestMain {
         Path temp = Files.createTempDirectory("mavenizer-test-").toRealPath();
         try {
             detectsEachToolFamily(temp.resolve("detect"));
+            selectsOnlyDeclaredLifecycleTargets();
+            generatesExtendedProfile(temp.resolve("extended"));
+            checksDesignAllowlist();
+            generatesDesignProfile(temp.resolve("design"));
+            rejectsMalformedDesignManifest(temp.resolve("malformed"));
             selectsForkLLVMForCMake(temp.resolve("llvm-cmake"));
             mavenizesANestedRepositoryWithoutOverwriting(temp.resolve("repo"));
             mavenizesAGradleMultiProjectBuildAsOneProject(temp.resolve("gradle-multi"));
@@ -38,6 +43,120 @@ public final class MavenizerContractTestMain {
         } finally {
             erase(temp);
         }
+    }
+
+    private static void selectsOnlyDeclaredLifecycleTargets() {
+        List<String> expanded = List.of("validate", "initialize", "generate-sources", "generate-resources",
+                "compile", "process-classes", "test", "package", "verify");
+        require(PolyglotPhases.extension(false).equals(List.of("validate", "compile", "test", "package", "verify")),
+                "existing extension targets");
+        require(PolyglotPhases.mavenizer(false).equals(List.of("validate", "compile", "test", "package")),
+                "existing profile targets");
+        require(PolyglotPhases.extension(true).equals(expanded) && PolyglotPhases.mavenizer(true).equals(expanded),
+                "same extended order for both entry points");
+        var names = java.util.Set.of("verify", "install", "deploy", "clean", "initialize", "test", "other");
+        require(PolyglotPhases.selected(names, expanded).equals(List.of("initialize", "test", "verify")),
+                "select only supported targets in Maven order");
+        require(PolyglotPhases.selected(java.util.Set.of(), expanded).isEmpty(), "no implicit targets");
+        List<Mavenizer.Step> steps = List.of(
+                new Mavenizer.Step("initialize", "probe", "make", List.of("probe")),
+                new Mavenizer.Step("generate-sources", "generate", "make", List.of("generate")));
+        require(!Mavenizer.manifest(steps).contains("task\tinitialize\t"), "legacy aggregation is unchanged");
+        require(Mavenizer.manifest(steps, expanded).contains("dep\tgenerate-sources\tgenerate\n"),
+                "expanded phase aggregation names the original command");
+        passed++;
+    }
+
+    private static void generatesExtendedProfile(Path root) throws Exception {
+        String manifest = TaskManifest.MAGIC + "\n"
+                + "task\tverify\t-\t.\ntask\tgenerate-sources\t-\t.\ntask\tinitialize\t-\t.\n"
+                + "task\tclean\t-\t.\ntask\tinstall\t-\t.\ntask\tdeploy\t-\t.\n";
+        Path nativeDir = dir(root, "native", "Makefile", "all:\n", "m3-build.tsv", manifest);
+        Path pom = nativeDir.resolve("pom.xml");
+        Mavenizer.mavenize(root, "g", "1", false, true);
+        require(!Files.exists(pom) && !Files.exists(root.resolve("pom.xml")), "extended dry run does not write");
+        Mavenizer.mavenize(root, "g", "1", true, true);
+        var document = xml(pom);
+        var expected = List.of("initialize", "generate-sources", "verify");
+        for (String tag : List.of("phase", "target")) {
+            var elements = document.getElementsByTagName(tag);
+            require(elements.getLength() == expected.size(), "no undeclared targets or publishing bindings");
+            for (int i = 0; i < expected.size(); i++) {
+                require(expected.get(i).equals(elements.item(i).getTextContent()), tag + " order at " + i);
+            }
+        }
+        require(!Files.readString(root.resolve("pom.xml")).contains("<executions>"), "no aggregator bindings");
+        require(Files.readString(nativeDir.resolve("m3-build.tsv")).equals(manifest), "kept original manifest");
+        String generated = Files.readString(pom);
+        Mavenizer.mavenize(root, "g", "1", true);
+        require(generated.equals(Files.readString(pom)), "preserved existing profile");
+        passed++;
+    }
+
+    private static void checksDesignAllowlist() {
+        List<String> expected = List.of(
+                "m3-requirements",
+                "m3-use-cases",
+                "m3-nouns",
+                "m3-verbs",
+                "m3-constraints",
+                "m3-hld",
+                "m3-domains",
+                "m3-services",
+                "m3-interfaces",
+                "m3-lld",
+                "m3-stack",
+                "m3-algorithms",
+                "m3-donors",
+                "m3-compose",
+                "m3-faq",
+                "m3-contracts",
+                "m3-edge-cases",
+                "m3-qualify",
+                "m3-refine");
+        for (boolean expanded : List.of(true, false)) {
+            for (var nativePhases : List.of(PolyglotPhases.extension(expanded), PolyglotPhases.mavenizer(expanded))) {
+                require(PolyglotPhases.withDesign(nativePhases, false).equals(nativePhases), "legacy order");
+                var allowed = PolyglotPhases.withDesign(nativePhases, true);
+                require(allowed.subList(0, nativePhases.size()).equals(nativePhases), "retains native order");
+                require(allowed.subList(nativePhases.size(), allowed.size()).equals(expected), "all design phases");
+            }
+        }
+        passed++;
+    }
+
+    private static void generatesDesignProfile(Path root) throws Exception {
+        String manifest = TaskManifest.MAGIC + "\n"
+                + "task\tm3-refine\t-\t.\ntask\tm3-publish\t-\t.\ntask\tverify\t-\t.\n"
+                + "task\tm3-requirements\t-\t.\ntask\tm3-contracts\t-\t.\ntask\ttest\t-\t.\n";
+        Path project = dir(root, "design", "m3-build.tsv", manifest);
+        require(Mavenizer.scan(root).isEmpty(), "legacy scan ignores manifest-only folders");
+        Mavenizer.mavenize(root, "g", "1", false, false, true);
+        require(!Files.exists(project.resolve("pom.xml")), "dry run preserves manifest-only folder");
+        Mavenizer.mavenize(root, "g", "1", true, false, true);
+        var document = xml(project.resolve("pom.xml"));
+        var expected = List.of("test", "m3-requirements", "m3-contracts", "m3-refine");
+        for (String tag : List.of("phase", "target")) {
+            var elements = document.getElementsByTagName(tag);
+            require(elements.getLength() == expected.size(), "no extra native or publishing binding");
+            for (int i = 0; i < expected.size(); i++) {
+                require(expected.get(i).equals(elements.item(i).getTextContent()), tag + " candidate at " + i);
+            }
+        }
+        require(Files.readString(project.resolve("m3-build.tsv")).equals(manifest), "manifest unchanged");
+        require(modules(root.resolve("pom.xml")).equals(List.of("design")), "design module discovered");
+        passed++;
+    }
+
+    private static void rejectsMalformedDesignManifest(Path root) throws Exception {
+        Path project = dir(root, "design", "m3-build.tsv", TaskManifest.MAGIC + "\ntask\tm3-refine\n");
+        try {
+            Mavenizer.mavenize(project, "g", "1", true, false, true);
+            throw new AssertionError("malformed manifest was accepted");
+        } catch (IOException expected) {
+            require(!Files.exists(project.resolve("pom.xml")), "no project written on invalid manifest");
+        }
+        passed++;
     }
 
     private static void detectsEachToolFamily(Path root) throws Exception {
@@ -55,8 +174,58 @@ public final class MavenizerContractTestMain {
     private static void detectsNodeTools(Path root) throws Exception {
         expect(dir(root, "npm", "package.json", "{\"scripts\": {\"build\": \"tsc\", \"test\": \"vitest\"}}", "package-lock.json", "{}"),
                 "validate npm-validate npm [ci]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
+        expect(dir(root, "npm-script-braces", "package.json",
+                "{\"scripts\": {\"lint\": \"node -e \\\"console.log({})\\\"\", "
+                        + "\"build\": \"tsc\", \"test\": \"vitest\"}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
+        expect(dir(root, "npm-script-string-delimiters", "package.json",
+                "{\"scripts\": {\"build\": \"node -e \\\"console.log({})\\\"\", \"test\": \"vitest\"}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
+        expect(dir(root, "npm-root-scripts", "package.json",
+                "{\"config\":{\"scripts\":{\"lint\":\"eslint .\",\"test\":\"ignored\"}},"
+                        + "\"scripts\":{\"lint\":\"node -e \\\"console.log({})\\\"\","
+                        + "\"build\":\"tsc\",\"test\":\"vitest\"},"
+                        + "\"later\":{\"scripts\":{\"test\":\"ignored\"}}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
+        expect(dir(root, "npm-nested-scripts-only", "package.json",
+                "{\"config\":[{\"scripts\":{\"build\":\"ignored\",\"test\":\"ignored\"}}]}"),
+                "validate npm-validate npm [install]");
         expect(dir(root, "npm-placeholder", "package.json",
                 "{\"scripts\": {\"test\": \"echo \\\"Error: no test specified\\\" && exit 1\"}}"),
+                "validate npm-validate npm [install]");
+        // A successful test script mentioning the placeholder words is not npm's generated failure.
+        expect(dir(root, "npm-nonplaceholder-phrase", "package.json",
+                "{\"scripts\":{\"test\":\"node --test && echo no test specified\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
+        expect(dir(root, "npm-placeholder-exit-zero", "package.json",
+                "{\"scripts\":{\"test\":\"echo \\\"Error: no test specified\\\" && exit 0\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
+        // JSON Unicode escapes in known keys must not suppress existing native build phases.
+        String jsonEscape = "\\";
+        expect(dir(root, "npm-unicode-test-key", "package.json",
+                "{\"scripts\":{\"" + jsonEscape + "u0074est\":\"node --test\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
+        expect(dir(root, "npm-unicode-build-key", "package.json",
+                "{\"scripts\":{\"" + jsonEscape + "u0062uild\":\"tsc\"}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]");
+        expect(dir(root, "npm-unicode-scripts-key", "package.json",
+                "{\"" + jsonEscape + "u0073cripts\":{\"test\":\"node --test\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
+        expect(dir(root, "npm-unicode-mixed-keys", "package.json",
+                "{\"s" + jsonEscape + "u0063ripts\":{\"t" + jsonEscape + "u0065st\":\"node --test\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
+        // JSON Unicode escape hex digits are case-insensitive, unlike literal JSON key names.
+        expect(dir(root, "npm-uppercase-hex-build", "package.json",
+                "{\"scripts\":{\"bui" + jsonEscape + "u006Cd\":\"tsc\"}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]");
+        // Only actual JSON string script values define executable npm build tasks.
+        expect(dir(root, "npm-build-null", "package.json", "{\"scripts\":{\"build\":null}}"),
+                "validate npm-validate npm [install]");
+        expect(dir(root, "npm-build-false", "package.json", "{\"scripts\":{\"build\":false}}"),
+                "validate npm-validate npm [install]");
+        expect(dir(root, "npm-build-number", "package.json", "{\"scripts\":{\"build\":42}}"),
+                "validate npm-validate npm [install]");
+        expect(dir(root, "npm-build-array", "package.json", "{\"scripts\":{\"build\":[]}}"),
                 "validate npm-validate npm [install]");
         expect(dir(root, "pnpm", "package.json", "{}", "pnpm-lock.yaml", ""), "validate pnpm-validate pnpm [install]");
     }

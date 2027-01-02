@@ -19,7 +19,6 @@
 package org.apache.maven.toolchain;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -109,7 +108,8 @@ class DefaultToolchainManagerTest {
         List<Toolchain> toolchains = toolchainManager.getToolchains(session, "unknown", null);
 
         assertEquals(0, toolchains.size());
-        verify(logger).error("Missing toolchain factory for type: unknown. Possibly caused by misconfigured project.");
+        verify(logger)
+                .error("Missing toolchain factory for type: {}. Possibly caused by misconfigured project.", "unknown");
     }
 
     @Test
@@ -171,8 +171,7 @@ class DefaultToolchainManagerTest {
         when(toolchainFactoryBasicType.createToolchain(isA(org.apache.maven.api.toolchain.ToolchainModel.class)))
                 .thenReturn(basicPrivate);
 
-        List<Toolchain> toolchains =
-                toolchainManager.getToolchains(session, "basic", Collections.singletonMap("key", "value"));
+        List<Toolchain> toolchains = toolchainManager.getToolchains(session, "basic", Map.of("key", "value"));
 
         assertEquals(1, toolchains.size());
     }
@@ -215,7 +214,8 @@ class DefaultToolchainManagerTest {
         ToolchainPrivate[] toolchains = toolchainManager.getToolchainsForType("unknown", session);
 
         // verify
-        verify(logger).error("Missing toolchain factory for type: unknown. Possibly caused by misconfigured project.");
+        verify(logger)
+                .error("Missing toolchain factory for type: {}. Possibly caused by misconfigured project.", "unknown");
         assertEquals(0, toolchains.length);
     }
 

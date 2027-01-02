@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -26,8 +27,23 @@ public final class Mavenizer {
     static final int MAX_DEPTH = 4;
     static final Set<String> SKIP = Set.of(".git", ".hg", ".svn", ".m3", ".gradle", ".idea", ".vscode",
             "node_modules", "target", "build", "dist", "out", "bin", "obj", "vendor", "venv", ".venv", "__pycache__");
-    static final List<String> PHASES = List.of("validate", "compile", "test", "package");
-    private static final Pattern SCRIPTS = Pattern.compile("\"scripts\"\\s*:\\s*\\{([^}]*)\\}", Pattern.DOTALL);
+    static final List<String> PHASES = PolyglotPhases.mavenizer(false);
+    private static final String JSON_STRING = "\"(?:[^\"\\\\]++|\\\\.)*+\"";
+    private static final Pattern JSON_STRUCTURE = Pattern.compile(JSON_STRING + "|[{}\\[\\]]", Pattern.DOTALL);
+    /** Recognize the three known Node JSON keys with literal or Unicode-escaped ASCII letters. */
+    private static String jsonKeyPattern(String key) {
+        StringBuilder pattern = new StringBuilder("\"");
+        for (int i = 0; i < key.length(); i++) {
+            char c = key.charAt(i);
+            String hex = Integer.toHexString(c);
+            pattern.append("(?:").append(c).append('|').append("\\\\").append('u');
+            pattern.append("0".repeat(4 - hex.length())).append("(?i:").append(hex).append("))");
+        }
+        return pattern.append('"').toString();
+    }
+    // A scripts object contains JSON string keys and values. Braces inside quoted strings are not boundaries.
+    private static final Pattern SCRIPTS = Pattern.compile(
+            jsonKeyPattern("scripts") + "\\s*:\\s*\\{((?:[^{}\"\\\\]++|" + JSON_STRING + ")*+)\\}", Pattern.DOTALL);
     static final String CMAKE_BUILD = "build/cmake";
     static final String CMAKE_CONFIG = "Debug";
     /** CTest's own JUnit XML, converted by the surefire report runner's junit format. */
@@ -50,8 +66,20 @@ public final class Mavenizer {
 
     /** Writes (or, without write, plans) the files of every converted project; returns one line per decision. */
     public static List<String> mavenize(Path root, String groupId, String version, boolean write) throws IOException {
+        return mavenize(root, groupId, version, write, false);
+    }
+
+    /** Optionally bind additional declared phase targets in newly generated profiles. */
+    public static List<String> mavenize(Path root, String groupId, String version, boolean write,
+            boolean extendedLifecycle) throws IOException {
+        return mavenize(root, groupId, version, write, extendedLifecycle, false);
+    }
+
+    /** Opt into binding M3 design targets from existing manifests in the generated profile. */
+    public static List<String> mavenize(Path root, String groupId, String version, boolean write,
+            boolean extendedLifecycle, boolean designLifecycle) throws IOException {
         Path base = root.toAbsolutePath().normalize();
-        List<Project> projects = scan(base);
+        List<Project> projects = scan(base, designLifecycle);
         List<String> lines = new ArrayList<>();
         if (projects.isEmpty()) {
             lines.add("NOTHING " + base + " (no build tool found)");
@@ -61,7 +89,7 @@ public final class Mavenizer {
             if (project.maven()) {
                 lines.add("MAVEN " + relative(base, project.dir()) + " (already a Maven project)");
             } else {
-                convert(base, project, groupId, version, write, lines);
+                convert(base, project, groupId, version, write, extendedLifecycle, designLifecycle, lines);
             }
         }
         return lines;
@@ -69,15 +97,35 @@ public final class Mavenizer {
 
     /** The files of one converted folder: pom.xml (MISSING-MODULE lines for a kept one), m3-build.tsv, .clangd. */
     private static void convert(Path base, Project project, String groupId, String version, boolean write,
-            List<String> lines) throws IOException {
+            boolean extendedLifecycle, boolean designLifecycle, List<String> lines) throws IOException {
         List<String> modules = new ArrayList<>();
         for (Path module : project.modules()) modules.add(relative(project.dir(), module));
-        String pom = pom(groupId, artifactId(project.dir()), version, project.tools(), modules, project.steps());
+        Path manifest = project.dir().resolve("m3-build.tsv");
+        List<String> phases = PolyglotPhases.withDesign(PolyglotPhases.mavenizer(extendedLifecycle), designLifecycle);
+        List<String> targets = profileTargets(project.steps(), manifest, extendedLifecycle, designLifecycle, phases);
+        String pom = pom(groupId, artifactId(project.dir()), version, project.tools(), modules, project.steps(), targets);
         emit(base, project.dir().resolve("pom.xml"), pom, write, lines);
         if (mavenized(project.dir())) missingModules(base, project.dir(), modules, lines);
-        if (!project.steps().isEmpty()) emit(base, project.dir().resolve("m3-build.tsv"), manifest(project.steps()), write, lines);
+        if (!project.steps().isEmpty()) emit(base, manifest, manifest(project.steps(), phases), write, lines);
         // clangd, and CDT's cdt-lsp editor, find the CMake compile database through .clangd.
         if (project.tools().contains("cmake")) emit(base, project.dir().resolve(".clangd"), CLANGD, write, lines);
+    }
+
+    /** A kept manifest can differ from the detected tools. Only its own named targets may be bound. */
+    private static List<String> profileTargets(List<Step> steps, Path manifest, boolean extended, boolean design,
+            List<String> phases) throws IOException {
+        if ((!design && (!extended || steps.isEmpty())) || !Files.exists(manifest, LinkOption.NOFOLLOW_LINKS)) {
+            return stepTargets(steps, phases);
+        }
+        Set<String> names = new HashSet<>();
+        for (TaskManifest.Task task : TaskManifest.load(manifest).orderAll()) names.add(task.name());
+        return PolyglotPhases.selected(names, phases);
+    }
+
+    private static List<String> stepTargets(List<Step> steps, List<String> phases) {
+        Set<String> names = new HashSet<>();
+        for (Step step : steps) names.add(step.phase());
+        return PolyglotPhases.selected(names, phases);
     }
 
     private static void missingModules(Path base, Path dir, List<String> modules, List<String> lines) throws IOException {
@@ -104,12 +152,16 @@ public final class Mavenizer {
 
     /** Project folders, parents before children; the root is a project whenever anything below it is one. */
     static List<Project> scan(Path root) throws IOException {
+        return scan(root, false);
+    }
+
+    private static List<Project> scan(Path root, boolean design) throws IOException {
         List<Project> found = new ArrayList<>();
-        visit(root, 0, true, found);
+        visit(root, 0, design, found);
         return found;
     }
 
-    private static boolean visit(Path dir, int depth, boolean root, List<Project> found) throws IOException {
+    private static boolean visit(Path dir, int depth, boolean design, List<Project> found) throws IOException {
         if (has(dir, "pom.xml") && !mavenized(dir)) {
             found.add(new Project(dir, List.of("maven"), List.of(), List.of(), true));
             return true;
@@ -123,12 +175,14 @@ public final class Mavenizer {
         List<Path> modules = new ArrayList<>();
         if (depth < MAX_DEPTH) {
             for (Path child : children(dir)) {
-                if (visit(child, depth + 1, false, found)) modules.add(child);
+                if (visit(child, depth + 1, design, found)) modules.add(child);
             }
         }
         List<Step> steps = steps(dir);
-        if (steps.isEmpty() && modules.isEmpty()) return false;
-        found.add(slot, new Project(dir, tools(steps), List.copyOf(steps), List.copyOf(modules), false));
+        boolean manifestOnly = design && steps.isEmpty() && has(dir, "m3-build.tsv");
+        if (!manifestOnly && steps.isEmpty() && modules.isEmpty()) return false;
+        List<String> tools = manifestOnly ? List.of("manifest") : tools(steps);
+        found.add(slot, new Project(dir, tools, List.copyOf(steps), List.copyOf(modules), false));
         return true;
     }
 
@@ -239,12 +293,33 @@ public final class Mavenizer {
         String tool = has(dir, "pnpm-lock.yaml") ? "pnpm" : has(dir, "yarn.lock") ? "yarn"
                 : has(dir, "bun.lock") || has(dir, "bun.lockb") ? "bun" : "npm";
         add(steps, "validate", tool, "npm".equals(tool) && has(dir, "package-lock.json") ? "ci" : "install");
-        Matcher scripts = SCRIPTS.matcher(read(dir, "package.json"));
-        String block = scripts.find() ? scripts.group(1) : "";
-        if (block.matches("(?s).*\"build\"\\s*:.*")) add(steps, "compile", tool, "run", "build");
+        String block = rootScriptsBlock(read(dir, "package.json"));
+        Matcher build = Pattern.compile(jsonKeyPattern("build") + "\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(block);
+        if (build.find()) add(steps, "compile", tool, "run", "build");
         // The script value is a JSON string: escaped quotes (\") belong to it.
-        Matcher test = Pattern.compile("\"test\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(block);
-        if (test.find() && !test.group(1).contains("no test specified")) add(steps, "test", tool, "test");
+        Matcher test = Pattern.compile(jsonKeyPattern("test") + "\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(block);
+        if (test.find() && !test.group(1).equals("echo \\\"Error: no test specified\\\" && exit 1")) add(steps, "test", tool, "test");
+    }
+
+    /** Select the package's own scripts without counting structural marks inside JSON strings. */
+    private static String rootScriptsBlock(String descriptor) {
+        Matcher tokens = JSON_STRUCTURE.matcher(descriptor);
+        Matcher scripts = SCRIPTS.matcher(descriptor);
+        int depth = 0;
+        while (tokens.find()) {
+            int start = tokens.start();
+            switch (descriptor.charAt(start)) {
+                case '{', '[' -> depth++;
+                case '}', ']' -> depth--;
+                case '"' -> {
+                    if (depth == 1 && scripts.region(start, descriptor.length()).lookingAt()) {
+                        return scripts.group(1);
+                    }
+                }
+                default -> throw new IllegalStateException("Unexpected JSON structure token");
+            }
+        }
+        return "";
     }
 
     /**
@@ -329,12 +404,16 @@ public final class Mavenizer {
 
     /** The m3-build.tsv text: one task per step and one aggregation target per phase that has steps. */
     static String manifest(List<Step> steps) {
+        return manifest(steps, PHASES);
+    }
+
+    static String manifest(List<Step> steps, List<String> phases) {
         StringBuilder text = new StringBuilder(TaskManifest.MAGIC).append('\n');
         for (Step step : steps) {
             text.append("task\t").append(step.name()).append('\t').append(step.tool()).append("\t.\n");
             for (String arg : step.args()) text.append("arg\t").append(step.name()).append('\t').append(arg).append('\n');
         }
-        for (String phase : PHASES) {
+        for (String phase : phases) {
             List<Step> bound = steps.stream().filter(step -> step.phase().equals(phase)).toList();
             if (bound.isEmpty()) continue;
             text.append("task\t").append(phase).append("\t-\t.\n");
@@ -350,6 +429,11 @@ public final class Mavenizer {
 
     static String pom(String groupId, String artifactId, String version, List<String> tools,
             List<String> modules, List<Step> steps) {
+        return pom(groupId, artifactId, version, tools, modules, steps, stepTargets(steps, PHASES));
+    }
+
+    private static String pom(String groupId, String artifactId, String version, List<String> tools,
+            List<String> modules, List<Step> steps, List<String> targets) {
         StringBuilder text = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
                 .append("<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n")
                 .append("  <modelVersion>4.0.0</modelVersion>\n")
@@ -363,12 +447,12 @@ public final class Mavenizer {
             for (String module : modules) text.append("    <module>").append(xml(module)).append("</module>\n");
             text.append("  </modules>\n");
         }
-        if (!steps.isEmpty()) profile(text, steps);
+        if (!targets.isEmpty()) profile(text, steps, targets);
         return text.append("</project>\n").toString();
     }
 
     /** The opt-in m3-polyglot profile: one run execution per phase with steps, then the attach execution. */
-    private static void profile(StringBuilder text, List<Step> steps) {
+    private static void profile(StringBuilder text, List<Step> steps, List<String> targets) {
         // Opt-in profile for stock Maven, which lacks the fork's lifecycle extension.
         // Merely generating a POM must never execute native tools or download packages.
         text.append("  <profiles>\n")
@@ -378,8 +462,8 @@ public final class Mavenizer {
                 .append("        <artifactId>m3-polyglot-maven-plugin</artifactId>\n")
                 .append("        <version>0.1.0-SNAPSHOT</version>\n")
                 .append("        <executions>\n");
-        runExecutions(text, steps);
-        if (DotnetSteps.packs(steps)) attach(text);
+        runExecutions(text, targets);
+        if (targets.contains("package") && DotnetSteps.packs(steps)) attach(text);
         text.append("        </executions>\n")
                 .append("      </plugin></plugins></build>\n")
                 .append("    </profile>\n")
@@ -387,9 +471,8 @@ public final class Mavenizer {
     }
 
     /** One run execution for each phase that has steps, with the phase as its target. */
-    private static void runExecutions(StringBuilder text, List<Step> steps) {
-        for (String phase : PHASES) {
-            if (steps.stream().noneMatch(step -> phase.equals(step.phase()))) continue;
+    private static void runExecutions(StringBuilder text, List<String> targets) {
+        for (String phase : targets) {
             text.append("          <execution>\n")
                     .append("            <id>m3-polyglot-").append(phase).append("</id>\n")
                     .append("            <phase>").append(phase).append("</phase>\n")

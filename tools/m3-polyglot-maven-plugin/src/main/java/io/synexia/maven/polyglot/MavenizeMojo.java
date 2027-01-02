@@ -23,10 +23,19 @@ public final class MavenizeMojo extends AbstractMojo {
     @Parameter(property = "m3.polyglot.dryRun", defaultValue = "false")
     private boolean dryRun;
 
+    @Parameter(property = "m3.polyglot.mavenize.extendedLifecycle", defaultValue = "false")
+    private boolean extendedLifecycle;
+
+    @Parameter(property = "m3.polyglot.mavenize.designLifecycle", defaultValue = "false")
+    private boolean designLifecycle;
+
     @Override
     public void execute() throws MojoExecutionException {
         try {
-            for (String line : Mavenizer.mavenize(directory.toPath(), groupId, version, !dryRun)) getLog().info(line);
+            for (String line : Mavenizer.mavenize(
+                    directory.toPath(), groupId, version, !dryRun, extendedLifecycle, designLifecycle)) {
+                getLog().info(line);
+            }
         } catch (IOException failure) {
             throw new MojoExecutionException("Mavenizer failed: " + failure.getMessage(), failure);
         }
