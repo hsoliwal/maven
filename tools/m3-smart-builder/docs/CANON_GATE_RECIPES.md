@@ -50,6 +50,7 @@ It takes its places from the environment: `LEAF_KIT` (the atomize tools), `LEAF_
 pattern catalogue and `atoms.py`), `LEAF_JAVA_BIN` (a JDK 21 `bin/` folder), `LEAF_JUNIT` (the JUnit console jar).
 Pattern names identify files by basename. If two distinct changed Java paths have the same basename,
 packet materialization refuses the ambiguous attribution before writing or replacing either output.
+Each `--pattern` declaration must be exactly `basename=pattern:role`: three nonblank UTF-8 fields, no tab/CR/LF, no slash or backslash in the basename, no dot/dot-dot names, and no duplicate basenames. Validate every declaration before creating or replacing either output. Admitted field text and declaration order are preserved; extra non-Java basename mappings remain allowed. The receiver still admits catalogue patterns and applies method overrides. This is input-validation custody, not a crash-atomic two-file transaction.
 Changed Java target paths containing commas or a leading character removed by JDK 21 String.strip are also refused before either output is written or replaced. CanonGate's targets.files grammar splits on commas and strips each token; no escape grammar exists. Leading nonbreaking spaces that JDK 21 preserves remain admissible. The pinned policies reuse the same Java path-admission atom; non-Java diagnostic scope and installation defaults are unchanged.
 
 The authoritative copy is in com.synexia (`synexia-openrewrite-recipes/recipe-crates/convergence-kit/tools`);

@@ -247,7 +247,37 @@ ambiguous = [name + ": " + ", ".join(paths)
 if ambiguous:
     print("refused: ambiguous changed Java basename: " + "; ".join(ambiguous), file=sys.stderr)
     sys.exit(1)
-named = {p.split("=")[0] for p in patterns}
+def parse_pattern_rows(values):
+    """Admit the CLI grammar and the existing atoms.py file_patterns row contract.
+
+    Return ordered (basename, pattern, role) rows, preserving field bytes.
+    Refuse malformed declarations before packet or map output is created.
+    Catalogue admission and existing method overrides remain receiver-owned.
+    """
+    rows, names = [], set()
+    for number, value in enumerate(values, 1):
+        prefix = f"invalid --pattern row {number}: "
+        try:
+            value.encode("utf-8", errors="strict")
+        except UnicodeEncodeError:
+            refuse(prefix + "non-UTF-8 value")
+        if any(ch in value for ch in ("\t", "\r", "\n")) or value.count("=") != 1:
+            refuse(prefix + "expected basename=pattern:role without TSV separators")
+        name, rest = value.split("=")
+        if rest.count(":") != 1:
+            refuse(prefix + "expected exactly one pattern:role delimiter")
+        pattern, role = rest.split(":")
+        if any(not field.strip() for field in (name, pattern, role)):
+            refuse(prefix + "basename, pattern and role must be nonblank")
+        if name in (".", "..") or "/" in name or "\\" in name or name in names:
+            refuse(prefix + "invalid or duplicate basename: " + repr(name))
+        names.add(name)
+        rows.append((name, pattern, role))
+    return rows
+
+
+pattern_rows = parse_pattern_rows(patterns)
+named = {name for name, _, _ in pattern_rows}
 missing = sorted({os.path.basename(p) for p in changed} - named)
 if missing:
     print("refused: no --pattern for " + ", ".join(missing))
@@ -368,13 +398,14 @@ rows = [("task_packet", "active"), ("source_doc", CANON + "/M3Scale-v3.0.txt"), 
         ("output_contract", "STATUS.tsv,FINAL_REPORT.md,RUN_CONTEXT.tsv,PROVENANCE.tsv,VERIFY_CONTRACT.tsv,"
                             "OUTPUT_CONTRACT.tsv,ATOM_PATTERN.tsv")]
 rows += [("verify." + stage, command) for stage, command in stages.items()]
+# Materialize validated rows once, before any output-directory effects.
+packet_text = "".join(key + TAB + value + NL for key, value in rows)
+map_text = "".join(TAB.join(row) + NL for row in pattern_rows)
 os.makedirs(out, exist_ok=True)
 with open(out + "/packet.tsv", "w", encoding="utf-8", newline=NL) as w:
-    w.write("".join(key + TAB + value + NL for key, value in rows))
+    w.write(packet_text)
 with open(out + "/atom-map.tsv", "w", encoding="utf-8", newline=NL) as w:
-    for pattern in patterns:
-        name, rest = pattern.split("=")
-        w.write(name + TAB + rest.replace(":", TAB) + NL)
+    w.write(map_text)
 print("packet: %d sources, %d tests -> %s/packet.tsv" % (len(sources), len(tests), out))
 print('run: MSYS_NO_PATHCONV=1 %sjava" -cp %s/out/c '
       'io.synexia.maven.smart.canon.CanonGate run %s/packet.tsv %s/run %s'
