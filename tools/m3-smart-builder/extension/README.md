@@ -8,7 +8,10 @@
   runs its targets named `validate`, `compile`, `test`, `package` or `verify` in that Maven phase through
   `io.synexia:m3-polyglot-maven-plugin` (execution `polyglot-<phase>`), so one `mvn verify` builds Java and
   non-Java modules alike with their own tools; see the polyglot plugin's README for `m3.polyglot.incremental`.
-  `src/it/test_polyglot.sh` proves it with a reactor of a Java module and a Python-built module.
+  Also set `-Dm3.polyglot.extendedLifecycle=true` to bind explicitly declared
+  `initialize`, `generate-sources`, `generate-resources` and `process-classes` targets.
+  The extra option alone leaves the extension inactive. Projects declaring the plugin keep their own bindings.
+  `src/it/test_polyglot.sh` exercises the options with a Java module and a Python-built module.
 - `AdviceLifecycleParticipant`, below.
 
 ## Persistent state for ordinary Maven Java goals

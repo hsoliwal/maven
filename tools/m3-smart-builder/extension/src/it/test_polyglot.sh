@@ -49,6 +49,12 @@ PY
 mvnx() { local log=$1; shift; (cd "$R" && JAVA_HOME="$JH" MAVEN_OPTS="-Dmaven.ext.class.path=$EXT" "$MVN" -o -B -ntp -s "$T/settings.xml" "$@") > "$T/$log" 2>&1; }
 runs() { [ -f "$R/native/runs.log" ] && tr -d '\r' < "$R/native/runs.log" | tr '\n' ' ' || true; }
 
+# Declare out of order to exercise selection. These no-op tasks carry no dependencies.
+for name in process-classes generate-resources initialize generate-sources install clean deploy; do
+  printf 'task\t%s\t-\t.\n' "$name" >> "$R/native/m3-build.tsv"
+done
+mvnx optonly.log -Dm3.polyglot.extendedLifecycle=true verify || fail "extended option alone: build failed"
+[ -n "$(runs)" ] && fail "extended option alone activated lifecycle"
 mvnx off.log verify || fail "off: build not green: $(grep ERROR "$T/off.log" | head -3)"
 [ -n "$(runs)" ] && fail "off: a polyglot task ran without the property"
 mvnx bound.log -Dm3.polyglot.lifecycle=true -Dm3.polyglot.incremental=true verify || fail "bound: build not green: $(grep ERROR "$T/bound.log" | head -3)"
@@ -62,6 +68,14 @@ grep -q 'UP-TO-DATE compile' "$T/again.log" && grep -q 'UP-TO-DATE test' "$T/aga
 printf 'def greet(name):\n    return "hello " + name\n# changed\n' > "$R/native/src/app.py"
 mvnx changed.log -Dm3.polyglot.lifecycle=true -Dm3.polyglot.incremental=true verify || fail "changed: build not green"
 [ "$(runs)" = "compile test compile test " ] || fail "changed: expected compile and test again, got '$(runs)'"
+mvnx expanded.log -Dm3.polyglot.lifecycle=true -Dm3.polyglot.extendedLifecycle=true \
+  -Dm3.polyglot.incremental=true verify || fail "expanded: build not green"
+grep -Fq 'Polyglot lifecycle: native runs m3-build.tsv targets [initialize, generate-sources, generate-resources, compile, process-classes, test]' \
+  "$T/expanded.log" || fail "expanded: missing or unordered targets"
+for name in initialize generate-sources generate-resources process-classes; do
+  grep -Fq "polyglot-$name" "$T/expanded.log" || fail "expanded: missing execution $name"
+done
+[ "$(runs)" = "compile test compile test " ] || fail "expanded: unchanged tasks ran again"
 printf 'def greet(name):\n    return "bye " + name\n' > "$R/native/src/app.py"
 mvnx failing.log -Dm3.polyglot.lifecycle=true verify && fail "failure: a failing native test left the build green"
 grep -q 'polyglot tool failed: test (exit 3)' "$T/failing.log" || fail "failure: not reported as the native test's exit"

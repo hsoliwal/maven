@@ -116,9 +116,16 @@ public class DefaultLifecycleRegistry implements LifecycleRegistry {
     public DefaultLifecycleRegistry(List<LifecycleProvider> providers) {
         List<LifecycleProvider> p = new ArrayList<>(providers);
         p.add(() -> List.of(new CleanLifecycle(), new DefaultLifecycle(), new SiteLifecycle()));
+        boolean m3Enabled = Boolean.getBoolean(M3Lifecycle.ENABLED);
+        if (m3Enabled) {
+            p.add(() -> List.of(M3Lifecycle.INSTANCE));
+        }
         this.providers = p;
         // validate lifecycle
         for (Lifecycle lifecycle : this) {
+            if (m3Enabled && lifecycle != M3Lifecycle.INSTANCE) {
+                M3Lifecycle.checkCompatibility(lifecycle);
+            }
             Set<String> set = new HashSet<>();
             lifecycle.allPhases().forEach(phase -> {
                 if (!set.add(phase.name())) {
