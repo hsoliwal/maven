@@ -18,6 +18,8 @@
  */
 package org.apache.maven.impl;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +29,8 @@ import java.util.stream.Stream;
 import org.apache.maven.api.ArtifactCoordinates;
 import org.apache.maven.api.DownloadedArtifact;
 import org.apache.maven.api.Repository;
+import org.apache.maven.api.cache.BatchRequestException;
+import org.apache.maven.api.cache.RequestResult;
 import org.apache.maven.api.services.ArtifactResolverRequest;
 import org.apache.maven.api.services.ArtifactResolverResult;
 import org.eclipse.aether.artifact.DefaultArtifact;
@@ -240,5 +244,39 @@ class DefaultArtifactResolverTest {
         assertFalse(item.isResolved());
         // isMissing() must be false — no exceptions means we cannot conclude it's "missing"
         assertFalse(item.isMissing(), "isMissing() must not return true on empty exceptions (vacuous truth)");
+    }
+
+    /**
+     * Batch request errors may contain unexpected exceptions in addition to Aether resolution errors.
+     * They must remain represented in the partial result instead of being cast to
+     * {@link org.eclipse.aether.resolution.ArtifactResolutionException}.
+     */
+    @Test
+    void toResultHandlesUnexpectedBatchException() {
+        InternalSession session = mock(InternalSession.class);
+        ArtifactResolverRequest request = mock(ArtifactResolverRequest.class);
+        when(request.getSession()).thenReturn(session);
+
+        DefaultArtifact aetherArtifact = new DefaultArtifact("g:a:1.0");
+        ArtifactCoordinates coordinates = mock(ArtifactCoordinates.class);
+        org.apache.maven.api.Artifact mavenArtifact = mock(org.apache.maven.api.Artifact.class);
+        when(mavenArtifact.toCoordinates()).thenReturn(coordinates);
+        doReturn(mavenArtifact).when(session).getArtifact(any(org.eclipse.aether.artifact.Artifact.class));
+        doReturn(Optional.empty()).when(session).getRepository(eq(ArtifactResult.NO_REPOSITORY));
+
+        ArtifactRequest artifactRequest = new ArtifactRequest();
+        artifactRequest.setArtifact(aetherArtifact);
+        DefaultArtifactResolver.ResolverRequest resolverRequest =
+                new DefaultArtifactResolver.ResolverRequest(session, null, artifactRequest);
+        UncheckedIOException error = new UncheckedIOException(new IOException("simulated I/O failure"));
+        BatchRequestException batchException = new BatchRequestException(
+                "batch request failed", List.of(new RequestResult<>(resolverRequest, null, error)));
+
+        ArtifactResolverResult result = new DefaultArtifactResolver().toResult(request, batchException);
+        ArtifactResolverResult.ResultItem item = result.getResult(coordinates);
+
+        assertFalse(item.isResolved());
+        assertFalse(item.isMissing());
+        assertTrue(item.getExceptions().isEmpty());
     }
 }
