@@ -153,10 +153,17 @@ public class DefaultArtifactResolver implements ArtifactResolver {
                         .map(rr -> {
                             if (rr.result() != null) {
                                 return rr.result();
-                            } else if (rr.error() != null) {
-                                return new ResolverResult(null, ((ArtifactResolutionException) rr.error()).getResult());
+                            } else if (rr.error() instanceof ArtifactResolutionException resolutionException) {
+                                return new ResolverResult(null, resolutionException.getResult());
+                            } else if (rr.error() instanceof Exception requestError
+                                    && rr.request() instanceof ResolverRequest resolverRequest) {
+                                ArtifactResult result = new ArtifactResult(resolverRequest.request());
+                                result.addException(ArtifactResult.NO_REPOSITORY, requestError);
+                                return new ResolverResult(resolverRequest, result);
+                            } else if (rr.error() instanceof Error error) {
+                                throw error;
                             } else {
-                                throw new IllegalStateException("Unexpected result: " + rr);
+                                throw new IllegalStateException("Unexpected result: " + rr, rr.error());
                             }
                         })
                         .map(ResolverResult.class::cast));
