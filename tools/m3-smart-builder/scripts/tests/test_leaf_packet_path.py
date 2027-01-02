@@ -8,7 +8,10 @@ import sys
 import tempfile
 import unittest
 
-SCRIPT = Path(os.environ.get("M3_LEAF_PACKET_SCRIPT", Path(__file__).resolve().parents[1] / "gates" / "leaf_packet.py")).resolve()
+HERE = Path(__file__).resolve().parent
+CANON_SCRIPT = HERE.parent / "tools" / "leaf_packet.py"
+PUBLIC_SCRIPT = HERE.parent / "gates" / "leaf_packet.py"
+SCRIPT = Path(os.environ.get("M3_LEAF_PACKET_SCRIPT", CANON_SCRIPT if CANON_SCRIPT.is_file() else PUBLIC_SCRIPT)).resolve()
 MODE = os.environ.get("M3_LEAF_DIFF_MODE", "pinned")
 CLASSES = os.environ.get("M3_PACKET_PROBE_CLASSES")
 
@@ -64,7 +67,7 @@ class PacketPath(unittest.TestCase):
         print(result.stdout, end="", flush=True)
         return result.stdout
 
-    def refusal(self, path, kind, retained):
+    def refusal(self, path, kind, retained, diagnostic="refused: comma in Java target path"):
         if kind == "tracked":
             self.write(path, "class Leaf {}\n")
             git(self.repo, "add", ".")
@@ -91,7 +94,7 @@ class PacketPath(unittest.TestCase):
             self.probe(out, path)
         self.assertEqual(index, self.index())
         self.assertEqual(1, r.returncode)
-        self.assertIn("refused: comma in Java target path", r.stderr)
+        self.assertIn(diagnostic, r.stderr)
         self.assertEqual(before, after)
         self.assertEqual(retained, out.exists())
 
@@ -119,6 +122,69 @@ class PacketPath(unittest.TestCase):
         self.assertIn("targets.files\tAnchor.java\n", (out / "packet.tsv").read_text())
         if CLASSES:
             self.assertIn("\nEXACT\n", self.probe(out, "Anchor.java"))
+
+    def test_tracked_ascii_leading_strip(self):
+        self.refusal(" extra/Leaf.java", "tracked", False, "leading CanonGate whitespace")
+
+    def test_staged_unicode_leading_strip(self):
+        self.refusal("\u2003extra/Leaf.java", "staged", True, "leading CanonGate whitespace")
+
+    def test_untracked_unicode_leading_strip(self):
+        self.refusal("\u3000extra/Leaf.java", "untracked", True, "leading CanonGate whitespace")
+
+    def test_later_token_is_also_stripped(self):
+        self.write("Anchor.java", "class Anchor { int n; }\n")
+        path = "\u205fextra/Leaf.java"
+        self.write(path, "class Leaf {}\n")
+        out = self.root / "out"
+        before = self.index()
+        r = self.propose(["Anchor.java", path], out)
+        print("TRACE later CSV token", repr(path), "exit", r.returncode,
+              "index_same", before == self.index(), flush=True)
+        if r.returncode == 0 and CLASSES:
+            self.probe(out, path)
+        self.assertEqual(1, r.returncode, r.stderr)
+        self.assertIn("leading CanonGate whitespace", r.stderr)
+        self.assertFalse(out.exists())
+        self.assertEqual(before, self.index())
+
+    def test_nonbreaking_spaces_and_interior_space_round_trip(self):
+        # Java strip excludes NBSP, FIGURE SPACE, NARROW NBSP and NEXT LINE.
+        # Interior whitespace is not stripped from a path token.
+        for number, path in enumerate(("\u00a0extra/Leaf.java", "\u2007extra/Leaf.java",
+                                       "\u202fextra/Leaf.java", "\u0085extra/Leaf.java",
+                                       "interior space/Leaf.java")):
+            with self.subTest(path=path):
+                self.write(path, "class Leaf {}\n")
+                git(self.repo, "add", "--", path)
+                git(self.repo, "commit", "-qm", "identity control")
+                self.write(path, "class Leaf { int n; }\n")
+                out = self.root / ("control" + str(number))
+                before = self.index()
+                r = self.propose([path], out)
+                self.assertEqual(0, r.returncode, r.stderr)
+                self.assertIn("targets.files\t" + path + "\n", (out / "packet.tsv").read_text())
+                self.assertEqual(before, self.index())
+                if CLASSES:
+                    self.assertIn("\nEXACT\n", self.probe(out, path))
+                git(self.repo, "add", "--", path)
+                git(self.repo, "commit", "-qm", "retain control")
+
+    @unittest.skipIf(MODE == "legacy", "legacy scope does not pin roster membership")
+    def test_pinned_replay_refuses_late_strip(self):
+        self.write("Anchor.java", "class Anchor { int n; }\n")
+        out = self.root / "out"
+        r = self.propose(["Anchor.java"], out)
+        self.assertEqual(0, r.returncode, r.stderr)
+        self.write("\u2003extra/Leaf.java", "class Leaf {}\n")
+        before = self.index()
+        command = dict(line.split("\t", 1) for line in (out / "packet.tsv").read_text().splitlines())["verify.diff"]
+        gate = subprocess.run(["bash", "-c", command], cwd=self.repo, capture_output=True, text=True)
+        print("TRACE late strip", MODE, "exit", gate.returncode,
+              "index_same", before == self.index(), "diagnostic", gate.stderr.strip(), flush=True)
+        self.assertEqual(1, gate.returncode)
+        self.assertIn("leading CanonGate whitespace", gate.stderr)
+        self.assertEqual(before, self.index())
 
     @unittest.skipIf(MODE == "legacy", "legacy scope does not pin roster membership")
     def test_pinned_gate_refuses_late_comma(self):
