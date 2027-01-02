@@ -404,7 +404,15 @@ public final class Sources {
             String norm = relative.replace('\\', File.separatorChar).replace('/', File.separatorChar);
             Path path;
             try {
-                path = getPath().getParent().resolve(norm);
+                Path sourcePath = getPath();
+                Path parent = sourcePath.getParent();
+                if (parent == null) {
+                    parent = sourcePath.toAbsolutePath().getParent();
+                }
+                if (parent == null) {
+                    return null;
+                }
+                path = parent.resolve(norm);
             } catch (InvalidPathException e) {
                 return null;
             }

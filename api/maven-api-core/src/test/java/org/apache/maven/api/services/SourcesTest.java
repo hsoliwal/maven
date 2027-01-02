@@ -130,6 +130,20 @@ class SourcesTest {
     }
 
     @Test
+    void testBuildPathSourceResolveWithRelativePomPath() {
+        Sources.BuildPathSource source = (Sources.BuildPathSource) Sources.buildSource(Paths.get("pom.xml"));
+        ModelSource.ModelLocator locator = mock(ModelSource.ModelLocator.class);
+        Path resolvedPath = Paths.get("parent").toAbsolutePath().normalize();
+        when(locator.locateExistingPom(resolvedPath)).thenReturn(resolvedPath.resolve("pom.xml"));
+
+        ModelSource resolved = source.resolve(locator, "parent");
+
+        assertNotNull(resolved);
+        assertEquals(resolvedPath.resolve("pom.xml"), resolved.getPath());
+        verify(locator).locateExistingPom(resolvedPath);
+    }
+
+    @Test
     void testResolvedPathSourceFunctionality() {
         // Test resolved source functionality
         String location = "/tmp";
