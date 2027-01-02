@@ -85,10 +85,10 @@ if [[ ! -f "$SERVICE" ]] ||
   echo 'Original optional LLVM LLD tool provider ServiceLoader declaration missing' >&2
   exit 66
 fi
-java -version 2>&1 | tee "$EVIDENCE/llvm-lld-java${LANE}-version.log" | \
-  grep -Eq "version \"${LANE}([.]|\")"
-mvn --version | tee "$EVIDENCE/llvm-lld-maven${LANE}-version.log" | \
-  grep -Eq "Java version: ${LANE}([.]|,|$)"
+java -version 2>&1 | tee "$EVIDENCE/llvm-lld-java${LANE}-version.log"
+grep -Eq "version \"${LANE}([.]|\")" < "$EVIDENCE/llvm-lld-java${LANE}-version.log"
+mvn --version | tee "$EVIDENCE/llvm-lld-maven${LANE}-version.log"
+grep -Eq "Java version: ${LANE}([.]|,|$)" < "$EVIDENCE/llvm-lld-maven${LANE}-version.log"
 for tool in clang clang++ llc opt llvm-as llvm-link ld.lld wasm-ld lld-link; do
   [[ -x "$BUILD/bin/$tool" ]] || {
     printf 'Source-built LLVM LLD proof executable missing: %s\n' "$tool" >&2

@@ -174,8 +174,58 @@ public final class MavenizerContractTestMain {
     private static void detectsNodeTools(Path root) throws Exception {
         expect(dir(root, "npm", "package.json", "{\"scripts\": {\"build\": \"tsc\", \"test\": \"vitest\"}}", "package-lock.json", "{}"),
                 "validate npm-validate npm [ci]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
+        expect(dir(root, "npm-script-braces", "package.json",
+                "{\"scripts\": {\"lint\": \"node -e \\\"console.log({})\\\"\", "
+                        + "\"build\": \"tsc\", \"test\": \"vitest\"}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
+        expect(dir(root, "npm-script-string-delimiters", "package.json",
+                "{\"scripts\": {\"build\": \"node -e \\\"console.log({})\\\"\", \"test\": \"vitest\"}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
+        expect(dir(root, "npm-root-scripts", "package.json",
+                "{\"config\":{\"scripts\":{\"lint\":\"eslint .\",\"test\":\"ignored\"}},"
+                        + "\"scripts\":{\"lint\":\"node -e \\\"console.log({})\\\"\","
+                        + "\"build\":\"tsc\",\"test\":\"vitest\"},"
+                        + "\"later\":{\"scripts\":{\"test\":\"ignored\"}}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]", "test npm-test npm [test]");
+        expect(dir(root, "npm-nested-scripts-only", "package.json",
+                "{\"config\":[{\"scripts\":{\"build\":\"ignored\",\"test\":\"ignored\"}}]}"),
+                "validate npm-validate npm [install]");
         expect(dir(root, "npm-placeholder", "package.json",
                 "{\"scripts\": {\"test\": \"echo \\\"Error: no test specified\\\" && exit 1\"}}"),
+                "validate npm-validate npm [install]");
+        // A successful test script mentioning the placeholder words is not npm's generated failure.
+        expect(dir(root, "npm-nonplaceholder-phrase", "package.json",
+                "{\"scripts\":{\"test\":\"node --test && echo no test specified\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
+        expect(dir(root, "npm-placeholder-exit-zero", "package.json",
+                "{\"scripts\":{\"test\":\"echo \\\"Error: no test specified\\\" && exit 0\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
+        // JSON Unicode escapes in known keys must not suppress existing native build phases.
+        String jsonEscape = "\\";
+        expect(dir(root, "npm-unicode-test-key", "package.json",
+                "{\"scripts\":{\"" + jsonEscape + "u0074est\":\"node --test\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
+        expect(dir(root, "npm-unicode-build-key", "package.json",
+                "{\"scripts\":{\"" + jsonEscape + "u0062uild\":\"tsc\"}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]");
+        expect(dir(root, "npm-unicode-scripts-key", "package.json",
+                "{\"" + jsonEscape + "u0073cripts\":{\"test\":\"node --test\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
+        expect(dir(root, "npm-unicode-mixed-keys", "package.json",
+                "{\"s" + jsonEscape + "u0063ripts\":{\"t" + jsonEscape + "u0065st\":\"node --test\"}}"),
+                "validate npm-validate npm [install]", "test npm-test npm [test]");
+        // JSON Unicode escape hex digits are case-insensitive, unlike literal JSON key names.
+        expect(dir(root, "npm-uppercase-hex-build", "package.json",
+                "{\"scripts\":{\"bui" + jsonEscape + "u006Cd\":\"tsc\"}}"),
+                "validate npm-validate npm [install]", "compile npm-compile npm [run, build]");
+        // Only actual JSON string script values define executable npm build tasks.
+        expect(dir(root, "npm-build-null", "package.json", "{\"scripts\":{\"build\":null}}"),
+                "validate npm-validate npm [install]");
+        expect(dir(root, "npm-build-false", "package.json", "{\"scripts\":{\"build\":false}}"),
+                "validate npm-validate npm [install]");
+        expect(dir(root, "npm-build-number", "package.json", "{\"scripts\":{\"build\":42}}"),
+                "validate npm-validate npm [install]");
+        expect(dir(root, "npm-build-array", "package.json", "{\"scripts\":{\"build\":[]}}"),
                 "validate npm-validate npm [install]");
         expect(dir(root, "pnpm", "package.json", "{}", "pnpm-lock.yaml", ""), "validate pnpm-validate pnpm [install]");
     }
