@@ -23,33 +23,21 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 
 /**
- * This is a test set for <a href="https://issues.apache.org/jira/browse/MNG-5445">MNG-5445</a>.
+ * This is a test set for <a href="https://github.com/apache/maven/issues/14385">GH-14385</a>.
+ * The consumer POM of a module must build when its grandparent is neither in the reactor nor in a
+ * repository, and is only reachable through the relativePath of its parent.
  */
-public class MavenITmng5445LegacyStringSearchModelInterpolatorTest extends AbstractMavenIntegrationTestCase {
+class MavenITgh14385ConsumerPomGrandparentRelativePathTest extends AbstractMavenIntegrationTestCase {
 
-    /**
-     * Verify that the legacy StringSearchModelInterpolator has its PathTranslator injected.
-     *
-     * @throws Exception in case of failure
-     */
     @Test
-    public void testit() throws Exception {
-        Path testDir = extractResources("mng-5445");
+    void testInstallFindsGrandparentThroughRelativePath() throws Exception {
+        Path basedir = extractResources("gh-14385-consumer-pom-grandparent-relative-path");
 
-        // First, build the test plugin
-        Verifier verifier = newVerifier(testDir.resolve("maven-it-plugin-model-interpolation"));
-        verifier.setAutoclean(false);
-        verifier.deleteDirectory("target");
+        Verifier verifier = newVerifier(basedir.resolve("project"));
         verifier.addCliArgument("install");
         verifier.execute();
         verifier.verifyErrorFreeLog();
 
-        // Then, run the test project that uses the plugin
-        verifier = newVerifier(testDir);
-        verifier.setAutoclean(false);
-        verifier.deleteDirectory("target");
-        verifier.addCliArgument("validate");
-        verifier.execute();
-        verifier.verifyErrorFreeLog();
+        verifier.verifyArtifactPresent("org.apache.maven.its.consumerpom", "child", "1.0", "pom");
     }
 }
