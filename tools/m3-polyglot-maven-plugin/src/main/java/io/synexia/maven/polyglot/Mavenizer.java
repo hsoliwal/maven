@@ -57,8 +57,14 @@ public final class Mavenizer {
     /** Optionally bind additional declared phase targets in newly generated profiles. */
     public static List<String> mavenize(Path root, String groupId, String version, boolean write,
             boolean extendedLifecycle) throws IOException {
+        return mavenize(root, groupId, version, write, extendedLifecycle, false);
+    }
+
+    /** Opt into binding M3 design targets from existing manifests in the generated profile. */
+    public static List<String> mavenize(Path root, String groupId, String version, boolean write,
+            boolean extendedLifecycle, boolean designLifecycle) throws IOException {
         Path base = root.toAbsolutePath().normalize();
-        List<Project> projects = scan(base);
+        List<Project> projects = scan(base, designLifecycle);
         List<String> lines = new ArrayList<>();
         if (projects.isEmpty()) {
             lines.add("NOTHING " + base + " (no build tool found)");
@@ -68,7 +74,7 @@ public final class Mavenizer {
             if (project.maven()) {
                 lines.add("MAVEN " + relative(base, project.dir()) + " (already a Maven project)");
             } else {
-                convert(base, project, groupId, version, write, extendedLifecycle, lines);
+                convert(base, project, groupId, version, write, extendedLifecycle, designLifecycle, lines);
             }
         }
         return lines;
@@ -76,12 +82,12 @@ public final class Mavenizer {
 
     /** The files of one converted folder: pom.xml (MISSING-MODULE lines for a kept one), m3-build.tsv, .clangd. */
     private static void convert(Path base, Project project, String groupId, String version, boolean write,
-            boolean extendedLifecycle, List<String> lines) throws IOException {
+            boolean extendedLifecycle, boolean designLifecycle, List<String> lines) throws IOException {
         List<String> modules = new ArrayList<>();
         for (Path module : project.modules()) modules.add(relative(project.dir(), module));
         Path manifest = project.dir().resolve("m3-build.tsv");
-        List<String> phases = PolyglotPhases.mavenizer(extendedLifecycle);
-        List<String> targets = profileTargets(project.steps(), manifest, extendedLifecycle);
+        List<String> phases = PolyglotPhases.withDesign(PolyglotPhases.mavenizer(extendedLifecycle), designLifecycle);
+        List<String> targets = profileTargets(project.steps(), manifest, extendedLifecycle, designLifecycle, phases);
         String pom = pom(groupId, artifactId(project.dir()), version, project.tools(), modules, project.steps(), targets);
         emit(base, project.dir().resolve("pom.xml"), pom, write, lines);
         if (mavenized(project.dir())) missingModules(base, project.dir(), modules, lines);
@@ -91,13 +97,14 @@ public final class Mavenizer {
     }
 
     /** A kept manifest can differ from the detected tools. Only its own named targets may be bound. */
-    private static List<String> profileTargets(List<Step> steps, Path manifest, boolean extended) throws IOException {
-        if (!extended || steps.isEmpty() || !Files.exists(manifest, LinkOption.NOFOLLOW_LINKS)) {
-            return stepTargets(steps, PolyglotPhases.mavenizer(extended));
+    private static List<String> profileTargets(List<Step> steps, Path manifest, boolean extended, boolean design,
+            List<String> phases) throws IOException {
+        if ((!design && (!extended || steps.isEmpty())) || !Files.exists(manifest, LinkOption.NOFOLLOW_LINKS)) {
+            return stepTargets(steps, phases);
         }
         Set<String> names = new HashSet<>();
         for (TaskManifest.Task task : TaskManifest.load(manifest).orderAll()) names.add(task.name());
-        return PolyglotPhases.selected(names, PolyglotPhases.mavenizer(true));
+        return PolyglotPhases.selected(names, phases);
     }
 
     private static List<String> stepTargets(List<Step> steps, List<String> phases) {
@@ -130,12 +137,16 @@ public final class Mavenizer {
 
     /** Project folders, parents before children; the root is a project whenever anything below it is one. */
     static List<Project> scan(Path root) throws IOException {
+        return scan(root, false);
+    }
+
+    private static List<Project> scan(Path root, boolean design) throws IOException {
         List<Project> found = new ArrayList<>();
-        visit(root, 0, true, found);
+        visit(root, 0, design, found);
         return found;
     }
 
-    private static boolean visit(Path dir, int depth, boolean root, List<Project> found) throws IOException {
+    private static boolean visit(Path dir, int depth, boolean design, List<Project> found) throws IOException {
         if (has(dir, "pom.xml") && !mavenized(dir)) {
             found.add(new Project(dir, List.of("maven"), List.of(), List.of(), true));
             return true;
@@ -149,12 +160,14 @@ public final class Mavenizer {
         List<Path> modules = new ArrayList<>();
         if (depth < MAX_DEPTH) {
             for (Path child : children(dir)) {
-                if (visit(child, depth + 1, false, found)) modules.add(child);
+                if (visit(child, depth + 1, design, found)) modules.add(child);
             }
         }
         List<Step> steps = steps(dir);
-        if (steps.isEmpty() && modules.isEmpty()) return false;
-        found.add(slot, new Project(dir, tools(steps), List.copyOf(steps), List.copyOf(modules), false));
+        boolean manifestOnly = design && steps.isEmpty() && has(dir, "m3-build.tsv");
+        if (!manifestOnly && steps.isEmpty() && modules.isEmpty()) return false;
+        List<String> tools = manifestOnly ? List.of("manifest") : tools(steps);
+        found.add(slot, new Project(dir, tools, List.copyOf(steps), List.copyOf(modules), false));
         return true;
     }
 

@@ -30,6 +30,9 @@ public final class MavenizerContractTestMain {
             detectsEachToolFamily(temp.resolve("detect"));
             selectsOnlyDeclaredLifecycleTargets();
             generatesExtendedProfile(temp.resolve("extended"));
+            checksDesignAllowlist();
+            generatesDesignProfile(temp.resolve("design"));
+            rejectsMalformedDesignManifest(temp.resolve("malformed"));
             selectsForkLLVMForCMake(temp.resolve("llvm-cmake"));
             mavenizesANestedRepositoryWithoutOverwriting(temp.resolve("repo"));
             mavenizesAGradleMultiProjectBuildAsOneProject(temp.resolve("gradle-multi"));
@@ -87,6 +90,72 @@ public final class MavenizerContractTestMain {
         String generated = Files.readString(pom);
         Mavenizer.mavenize(root, "g", "1", true);
         require(generated.equals(Files.readString(pom)), "preserved existing profile");
+        passed++;
+    }
+
+    private static void checksDesignAllowlist() {
+        List<String> expected = List.of(
+                "m3-requirements",
+                "m3-use-cases",
+                "m3-nouns",
+                "m3-verbs",
+                "m3-constraints",
+                "m3-hld",
+                "m3-domains",
+                "m3-services",
+                "m3-interfaces",
+                "m3-lld",
+                "m3-stack",
+                "m3-algorithms",
+                "m3-donors",
+                "m3-compose",
+                "m3-faq",
+                "m3-contracts",
+                "m3-edge-cases",
+                "m3-qualify",
+                "m3-refine");
+        for (boolean expanded : List.of(true, false)) {
+            for (var nativePhases : List.of(PolyglotPhases.extension(expanded), PolyglotPhases.mavenizer(expanded))) {
+                require(PolyglotPhases.withDesign(nativePhases, false).equals(nativePhases), "legacy order");
+                var allowed = PolyglotPhases.withDesign(nativePhases, true);
+                require(allowed.subList(0, nativePhases.size()).equals(nativePhases), "retains native order");
+                require(allowed.subList(nativePhases.size(), allowed.size()).equals(expected), "all design phases");
+            }
+        }
+        passed++;
+    }
+
+    private static void generatesDesignProfile(Path root) throws Exception {
+        String manifest = TaskManifest.MAGIC + "\n"
+                + "task\tm3-refine\t-\t.\ntask\tm3-publish\t-\t.\ntask\tverify\t-\t.\n"
+                + "task\tm3-requirements\t-\t.\ntask\tm3-contracts\t-\t.\ntask\ttest\t-\t.\n";
+        Path project = dir(root, "design", "m3-build.tsv", manifest);
+        require(Mavenizer.scan(root).isEmpty(), "legacy scan ignores manifest-only folders");
+        Mavenizer.mavenize(root, "g", "1", false, false, true);
+        require(!Files.exists(project.resolve("pom.xml")), "dry run preserves manifest-only folder");
+        Mavenizer.mavenize(root, "g", "1", true, false, true);
+        var document = xml(project.resolve("pom.xml"));
+        var expected = List.of("test", "m3-requirements", "m3-contracts", "m3-refine");
+        for (String tag : List.of("phase", "target")) {
+            var elements = document.getElementsByTagName(tag);
+            require(elements.getLength() == expected.size(), "no extra native or publishing binding");
+            for (int i = 0; i < expected.size(); i++) {
+                require(expected.get(i).equals(elements.item(i).getTextContent()), tag + " candidate at " + i);
+            }
+        }
+        require(Files.readString(project.resolve("m3-build.tsv")).equals(manifest), "manifest unchanged");
+        require(modules(root.resolve("pom.xml")).equals(List.of("design")), "design module discovered");
+        passed++;
+    }
+
+    private static void rejectsMalformedDesignManifest(Path root) throws Exception {
+        Path project = dir(root, "design", "m3-build.tsv", TaskManifest.MAGIC + "\ntask\tm3-refine\n");
+        try {
+            Mavenizer.mavenize(project, "g", "1", true, false, true);
+            throw new AssertionError("malformed manifest was accepted");
+        } catch (IOException expected) {
+            require(!Files.exists(project.resolve("pom.xml")), "no project written on invalid manifest");
+        }
         passed++;
     }
 

@@ -1512,3 +1512,28 @@ H2 and SQLite gate described in the [portable database contract](docs/M3_PORTABL
 and runs those default suites in separate JVMs with their complete test classpath.
 Real CodeQL extraction, real OpenRewrite application, full Maven reactor execution and m2e/PDE
 behavior have separate runtime acceptance gates.
+
+## Bind declared M3 design targets
+
+When generating a new POM, use `-Dm3.polyglot.mavenize.designLifecycle=true` to include
+the [19 design phases](../../docs/m3-lifecycle.md#designing-a-change-before-running-execution-checks)
+alongside the existing native phase allowlist. For example, an existing `m3-build.tsv`
+may declare `m3-requirements`, `m3-donors` and `m3-faq`. Mavenizer selects only declared
+targets, including a manifest-only directory. It preserves existing POMs and manifests.
+An unrecognized task adds no binding. A malformed manifest fails generation for its
+project. Use the dry run first.
+
+To run the generated bindings on this fork, enable the design registry in the Maven
+JVM and select the profile. With the Smart Builder extension, use the second command
+for a project without generated bindings. Review the manifest and its dependency
+closure first. A native task may execute arbitrary commands.
+
+```sh
+export MAVEN_OPTS="${MAVEN_OPTS:-} -Dmaven.m3.design.enabled=true"
+mvn -P m3-polyglot m3-faq
+mvn -Dm3.polyglot.lifecycle=true -Dm3.polyglot.designLifecycle=true m3-faq
+```
+
+The extension requires both its own lifecycle switch and the design opt-in. The
+extended native phase switch stays independent. Neither native switch automatically
+opts a project into design targets.

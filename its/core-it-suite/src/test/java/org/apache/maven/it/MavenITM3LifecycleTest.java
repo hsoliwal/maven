@@ -32,6 +32,29 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 /** Checks phase selection and ordering using real plugin executions in a fresh Maven JVM. */
 class MavenITM3LifecycleTest extends AbstractMavenIntegrationTestCase {
     private static final String ENABLE = "-Dmaven.m3.lifecycle.enabled=true";
+    private static final String DESIGN = "-Dmaven.m3.design.enabled=true";
+    private static final List<String> THROUGH_REFINE = List.of(
+            "m3-requirements",
+            "m3-use-cases",
+            "m3-nouns",
+            "m3-verbs",
+            "m3-constraints",
+            "m3-hld",
+            "m3-domains",
+            "m3-services",
+            "m3-interfaces",
+            "m3-lld",
+            "m3-stack",
+            "m3-algorithms",
+            "m3-donors",
+            "m3-compose",
+            "before:m3-faq",
+            "m3-faq",
+            "after:m3-faq",
+            "m3-contracts",
+            "m3-edge-cases",
+            "m3-qualify",
+            "m3-refine");
     private static final String TRACE = "target/phases.log";
     private static final List<String> THROUGH_CHECKPOINT = List.of(
             "m3-admission",
@@ -85,9 +108,44 @@ class MavenITM3LifecycleTest extends AbstractMavenIntegrationTestCase {
         assertEquals(THROUGH_CHECKPOINT, runEnabled("-b", "concurrent", "-T2", "m3-checkpoint"));
     }
 
-    private List<String> runEnabled(String... arguments) throws Exception {
+    @Test
+    void executionOptInDoesNotEnableDesign() throws Exception {
         Verifier verifier = prepare();
         verifier.setEnvironmentVariable("MAVEN_OPTS", ENABLE);
+        verifier.addCliArgument("m3-refine");
+        assertThrows(VerificationException.class, verifier::execute);
+        verifier.verifyTextInLog("Unknown lifecycle phase \"m3-refine\"");
+        assertFalse(Files.exists(project.resolve(TRACE)));
+    }
+
+    @Test
+    void bothOptInsLeaveVerifyAlone() throws Exception {
+        assertEquals(List.of("verify"), runWith(DESIGN + " " + ENABLE, "verify"));
+    }
+
+    @Test
+    void faqStopsBeforeContractsIncludingAfterHook() throws Exception {
+        int next = THROUGH_REFINE.indexOf("m3-contracts");
+        assertEquals(THROUGH_REFINE.subList(0, next), runWith(DESIGN, "m3-faq"));
+    }
+
+    @Test
+    void refineRunsOnlyDesignEvenWhenBothAreEnabled() throws Exception {
+        assertEquals(THROUGH_REFINE, runWith(DESIGN + " " + ENABLE, "m3-refine"));
+    }
+
+    @Test
+    void concurrentBuilderHonoursDesignOrder() throws Exception {
+        assertEquals(THROUGH_REFINE, runWith(DESIGN, "-b", "concurrent", "-T2", "m3-refine"));
+    }
+
+    private List<String> runEnabled(String... arguments) throws Exception {
+        return runWith(ENABLE, arguments);
+    }
+
+    private List<String> runWith(String switches, String... arguments) throws Exception {
+        Verifier verifier = prepare();
+        verifier.setEnvironmentVariable("MAVEN_OPTS", switches);
         verifier.execute(arguments);
         verifier.verifyErrorFreeLog();
         return Files.readAllLines(project.resolve(TRACE));
